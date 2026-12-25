@@ -13,6 +13,7 @@ const ALL: &[&str] = &[
     "capstan",
     "parabola",
     "candela",
+    "governor",
 ];
 
 fn peak(x: &[f32]) -> f32 {

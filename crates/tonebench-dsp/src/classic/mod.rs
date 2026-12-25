@@ -13,6 +13,7 @@ mod capstan;
 #[cfg(test)]
 mod checks;
 mod emerald;
+mod governor;
 mod halcyon;
 mod honeycomb;
 mod keystone;
@@ -49,6 +50,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     parabola::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
     candela::DESCRIPTOR,
+    governor::DESCRIPTOR,
     breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];

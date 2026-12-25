@@ -36,6 +36,7 @@ pictures!(
     "fuzz",
     "gain",
     "gate",
+    "governor",
     "halcyon",
     "honeycomb",
     "keystone",
