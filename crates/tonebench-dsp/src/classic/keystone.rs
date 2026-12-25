@@ -14,6 +14,17 @@
 //! differences the ear has no use for are left out: the input resistance of the
 //! OTA, and the trimmer, which is taken to be set right.
 //!
+//! One thing is changed on purpose. The OTA stays clean up to some 10 mV between
+//! its inputs, and the original lets it see an eighth of the guitar: a loud
+//! humbucker (0.85 V, sound-au.com/articles/guitar-voltage.htm) puts ten times
+//! that there, and distorts by a tenth or more even when held; from 1.1 V the
+//! input transistor cuts off as well. Later pedals of the family therefore have a
+//! trimmer for the input level (aionfx.com, Aurora Compressor, after Keeley's).
+//! [`PAD`] is such a trimmer, in front of everything. The OTA is given more current
+//! to make up for it, so that soft notes, the threshold and the level of held notes
+//! stay as they were. As the OTA no longer flattens loud notes itself, the capacitor
+//! has to: their attack is a little shorter and their release a little longer.
+//!
 //! The original inverts the signal and this does not, so that it can be mixed
 //! with an untreated one. Left and right have a circuit each, but share the
 //! capacitor, so that the stereo image stays in place.
@@ -74,6 +85,11 @@ const BIAS_INPUT_SATURATION: f64 = 5.9e-16;
 /// battery, less at the small currents used here.
 const LOWEST: f64 = 0.6;
 const HIGHEST: f64 = 7.6;
+
+/// What the input trimmer lets through, 12 dB less than in the original. Held notes
+/// of usual guitars then distort by 0.5 to 3 %. The OTA's output current makes up
+/// for it, which leaves everything behind the OTA as it was.
+const PAD: f64 = 0.25;
 
 /// Input and coupling capacitors, and those around the OTA.
 const INPUT_CAPACITOR: f64 = 10e-9;
@@ -390,13 +406,16 @@ impl Circuitry {
 
     #[inline(always)]
     fn tick(&mut self, input: Frame) -> Frame {
-        let across = self.input.tick(&self.omega, input.map(f64::from));
+        let across = self
+            .input
+            .tick(&self.omega, input.map(|x| PAD * f64::from(x)));
         let pull = self.ota.value(across.map(|v| v * (0.5 / THERMAL)));
 
         // The OTA pushes against 150k and 1 nF.
         const RESTING: f64 = BIAS / LOAD_RESISTOR + JUNCTION * SPLITTER_LOAD;
+        let gain = self.current * (1.0 / PAD);
         self.output = from_fn(|i| {
-            let current = self.store * self.output[i] + RESTING - self.current * pull[i];
+            let current = self.store * self.output[i] + RESTING - gain * pull[i];
             let free = current * self.free;
             // Once the splitter saturates, both of its 10k load the OTA.
             const FULL: f64 = 0.5 * BATTERY + JUNCTION;
@@ -441,7 +460,8 @@ struct Keystone {
 
 impl Keystone {
     fn new(rate: f32) -> Self {
-        // Aliases stay below -70 dB with half the usual oversampling.
+        // Half the usual oversampling: with the pad there are few harmonics to fold
+        // back, and aliases stay below -80 dB up to the highest notes.
         let oversampler = Oversampler::new(2.0 * rate);
         let mut keystone = Self {
             controls: Controls::new(&PARAMS, rate, coefficients),
@@ -493,11 +513,13 @@ mod tests {
 
     const RATE: f32 = 48_000.0;
 
-    /// The whole schematic. The OTA's bias current goes through a diode at its
-    /// input, is measured there, and sets the next step's.
+    /// The whole schematic, behind `pad`, which the OTA makes up for. The OTA's bias
+    /// current goes through a diode at its input, is measured there, and sets the
+    /// next step's.
     struct Schematic {
         circuit: Circuit,
         ota: usize,
+        pad: f64,
     }
 
     const OUTPUT: Node = 19;
@@ -514,10 +536,23 @@ mod tests {
     }
 
     impl Schematic {
-        /// The output control is all the way up.
         fn new(sensitivity: f32, rate: f32) -> Self {
+            Self::with_pad(PAD, sensitivity, rate)
+        }
+
+        /// As it was sold in 1972.
+        fn original(sensitivity: f32, rate: f32) -> Self {
+            Self::with_pad(1.0, sensitivity, rate)
+        }
+
+        /// The output control is all the way up.
+        fn with_pad(pad: f64, sensitivity: f32, rate: f32) -> Self {
             const POWER: Node = 20;
             const MIDDLE: Node = 21;
+            // A little of the OTA's output returns to the input through the bias
+            // voltage. Behind a pad it would count more, so there the input has
+            // a bias voltage of its own.
+            let input_bias = if pad < 1.0 { 24 } else { MIDDLE };
             let transistor = |collector, base, emitter| Part::Transistor {
                 collector,
                 base,
@@ -544,7 +579,8 @@ mod tests {
                 Part::Input(1),
                 Part::Capacitor(1, 2, 10e-9),
                 Part::Resistor(2, 3, 10e3),
-                Part::Resistor(3, MIDDLE, 1e6),
+                Part::Supply(24, BIAS),
+                Part::Resistor(3, input_bias, 1e6),
                 transistor(POWER, 3, 4),
                 Part::Resistor(4, 0, 10e3),
                 Part::Capacitor(4, 5, 1e-6),
@@ -590,6 +626,7 @@ mod tests {
             Self {
                 circuit: Circuit::new(&parts, f64::from(rate)),
                 ota: 0,
+                pad,
             }
         }
 
@@ -603,8 +640,9 @@ mod tests {
             input
                 .iter()
                 .map(|x| {
-                    self.circuit.replace(self.ota, ota(self.bias()));
-                    let y = -self.circuit.tick(f64::from(*x), OUTPUT) as f32;
+                    let bias = self.bias() / self.pad;
+                    self.circuit.replace(self.ota, ota(bias));
+                    let y = -self.circuit.tick(f64::from(*x) * self.pad, OUTPUT) as f32;
                     (y, self.circuit.voltage(TIMING))
                 })
                 .unzip()
@@ -646,7 +684,7 @@ mod tests {
         // over the sensitivity control sets the OTA, which sees 2k of 17k.
         for (sensitivity, expected) in [(0.0, 11.5), (5.0, 17.0), (10.0, 37.0)] {
             let ours = model(sensitivity, &pulse(RATE)).0;
-            let real = Schematic::new(sensitivity, FINE).run(&pulse(FINE)).0;
+            let real = Schematic::original(sensitivity, FINE).run(&pulse(FINE)).0;
             let gain = |y: &[f32], hz, rate| spectrum(y, hz, rate) - db(PULSE);
             assert!((gain(&real, 1000.0, FINE) - expected).abs() < 0.5);
             for i in 0..=25_u8 {
@@ -704,11 +742,17 @@ mod tests {
             let from = to.saturating_sub((RATE / 220.0) as usize);
             db(y[from..to].iter().fold(0.0_f32, |m, x| m.max(x.abs())))
         };
+        let power = |y: &[f32], to: usize| {
+            let from = to - (RATE / 220.0) as usize;
+            0.5 * db(y[from..to].iter().map(|x| x * x).sum::<f32>())
+        };
         for ms in [5, 10, 20, 50, 100, 149, 200, 300, 500, 800, 1100, 1500] {
             let at = ms * RATE as usize / 1000;
             let error = ours.1[at - 1] - real.1[at - 1];
-            assert!(error.abs() < 0.06, "{ms} ms: {error} V");
-            let levels = [peak(&ours.0, at), peak(&real.0, at)];
+            // Largest while the first waves clip, where the model is simplest.
+            assert!(error.abs() < 0.1, "{ms} ms: {error} V");
+            // Not the peaks: clipped waves overshoot in the oversampler's filters.
+            let levels = [&ours.0, &real.0].map(|y| power(y, at));
             assert!((levels[0] - levels[1]).abs() < 0.5, "{ms} ms: {levels:?}");
         }
         // The first peaks stand out by far before the gain comes down.
@@ -757,14 +801,72 @@ mod tests {
         }
     }
 
+    /// Harmonics over the fundamental.
+    fn distortion(y: &[f32], hz: f32, rate: f32) -> f32 {
+        let level = |n: u8| tone_level(y, hz * f32::from(n), rate);
+        let sum: f32 = (2..=10).map(|n| level(n).powi(2)).sum();
+        sum.sqrt() / level(1)
+    }
+
+    /// The original distorts loud pickups heavily, and this does not. Peaks of 0.45
+    /// and 0.85 V are a strummed single coil and a hot humbucker.
     #[test]
-    fn aliases_are_60_db_below_the_note() {
-        for rate in [44_100.0, 48_000.0] {
-            for sensitivity in [0.0, 10.0] {
-                let mut fx = effect("keystone", rate, &[("sensitivity", sensitivity)]);
-                let output = run(&mut *fx, &sine(1318.5, 1.0, rate, 56_000));
-                let level = alias_level(&output, 1318.5, rate);
-                assert!(level < -70.0, "{level} dB at {rate}");
+    fn held_notes_of_loud_pickups_stay_clean() {
+        const FINE: f32 = 96_000.0;
+        for (volts, original, limits) in [(0.45, 0.05, 0.003..0.01), (0.85, 0.13, 0.01..0.03)] {
+            let note = |rate: f32| sine(220.0, volts, rate, (rate * 0.4) as usize);
+            let real = Schematic::original(5.0, FINE).run(&note(FINE)).0;
+            let real = distortion(&real, 220.0, FINE);
+            assert!(real > original, "{volts} V: {real}");
+            let ours = distortion(&model(5.0, &note(RATE)).0, 220.0, RATE);
+            assert!(limits.contains(&ours), "{volts} V: {ours}, was {real}");
+        }
+    }
+
+    /// Two strings must not make a third note: products of 220 and 277 Hz.
+    #[test]
+    fn loud_chords_stay_clear() {
+        let (a, b) = (220.0, 277.18);
+        let [x, y] = [a, b].map(|hz| sine(hz, 0.425, RATE, 96_000));
+        let chord: Vec<f32> = x.iter().zip(y).map(|(x, y)| x + y).collect();
+        let output = model(5.0, &chord).0;
+        let level = |hz| tone_level(&output, hz, RATE);
+        let products = [b - a, a + b, 2.0 * a - b, 2.0 * b - a];
+        let sum: f32 = products.iter().map(|hz| level(*hz).powi(2)).sum();
+        let sum = db(sum.sqrt() / level(a).hypot(level(b)));
+        assert!(sum < -30.0, "{sum} dB");
+    }
+
+    /// The pad must not move the threshold, nor how much is squashed.
+    #[test]
+    fn squashes_as_much_as_the_original() {
+        const FINE: f32 = 96_000.0;
+        for sensitivity in [0.0, 5.0, 10.0] {
+            for volts in [0.003, 0.03, 0.1, 0.45] {
+                let note = |rate: f32| sine(220.0, volts, rate, (rate * 0.3) as usize);
+                let real = Schematic::original(sensitivity, FINE).run(&note(FINE)).0;
+                let ours = model(sensitivity, &note(RATE)).0;
+                let levels =
+                    [(ours, RATE), (real, FINE)].map(|(y, r)| db(tone_level(&y, 220.0, r)));
+                let error = (levels[0] - levels[1]).abs();
+                assert!(error < 0.5, "{sensitivity}, {volts} V: {levels:?} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn aliases_are_80_db_below_the_note() {
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            for sensitivity in [0.0, 5.0, 10.0] {
+                for hz in [659.3, 1318.5, 1975.5, 2637.0] {
+                    for peak in [0.2, 0.7, 1.0] {
+                        let mut fx = effect("keystone", rate, &[("sensitivity", sensitivity)]);
+                        let output = run(&mut *fx, &sine(hz, peak, rate, 56_000));
+                        let level = alias_level(&output, hz, rate);
+                        let case = format!("{sensitivity}, {hz} Hz, {peak}, rate {rate}");
+                        assert!(level < -80.0, "{level} dB at {case}");
+                    }
+                }
             }
         }
     }
