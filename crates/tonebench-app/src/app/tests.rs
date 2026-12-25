@@ -1,5 +1,7 @@
 //! The whole interface, driven like a player would.
 
+mod rig;
+
 use std::{
     fs,
     path::{Path, PathBuf},

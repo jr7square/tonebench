@@ -312,6 +312,8 @@ impl Shell {
         if Popup::is_any_open(ctx) {
             return;
         }
+        // Such as the tempo.
+        let typing = ctx.text_edit_focused();
         let focused = ctx.memory(|memory| memory.focused());
         let events = ctx.input(|i| i.events.clone());
         for event in events {
@@ -329,13 +331,18 @@ impl Shell {
                 return;
             }
             let command = keys::command(key, modifiers).filter(|_| !repeat);
+            if typing && !command.is_some_and(Command::is_global) {
+                continue;
+            }
             match command {
                 Some(Command::Deselect) => self.toggle_tuner(ctx),
-                Some(Command::Tuner | Command::Help | Command::Audio) => {
-                    command
-                        .into_iter()
-                        .for_each(|command| self.run(ctx, command));
-                }
+                Some(
+                    command @ (Command::Tuner
+                    | Command::Help
+                    | Command::Audio
+                    | Command::StepPreset(_)
+                    | Command::Tap),
+                ) => self.run(ctx, command),
                 Some(command) if command.is_global() => self.run(ctx, command),
                 _ => self.tuner_key(ctx, key, modifiers, focused),
             }

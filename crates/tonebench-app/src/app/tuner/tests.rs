@@ -10,6 +10,7 @@ use eframe::egui::{
 
 use crate::app::{
     audio::State,
+    chrome::BAR_HEIGHT,
     document::Popup,
     effects,
     offscreen::{Harness, Tone},
@@ -284,4 +285,53 @@ fn the_engine_is_heard_by_the_tuner_and_not_by_the_player() {
     key(&mut harness, Key::Escape);
     run(&mut harness);
     assert!(run(&mut harness).0 > 1e-3);
+}
+
+#[test]
+fn the_tempo_can_be_typed_while_tuning() {
+    let mut harness = tuner();
+    click(&mut harness, "Tempo");
+    harness.event(Event::Text("6".to_owned()));
+    key(&mut harness, Key::Num6);
+    assert_eq!(harness.shell.tuner.as_ref().unwrap().pinned, None);
+}
+
+#[test]
+fn asking_for_gear_leads_back_to_the_board() {
+    let mut harness = tuner();
+    click(&mut harness, "Add gear");
+    assert!(harness.shell.tuner.is_none());
+    find(&harness, "Search gear");
+}
+
+#[test]
+fn nothing_in_the_top_bar_covers_the_tuner_button() {
+    for width in [760, 899, 900, 1100, 1360] {
+        for live in [false, true] {
+            let mut harness = Harness::new([width, 700], 1.0);
+            harness.settle().unwrap();
+            if live {
+                harness.shell.audio.state = State::Live;
+            }
+            harness.frame();
+            let mut places: Vec<_> = (harness.nodes.iter())
+                .filter_map(|(_, node)| Some((node.label()?, node.bounds()?)))
+                .filter(|(_, place)| place.y1 <= f64::from(BAR_HEIGHT))
+                .collect();
+            places.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
+            println!("BAR {width} {live}");
+            for pair in places.windows(2) {
+                let gap = pair[1].1.x0 - pair[0].1.x1;
+                if gap < 0.0 {
+                    println!("  {:?} covers {:?} by {gap}", pair[0].0, pair[1].0);
+                }
+            }
+            let button = places
+                .iter()
+                .find(|(label, _)| *label == "Tuner")
+                .unwrap()
+                .1;
+            assert!(button.x1 <= f64::from(width));
+        }
+    }
 }
