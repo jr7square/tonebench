@@ -4,10 +4,17 @@ An open source guitar multi-effects app in Rust: build a pedalboard, play
 through it live, and load [Neural Amp Modeler](https://www.neuralampmodeler.com/)
 captures and cabinet impulse responses.
 
-**Status: early development.** The pedalboard app, fourteen effects, NAM and
-cabinet loading, presets, and live audio on Linux (JACK or PipeWire) work.
-Nothing has been released, and presets may still change. See
-[the design and roadmap](docs/DESIGN.md).
+**Status: early development, Linux only for now.** It has not been played through
+or voiced by ear yet, nothing has been released, and presets may still change.
+See [the design and roadmap](docs/DESIGN.md).
+
+- Fourteen effects, NAM captures and cabinet impulse responses
+- Splits: parallel pedals, two amps in stereo, up to three splits deep
+- Preset library with search, a set list, and `.tonebench` files that carry
+  their captures with them
+- Tap tempo, with delay times and modulation rates that can follow it
+- A tuner, for guitar and bass
+- Live audio through JACK or PipeWire
 
 ## Try it
 
@@ -16,7 +23,12 @@ cargo run --release -p tonebench-app
 ```
 
 On Linux, building needs the JACK development files (`pipewire-jack` on Arch,
-`libjack-jackd2-dev` on Debian and Ubuntu).
+`libjack-jackd2-dev` on Debian and Ubuntu). To add it to your app menu:
+
+```sh
+cargo build --release --locked -p tonebench-app -p tonebench-cli
+./packaging/install.sh
+```
 
 Add gear with **+** and press **F1** for the shortcuts. Click **No live audio** to choose
 your input and output; nothing is connected until you do. The app asks PipeWire
@@ -24,6 +36,18 @@ for a 128-sample buffer by restarting itself once with `PIPEWIRE_LATENCY` set, a
 respects a value you set yourself. Settings and presets are kept in `tonebench`
 inside your configuration directory. Input and output levels belong to the app,
 not to presets.
+
+| Key | Action |
+|---|---|
+| G | Add gear |
+| P, Page Up / Page Down | Presets, previous / next |
+| T | Tuner |
+| B | Tap the tempo |
+| Y / L | Split here / add in parallel |
+| Space | Bypass; a bypassed split plays lane A alone |
+
+A saved preset always opens as it was saved. If you switch away from unsaved
+edits, they are set aside in the library, where you can bring them back.
 
 There is also a command-line tool:
 

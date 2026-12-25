@@ -39,6 +39,32 @@ stereo. Removing a split keeps the gear of both lanes, in series.
 
 The chain stays one flat list: a split, then its lane A, then its lane B. Every
 block says which lane it is in. Lanes are delay-aligned using `Effect::latency`.
+Splits nest up to 3 deep, and a rig holds 32 blocks, counting splits.
+
+Pan is a balance control. A bypassed split plays lane A alone, like an A/B box,
+because passing the dry signal could send an instrument without an amp to the
+speakers. Inserting a split is crossfaded. Removing one uses the short dip if both
+lanes hold active gear.
+
+On the board, lane A is orange and lane B is blue, on the boxes and the cables. A
+row never breaks inside a split: if a split is too wide, each lane wraps between
+its boxes.
+
+## Tempo and tuner
+
+Presets store a tempo and the note length of every control that follows it. A
+note outside a control's range moves by octaves until it fits. The beat light runs
+only while something follows the tempo, so an idle app still draws nothing.
+
+The tuner hears the instrument before any effect and mutes the output by default.
+It finds the period, then fits the partials of a stiff string and reports the first.
+
+## Presets
+
+Presets are TOML files in `presets`. Deleted ones move to `presets/deleted`. Edits
+that were not saved are kept in `drafts`, which is also how work survives a crash.
+A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
+it are never used as paths on disk.
 
 ## Interface
 
@@ -105,8 +131,8 @@ in daily use, the board moves to `winit` and `wgpu` directly.
    Still to be judged by hand, and measured on integrated graphics.
 3. **Playable rig** (built): live audio on Linux, NAM, cabinets and the core
    effects. Still to be played and voiced by ear.
-4. **In progress:** splits and parallel lanes, tuner, tap tempo and synced times,
-   preset library.
+4. **Rigs** (built): splits and parallel lanes, tuner, tap tempo and synced times,
+   preset library. Still to be judged by ear and by hand.
 5. **Release 0.1:** documentation, packages, redistributable starter content.
 6. **Later:** Windows and macOS releases, pitch effects, original amp models,
    more capture formats.
