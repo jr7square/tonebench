@@ -31,7 +31,7 @@ pub use preset::{Preset, PresetBlock, PresetError, PresetFile};
 pub use processor::Processor;
 pub use route::{Lane, MAX_DEPTH, Place, SPLIT, Side};
 
-use tonebench_dsp::{Descriptor, Effect};
+use tonebench_dsp::{Descriptor, Effect, Kind};
 
 use slot::Body;
 use split::Split;
@@ -47,14 +47,11 @@ const MAX_EFFECTS: usize = 128;
 const MAX_ORDERS: usize = 256;
 const COMMANDS: usize = 1024;
 
-/// Built-in effects whose sound carries on after their input stops.
-const RINGING: [&str; 2] = ["delay", "reverb"];
-
 /// Whether bypassing or removing this built-in effect lets its echoes finish
 /// instead of cutting them off.
 #[must_use]
 pub fn rings_out(effect: &Descriptor) -> bool {
-    RINGING.contains(&effect.id)
+    matches!(effect.kind, Kind::Delay | Kind::Reverb)
 }
 
 /// Identifies a block for as long as it exists.

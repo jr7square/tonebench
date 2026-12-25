@@ -2,7 +2,7 @@
 
 use std::{path::Path, sync::Barrier};
 
-use tonebench_dsp::{Descriptor, Effect, effects};
+use tonebench_dsp::{Descriptor, Effect, find_effect};
 
 use crate::{
     Block, Controller, Error, FileKind, FileStatus, Lane, LoadError, MAX_BLOCKS, MAX_EFFECTS,
@@ -406,12 +406,13 @@ fn a_full_queue_refuses_changes_whole() {
 }
 
 #[test]
-fn every_ringing_effect_is_known_or_not_yet_written() {
-    // Guards against renaming an effect without updating the list: anything
-    // that looks like a delay or reverb must ring out.
-    for effect in effects() {
-        let ringing = effect.id.contains("delay") || effect.id.contains("reverb");
-        assert_eq!(crate::rings_out(effect), ringing, "{}", effect.id);
+fn echoes_and_reverbs_ring_out_and_nothing_else_does() {
+    let rings = |id| crate::rings_out(find_effect(id).unwrap());
+    for id in ["delay", "ping_pong", "reverb", "hall", "parabola", "grotto"] {
+        assert!(rings(id), "{id}");
+    }
+    for id in ["gain", "chorus", "cassette"] {
+        assert!(!rings(id), "{id}");
     }
 }
 
