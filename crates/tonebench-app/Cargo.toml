@@ -21,3 +21,6 @@ tempfile = "3.27.0"
 thiserror = "2.0.24"
 tonebench-dsp.workspace = true
 tonebench-engine.workspace = true
+
+[dev-dependencies]
+assert_no_alloc = "1.1.2"
