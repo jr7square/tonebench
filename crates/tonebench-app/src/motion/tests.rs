@@ -6,9 +6,12 @@ use std::sync::LazyLock;
 use glam::Vec3;
 use tonebench_engine::engine;
 
-use super::layout::GAP;
+use super::drag::{CARRIED_LIFT, LEAN};
+use super::layout::{GAP, MARGIN};
 use super::*;
 use crate::scene::{Finish, KnobStyle, Part};
+
+mod splits;
 
 /// Distance between neighbouring narrow pedals.
 const PITCH: f32 = 66.0 + GAP;
@@ -120,9 +123,8 @@ impl Rig {
             let find = |id| self.blocks.iter().position(|b| b.id == id).unwrap();
             match *intent {
                 Intent::Move { id, to } => {
-                    let index = to.index;
-                    let block = self.blocks.remove(find(id));
-                    self.blocks.insert(index, block);
+                    let moved = splits::take(&mut self.blocks, id);
+                    splits::put(&mut self.blocks, moved, to);
                 }
                 Intent::SetKnob { id, param, travel } => {
                     let index = find(id);
@@ -133,10 +135,9 @@ impl Rig {
                     self.blocks[index].bypassed = bypassed;
                 }
                 Intent::Insert { to } => {
-                    let index = to.index;
                     let known = |block: &BlockView| self.blocks.iter().any(|b| b.id == block.id);
                     if let Some(block) = self.next.take().filter(|block| !known(block)) {
-                        self.blocks.insert(index, block);
+                        splits::put(&mut self.blocks, vec![block], to);
                     }
                 }
                 Intent::Select(_) | Intent::GestureEnded => {}
@@ -272,9 +273,9 @@ fn a_carried_pedal_is_locked_to_the_pointer_and_drawn_on_top() {
                     .board
                     .cables
                     .iter()
-                    .position(|c| c.source == Some(rig.id(0)));
+                    .position(|c| c.source.is_some_and(|source| source.id == rig.id(0)));
                 let plug = scene.cables[source.unwrap()].points[0].truncate();
-                assert_close(plug, rig.at(0).jack(true).truncate(), 1e-3);
+                assert_close(plug, rig.at(0).jack(true, None).truncate(), 1e-3);
             }
         }
         assert!(rig.at(0).lift.value > 10.0);
@@ -378,7 +379,7 @@ fn tall_gear_shares_rows_with_pedals() {
             let reach = (rig.at(i).view.face.size + rig.at(j).view.face.size) / 2.0;
             assert!(apart.x >= reach.x || apart.y >= reach.y, "{i} overlaps {j}");
         }
-        let y = rig.at(i).jack(true).y;
+        let y = rig.at(i).jack(true, None).y;
         rows.insert((rig.center(i).y * 10.0) as i32, y);
     }
     assert_eq!(rows.len(), 2);
@@ -711,7 +712,14 @@ fn hover_prefers_the_top_pedal_and_the_nearest_control() {
     let start = rig.center(0) + BODY;
     rig.press(start);
     rig.input(Input::Moved(Some(target + BODY)));
-    let hover = |id, part, active| Some(Hover { id, part, active });
+    let hover = |id, part, active| {
+        Some(Hover {
+            id,
+            part,
+            active,
+            merge: false,
+        })
+    };
     assert_eq!(rig.board.hover(), hover(rig.id(0), None, true));
     let on_knob = target + KNOB + Vec2::new(0.0, 9.0);
     let top = rig.board.hit(on_knob).unwrap();
@@ -782,13 +790,13 @@ fn rows_wrap_and_every_cable_joins_the_right_sockets() {
         for (cable, drawn) in rig.board.cables.iter().zip(rig.scene().cables) {
             let position = cable
                 .source
-                .map_or(0, |id| rig.board.index(id).unwrap() + 1);
+                .map_or(0, |source| rig.board.index(source.id).unwrap() + 1);
             let (from, to) = (drawn.points[0], *drawn.points.last().unwrap());
             if position > 0 {
-                assert_eq!(from, rig.at(position - 1).jack(true));
+                assert_eq!(from, rig.at(position - 1).jack(true, None));
             }
             if position < rig.blocks.len() {
-                assert_eq!(to, rig.at(position).jack(false));
+                assert_eq!(to, rig.at(position).jack(false, None));
             }
         }
     };

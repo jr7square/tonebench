@@ -2,7 +2,7 @@
 
 use std::ops::{Add, Mul, Sub};
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 
 /// Something a spring can move.
 pub(super) trait Quantity:
@@ -18,6 +18,12 @@ impl Quantity for f32 {
 }
 
 impl Quantity for Vec2 {
+    fn magnitude(self) -> f32 {
+        self.length()
+    }
+}
+
+impl Quantity for Vec3 {
     fn magnitude(self) -> f32 {
         self.length()
     }

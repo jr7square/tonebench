@@ -8,6 +8,10 @@ use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper};
 
 use crate::BlockId;
 
+/// How deep splits can be nested: a split within a split within a split, for up
+/// to eight paths side by side.
+pub const MAX_DEPTH: usize = 3;
+
 /// One of the two paths of a split.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -15,6 +19,19 @@ pub enum Side {
     A,
     /// The lower path.
     B,
+}
+
+impl Side {
+    pub(crate) fn index(self) -> usize {
+        self as usize
+    }
+
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::A => Self::B,
+            Self::B => Self::A,
+        }
+    }
 }
 
 /// A path that holds blocks.

@@ -6,7 +6,9 @@ use std::{path::Path, path::PathBuf, time::Duration};
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper};
-use tonebench_engine::{BlockId, Controller, FileKind, LoadError, Processor, engine_with_files};
+use tonebench_engine::{
+    BlockId, Controller, FileKind, Lane, LoadError, Place, Processor, engine_with_files,
+};
 
 // Aborts the test if the closure given to `assert_no_alloc` allocates or frees.
 #[global_allocator]
@@ -51,7 +53,7 @@ pub static KINDS: [FileKind; 2] = [
     },
 ];
 
-/// Understands `gain X`, `slow X`, `fuzz GAIN`, `echo FEEDBACK`, `bomb` and `panic`.
+/// Understands `gain X`, `slow X`, `fuzz GAIN`, `echo FEEDBACK`, `lag SAMPLES`, `bomb` and `panic`.
 fn load(path: &Path, _: f32) -> Result<Box<dyn Effect>, LoadError> {
     let text = std::fs::read_to_string(path)?;
     let (name, value) = text.split_once(' ').unwrap_or((&text, "0"));
@@ -67,6 +69,7 @@ fn load(path: &Path, _: f32) -> Result<Box<dyn Effect>, LoadError> {
             memory: vec![[0.0; 2]; ECHO],
             position: 0,
         })),
+        "lag" => Ok(Box::new(Lag(vec![[0.0; 2]; value as usize], 0))),
         "fuzz" => Ok(Box::new(Fuzz(value))),
         "bomb" => Ok(Box::new(Bomb(false))),
         "panic" => panic!("expected by a test"),
@@ -117,6 +120,25 @@ impl Effect for Echo {
             self.memory[self.position] = [*l + el * self.feedback, *r + er * self.feedback];
             self.position = (self.position + 1) % ECHO;
             (*l, *r) = (*l + el, *r + er);
+        }
+    }
+}
+
+/// Delays, and reports it as latency.
+struct Lag(Vec<[f32; 2]>, usize);
+
+impl Effect for Lag {
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn reset(&mut self) {
+        self.0.fill([0.0; 2]);
+    }
+    fn latency(&self) -> usize {
+        self.0.len()
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (l, r) in left.iter_mut().zip(right) {
+            [*l, *r] = std::mem::replace(&mut self.0[self.1], [*l, *r]);
+            self.1 = (self.1 + 1) % self.0.len();
         }
     }
 }
@@ -177,7 +199,16 @@ impl Rig {
     }
 
     pub fn add(&mut self, effect: &str, params: &[(&str, f32)]) -> BlockId {
-        let id = self.controller.insert(effect, usize::MAX).unwrap();
+        self.add_to(Lane::Main, effect, params)
+    }
+
+    /// Adds a block at the end of a lane.
+    pub fn add_to(&mut self, lane: Lane, effect: &str, params: &[(&str, f32)]) -> BlockId {
+        let index = usize::MAX;
+        let id = self
+            .controller
+            .insert(effect, Place { lane, index })
+            .unwrap();
         for (param, value) in params {
             self.controller.set_param(id, param, *value).unwrap();
         }
@@ -185,7 +216,11 @@ impl Rig {
     }
 
     pub fn add_file(&mut self, effect: &str, path: &Path) -> BlockId {
-        let id = self.add(effect, &[]);
+        self.add_file_to(Lane::Main, effect, path)
+    }
+
+    pub fn add_file_to(&mut self, lane: Lane, effect: &str, path: &Path) -> BlockId {
+        let id = self.add_to(lane, effect, &[]);
         self.controller.set_file(id, path).unwrap();
         self.controller.wait_for_files().unwrap();
         id

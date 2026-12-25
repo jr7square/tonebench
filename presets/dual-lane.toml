@@ -1,0 +1,60 @@
+version = 2
+name = "Dual Lane"
+
+[[blocks]]
+effect = "compressor"
+
+# Two voices side by side: a warm one on the left, a bright one on the right.
+[[blocks]]
+effect = "split"
+[blocks.params]
+level_a = -3.0
+level_b = -3.0
+pan_a = -60.0
+pan_b = 60.0
+
+[[blocks.a]]
+effect = "overdrive"
+[blocks.a.params]
+drive = 5.0
+body = 5.0
+
+[[blocks.a]]
+effect = "eq"
+[blocks.a.params]
+low_cut = 80.0
+mid_freq = 500.0
+mid_gain = 2.0
+high_cut = 5000.0
+
+[[blocks.b]]
+effect = "distortion"
+[blocks.b.params]
+gain = 4.0
+level = 3.0
+
+[[blocks.b]]
+effect = "eq"
+[blocks.b.params]
+low_cut = 120.0
+mid_freq = 1800.0
+mid_gain = 2.0
+high_cut = 6500.0
+
+# Wet and dry: lane A stays dry, lane B holds only echoes and room.
+[[blocks]]
+effect = "split"
+[blocks.params]
+level_a = 0.0
+level_b = -9.0
+
+[[blocks.b]]
+effect = "delay"
+[blocks.b.params]
+time = 380.0
+mix = 100.0
+
+[[blocks.b]]
+effect = "reverb"
+[blocks.b.params]
+mix = 60.0

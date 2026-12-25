@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use tonebench_dsp::{Descriptor, effects};
-use tonebench_engine::{FileKind, Preset, Processor, engine_with_files};
+use tonebench_engine::{FileKind, Preset, Processor, SPLIT, engine_with_files};
 
 const BLOCK: usize = 256;
 
@@ -96,6 +96,11 @@ fn list() {
         println!("{} ({})", effect.id, effect.name);
         list_params(effect);
     }
+    println!(
+        "{} ({}, holds effects in lanes a and b)",
+        SPLIT.id, SPLIT.name
+    );
+    list_params(&SPLIT);
     for kind in FILE_KINDS {
         let effect = kind.descriptor;
         println!("{} ({}, needs a file)", effect.id, effect.name);
