@@ -24,6 +24,8 @@ const SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Whether the processor does the drawing, for want of a graphics card.
+    is_software: bool,
 }
 
 impl Gpu {
@@ -36,7 +38,11 @@ impl Gpu {
         };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("a device");
-        Some(Self { device, queue })
+        Some(Self {
+            device,
+            queue,
+            is_software: adapter.get_info().device_type == wgpu::DeviceType::Cpu,
+        })
     }
 
     fn renderer(&self, format: wgpu::TextureFormat) -> Renderer {
@@ -370,8 +376,16 @@ fn lettering_is_readable_as_drawn() {
     let nam = &tonebench_captures::EFFECTS[0];
     let captured = gear::Look::all().map(|look| gear::captured_face(nam, look));
     let faces = split.into_iter().chain(effects.map(gear::face));
-    let faces: Vec<&'static Face> = faces.chain(captured).collect();
-    // Without a graphics card, preparing the art of a face can take half a minute.
+    let mut faces: Vec<&'static Face> = faces.chain(captured).collect();
+    let Some(gpu) = Gpu::new() else { return };
+    // Without a graphics card, preparing the art of a face can take minutes, and
+    // several at once starve the other tests. Colours are the same everywhere, so a
+    // few faces show that drawing works, and machines with a card check them all.
+    let threads = if gpu.is_software { 1 } else { 4 };
+    if gpu.is_software {
+        faces = faces.into_iter().step_by(20).collect();
+        eprintln!("no graphics card: checking {} faces only", faces.len());
+    }
     let next = AtomicUsize::new(0);
     let check = || {
         let mut unreadable = Vec::new();
@@ -388,7 +402,7 @@ fn lettering_is_readable_as_drawn() {
         unreadable
     };
     let unreadable: Vec<String> = std::thread::scope(|scope| {
-        let threads = [(); 4].map(|()| scope.spawn(check));
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(check)).collect();
         let results = threads.into_iter().map(|thread| thread.join().unwrap());
         results.flatten().collect()
     });
