@@ -1,7 +1,10 @@
 //! Turns a [`Scene`] into instances and an ordered list of draws. No GPU use.
 
+use std::f32::consts::FRAC_1_SQRT_2;
+
 use glam::{EulerRot, Mat3, Vec2, Vec3};
 
+use super::dirty::Mapping;
 use super::text::GlyphAtlas;
 use crate::scene::{Cable, Face, Finish, Item, KnobStyle, Part, PartKind, Scene};
 
@@ -37,8 +40,16 @@ pub(super) enum Shader {
     Body,
     /// Ink: letters and flat marks.
     Print,
+    Trace,
     Glow,
     Part,
+}
+
+impl Shader {
+    /// Length of the triangle strip it expects.
+    pub fn vertices(self) -> u32 {
+        if self == Self::Shadow { 10 } else { 4 }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +66,8 @@ pub(super) enum Step {
 pub(super) struct DrawList {
     pub instances: Vec<Instance>,
     pub steps: Vec<Step>,
+    /// Pieces of the board that no gear hides.
+    pub board: std::ops::Range<u32>,
     /// Cable segments, for the shadow mask.
     pub cable_shadows: std::ops::Range<u32>,
     /// With their heights. The ones not drawn yet are kept in `waiting`.
@@ -70,10 +83,12 @@ pub(super) struct DrawList {
     bases: Vec<f32>,
     /// Centre, half size and height of its plates.
     levels: Vec<(Vec2, Vec2, f32)>,
+    /// Left, top, right and bottom edges of pieces of board.
+    pieces: Vec<[f32; 4]>,
 }
 
 impl DrawList {
-    pub fn build(&mut self, scene: &Scene, atlas: &mut GlyphAtlas) {
+    pub fn build(&mut self, scene: &Scene, mapping: &Mapping, atlas: &mut GlyphAtlas) {
         self.instances.clear();
         self.steps.clear();
         self.segments.clear();
@@ -93,6 +108,7 @@ impl DrawList {
         self.waiting.extend(0..self.segments.len() as u32);
         self.instances.extend(self.segments.iter().map(|s| s.1));
         self.cable_shadows = 0..self.instances.len() as u32;
+        self.board(scene, mapping);
 
         for item in scene.items.iter().filter(visible) {
             if item.pose.lift < RESTING && !fading(item) {
@@ -133,6 +149,47 @@ impl DrawList {
         self.cables_below(f32::INFINITY);
     }
 
+    /// Cuts the board into rectangles around the gear that lies on it. Their
+    /// edges are whole pixels, so there are neither gaps nor overlaps.
+    fn board(&mut self, scene: &Scene, mapping: &Mapping) {
+        let scale = mapping.scale;
+        let size = mapping.middle() * 2.0;
+        self.pieces.clear();
+        self.pieces.push([0.0, 0.0, size.x, size.y]);
+        for item in &scene.items {
+            let Some(half) = hidden_half(item) else {
+                continue;
+            };
+            let center = (item.pose.center - mapping.center) * scale + mapping.middle();
+            let low = (center - half * scale).ceil();
+            let high = (center + half * scale).floor();
+            for i in (0..self.pieces.len()).rev() {
+                let [left, top, right, bottom] = self.pieces[i];
+                let (x0, x1) = (low.x.max(left), high.x.min(right));
+                let (y0, y1) = (low.y.max(top), high.y.min(bottom));
+                if x0 >= x1 || y0 >= y1 {
+                    continue;
+                }
+                self.pieces.swap_remove(i);
+                let around = [
+                    [left, top, right, y0],
+                    [left, y1, right, bottom],
+                    [left, y0, x0, y1],
+                    [x1, y0, right, y1],
+                ];
+                let real = |p: &[f32; 4]| p[0] < p[2] && p[1] < p[3];
+                self.pieces.extend(around.into_iter().filter(real));
+            }
+        }
+        let first = self.instances.len() as u32;
+        self.instances.extend(self.pieces.iter().map(|piece| {
+            let mut instance = Instance::default();
+            instance[0] = *piece;
+            instance
+        }));
+        self.board = first..self.instances.len() as u32;
+    }
+
     fn push(&mut self, shader: Shader, instance: Instance) {
         let index = self.instances.len() as u32;
         self.instances.push(instance);
@@ -164,6 +221,8 @@ impl DrawList {
     fn board_shadow(&mut self, item: &Item) {
         let (pose, face) = (&item.pose, item.face);
         let half = face.size / 2.0;
+        // Nothing is drawn where the item itself will hide it.
+        let hole = hidden_half(item).map_or(Vec2::ZERO, |half| -half);
         self.push(
             Shader::Shadow,
             [
@@ -171,7 +230,7 @@ impl DrawList {
                 [pose.tilt.x, pose.tilt.y, -(face.height + pose.lift), 1.0],
                 [0.0, 0.0, half.x, half.y],
                 [face.corner, pose.lift, face.height, 0.76],
-                [0.0, 0.0, 0.0, 0.5],
+                [hole.x, hole.y, 0.0, 0.5],
             ],
         );
     }
@@ -181,7 +240,7 @@ impl DrawList {
         let seed = seed(face);
         let place = [pose.center.x, pose.center.y, pose.lift, seed];
         let half = face.size / 2.0;
-        let edge = (face.corner * 0.7).clamp(0.4, 2.4);
+        let edge = edge_radius(face);
         let clip = [half.x, half.y, face.corner];
         let (finish, color) = finish(face.finish);
 
@@ -250,6 +309,14 @@ impl DrawList {
                         ],
                     );
                 }),
+                PartKind::Trace {
+                    points,
+                    width,
+                    color,
+                } => {
+                    let ink = [color.x, color.y, color.z, width / 2.0];
+                    self.trace(place, pose.tilt, base, part.center, points, ink);
+                }
                 _ => {}
             }
         }
@@ -262,6 +329,9 @@ impl DrawList {
                     self.bases[index],
                 ];
                 self.part_shadow(item, part.center, Vec2::splat(shape[0]), shape, clip);
+            }
+            if let PartKind::Toggle { param, radius } = part.kind {
+                self.lever_shadow(item, part.center, (param, radius), self.bases[index], clip);
             }
         }
 
@@ -278,7 +348,7 @@ impl DrawList {
                     [
                         place,
                         level,
-                        [part.center.x, part.center.y, radius * 14.0, radius * 14.0],
+                        [part.center.x, part.center.y, radius * 9.0, radius * 9.0],
                         [radius, clip[0], clip[1], clip[2]],
                         [light.x, light.y, light.z, 1.0],
                     ],
@@ -328,7 +398,7 @@ impl DrawList {
                     [
                         place,
                         [pose.tilt.x, pose.tilt.y, top, 1.0],
-                        [part.center.x, part.center.y, radius * 13.0, radius * 13.0],
+                        [part.center.x, part.center.y, radius * 9.0, radius * 9.0],
                         [radius, 0.0, 0.0, 0.0],
                         [light.x, light.y, light.z, 1.0],
                     ],
@@ -435,6 +505,67 @@ impl DrawList {
                 [clip[0], clip[1], clip[2], 0.5],
             ],
         );
+    }
+
+    /// Shadow of a toggle's lever, which leans over the face without touching.
+    fn lever_shadow(
+        &mut self,
+        item: &Item,
+        center: Vec2,
+        (param, radius): (usize, f32),
+        base: f32,
+        clip: [f32; 3],
+    ) {
+        let lean = lever_lean(item.controls.travel(param));
+        // Where the lever's tip is; see `on_lever` in `parts.wgsl`.
+        let tip = 1.05 * (0.62 * lean - 0.15).sin();
+        let half = Vec2::new(0.26, 0.26 + 0.3 * tip.abs()) * radius;
+        let middle = center - Vec2::Y * 0.7 * tip * radius;
+        let pose = &item.pose;
+        self.push(
+            Shader::Shadow,
+            [
+                [pose.center.x, pose.center.y, pose.lift, 0.0],
+                [pose.tilt.x, pose.tilt.y, base, 0.0],
+                [middle.x, middle.y, half.x, half.y],
+                [half.x, 0.45 * radius, 0.9 * radius, 0.6],
+                [clip[0], clip[1], clip[2], 0.0],
+            ],
+        );
+    }
+
+    fn trace(
+        &mut self,
+        place: [f32; 4],
+        tilt: Vec2,
+        base: f32,
+        center: Vec2,
+        points: &[Vec2],
+        ink: [f32; 4],
+    ) {
+        let along = |i: usize| (points[i + 1] - points[i]).normalize_or(Vec2::X);
+        for i in 0..points.len().saturating_sub(1) {
+            let straight = along(i);
+            let before = i.checked_sub(1).map_or(straight, along);
+            let after = if i + 2 < points.len() {
+                along(i + 1)
+            } else {
+                straight
+            };
+            let from = (before + straight).normalize_or(straight);
+            let to = (straight + after).normalize_or(straight);
+            let (a, b) = (center + points[i], center + points[i + 1]);
+            self.push(
+                Shader::Trace,
+                [
+                    place,
+                    [tilt.x, tilt.y, base, 0.0],
+                    [a.x, a.y, b.x, b.y],
+                    [from.x, from.y, to.x, to.y],
+                    ink,
+                ],
+            );
+        }
     }
 
     fn cable(&mut self, cable: &Cable, items: &[Item]) {
@@ -657,12 +788,14 @@ pub(super) fn item_bounds(item: &Item, light: Vec3, resting: bool) -> [Vec2; 2] 
             item.pose.center + half + margin,
         ];
     }
+    // As far as `vs_shadow` in `ground.wgsl` draws.
     let cast = -light.truncate() / light.z.max(0.05) * (top + 12.0);
-    let blur =
-        Vec2::splat(LEAN * top + 4.0 + (1.0 + 0.3 * (top + 12.0)).max(26.0 + item.pose.lift));
+    let blur = Vec2::splat(1.0 + 0.3 * (top + 12.0));
+    let around = Vec2::splat(20.0 + 1.2 * item.pose.lift);
+    let margin = Vec2::splat(LEAN * top + 4.0);
     [
-        item.pose.center - half - blur + cast.min(Vec2::ZERO),
-        item.pose.center + half + blur + cast.max(Vec2::ZERO),
+        item.pose.center - half - margin - around.max(blur - cast),
+        item.pose.center + half + margin + around.max(blur + cast),
     ]
 }
 
@@ -724,7 +857,7 @@ impl Solid {
                 radius,
                 style,
             } => {
-                let travel = item.controls.knobs.get(param).copied().unwrap_or(0.0);
+                let travel = item.controls.travel(param);
                 Some(Self {
                     turn: (travel * 300.0 - 150.0).to_radians(),
                     ..match style {
@@ -746,6 +879,10 @@ impl Solid {
                     (1.05, 1.7 - 0.62 * item.controls.pressed),
                 )
             }),
+            PartKind::Toggle { param, radius } => Some(Self {
+                state: lever_lean(item.controls.travel(param)),
+                ..solid(8, radius, 1.0, 1.7, (0.6, 0.35))
+            }),
             PartKind::Led { radius, color } => Some(Self {
                 state: item.controls.led,
                 color,
@@ -755,9 +892,33 @@ impl Solid {
                 turn: angle,
                 ..solid(6, radius, 1.0, 0.36, (0.98, 0.3))
             }),
-            PartKind::Jack { .. } | PartKind::Plate { .. } | PartKind::Label { .. } => None,
+            PartKind::Jack { .. }
+            | PartKind::Plate { .. }
+            | PartKind::Trace { .. }
+            | PartKind::Label { .. } => None,
         }
     }
+}
+
+/// How far a toggle's lever leans, from -1 (down, off) to 1 (up, on).
+fn lever_lean(travel: f32) -> f32 {
+    2.0 * travel - 1.0
+}
+
+/// Half the size of the area around an item's centre in which nothing below it
+/// can be seen, if it is certain there is one.
+pub(super) fn hidden_half(item: &Item) -> Option<Vec2> {
+    let flat = item.pose.lift == 0.0 && item.pose.tilt == Vec2::ZERO;
+    // Where its edge starts to round off it is not quite opaque.
+    let (corner, edge) = (item.face.corner, edge_radius(item.face));
+    let inset = (corner - (corner - edge) * FRAC_1_SQRT_2).max(edge);
+    let inside = item.face.size / 2.0 - inset - 0.3;
+    (flat && !fading(item) && inside.min_element() > 0.0).then_some(inside)
+}
+
+/// How far the edge between the top and the sides is rounded.
+fn edge_radius(face: &Face) -> f32 {
+    (face.corner * 0.7).clamp(0.4, 2.4)
 }
 
 fn fading(item: &Item) -> bool {
@@ -834,6 +995,14 @@ mod tests {
         }
     }
 
+    fn mapping(size: [u32; 2]) -> Mapping {
+        Mapping {
+            center: Vec2::ZERO,
+            scale: 1.0,
+            size,
+        }
+    }
+
     fn jack(output: bool) -> Part {
         Part {
             center: Vec2::new(if output { 30.0 } else { -30.0 }, 0.0),
@@ -875,7 +1044,7 @@ mod tests {
             ..Scene::default()
         };
         let mut list = DrawList::default();
-        list.build(&scene, &mut GlyphAtlas::new());
+        list.build(&scene, &mapping([100, 100]), &mut GlyphAtlas::new());
         let prints: Vec<_> = list
             .steps
             .iter()
@@ -885,6 +1054,42 @@ mod tests {
             panic!("{prints:?}");
         };
         assert_eq!(range.len(), 54);
+    }
+
+    #[test]
+    fn the_board_is_drawn_once_wherever_it_can_be_seen() {
+        let mut lifted = item(pedal(vec![]), 0.0, 5.0);
+        lifted.pose.center.y = -60.0;
+        let scene = Scene {
+            items: vec![
+                item(pedal(vec![]), 0.0, 0.0),
+                item(pedal(vec![]), 70.0, 0.0),
+                // Partly outside, and overlapping its neighbour.
+                item(pedal(vec![]), -40.0, 0.0),
+                lifted,
+            ],
+            ..Scene::default()
+        };
+        let mut list = DrawList::default();
+        list.build(&scene, &mapping([161, 203]), &mut GlyphAtlas::new());
+        for y in 0..203 {
+            for x in 0..161 {
+                let pixel = Vec2::new(x as f32, y as f32) + 0.5;
+                let inside = |p: &&[f32; 4]| {
+                    (p[0]..p[2]).contains(&pixel.x) && (p[1]..p[3]).contains(&pixel.y)
+                };
+                let drawn = list.pieces.iter().filter(inside).count();
+                let at = pixel - Vec2::new(80.5, 101.5);
+                // How far inside the outline of any resting item.
+                let depth = scene.items[..3]
+                    .iter()
+                    .map(|i| (Vec2::new(30.0, 50.0) - (at - i.pose.center).abs()).min_element())
+                    .fold(f32::MIN, f32::max);
+                assert!(drawn <= 1, "{pixel} twice");
+                assert!(drawn == 1 || depth > 2.0, "{pixel} missing");
+                assert!(drawn == 0 || depth < 5.0, "{pixel} wasted");
+            }
+        }
     }
 
     #[test]
@@ -919,7 +1124,7 @@ mod tests {
             ..Scene::default()
         };
         let mut list = DrawList::default();
-        list.build(&scene, &mut GlyphAtlas::new());
+        list.build(&scene, &mapping([100, 100]), &mut GlyphAtlas::new());
         let over: Vec<_> = list
             .placed
             .iter()

@@ -94,6 +94,14 @@ pub struct Controls {
     pub led: f32,
 }
 
+impl Controls {
+    /// Travel of a parameter, zero if it is unknown.
+    #[must_use]
+    pub fn travel(&self, param: usize) -> f32 {
+        self.knobs.get(param).copied().unwrap_or(0.0)
+    }
+}
+
 /// A cable as a smooth line through its points.
 #[derive(Clone, Debug)]
 pub struct Cable {
@@ -142,6 +150,14 @@ pub enum PartKind {
         /// Shape and material.
         style: KnobStyle,
     },
+    /// Two-position switch with a bat handle. Its lever follows the parameter's
+    /// travel: zero points down, one points up.
+    Toggle {
+        /// Index of the effect parameter it controls.
+        param: usize,
+        /// Radius of the circle the switch and its lever stay within.
+        radius: f32,
+    },
     /// Bypass switch.
     Footswitch {
         /// Radius of the plunger.
@@ -176,6 +192,16 @@ pub enum PartKind {
         height: f32,
         /// Material.
         finish: Finish,
+    },
+    /// Line engraved into the face and filled with enamel.
+    Trace {
+        /// Its course, relative to the part. Bends should be drawn with many
+        /// points; the ends are cut off square.
+        points: Vec<Vec2>,
+        /// Width of the groove.
+        width: f32,
+        /// Enamel colour.
+        color: Vec3,
     },
     /// Printed text, centred on the part.
     Label {

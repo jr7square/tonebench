@@ -1,9 +1,10 @@
 // The board itself, and soft light and shadow lying on flat surfaces.
 
 @vertex
-fn vs_board(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
-    let p = vec2f(f32((vertex << 1u) & 2u), f32(vertex & 2u));
-    return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
+fn vs_board(in: Instance) -> @builtin(position) vec4f {
+    // Left, top, right and bottom pixel edges of a piece of board.
+    let p = mix(in.a.xy, in.a.zw, 0.5 + 0.5 * corner(in.vertex));
+    return to_clip(from_pixel(p));
 }
 
 // Cable shadows, at half the picture's resolution.
@@ -44,17 +45,10 @@ fn fs_board(@builtin(position) pixel_position: vec4f) -> @location(0) vec4f {
     let gap = clamp((0.55 - edge_distance) / max(pixel, 0.2) + 0.5, 0.0, 1.0) * clamp(1.1 / pixel, 0.0, 1.0);
     let n = normalize(vec3f(0.0, (fibre.y - 0.5) * 0.10 + pore * 0.03 + bevel * 0.5, 1.0));
 
-    // The lamp hangs over the upper left, so its pool of light fades across.
-    let across = (screen - frame.center) / max(frame.half_size.x, frame.half_size.y);
-    let pool = exp(-0.40 * dot(across + vec2f(0.30, 0.28), across + vec2f(0.30, 0.28)));
-    let view = normalize(vec3f(-across * 0.34 + vec2f(0.0, frame.lean), 1.0));
-    var s = surface(albedo, 0.0, 0.5);
-    s.coat = 0.7;
-    s.coat_rough = 0.42 + 0.25 * pore;
     let shadow_uv = pixel_position.xy * 0.5 / vec2f(textureDimensions(cable_shadows));
     let open = 1.0 - textureSampleLevel(cable_shadows, clamped, shadow_uv, 0.0).r;
-    let c = open * shade(s, n, n, view, pool, 0.4 + 0.6 * pool) * (1.0 - 0.9 * gap);
-    return vec4f(c, 1.0);
+    // Transparency marks what `lamp_on_wood` in `post.wgsl` applies to.
+    return vec4f(wood(albedo, n, vec2f(0.0), 1.0) * open * (1.0 - 0.9 * gap), 0.0);
 }
 
 struct Flat {
@@ -70,8 +64,11 @@ struct Flat {
 
 // A rectangle lying in an item's plane at height b.z, `reach` beyond its shape.
 fn flat_quad(in: Instance, tilt: vec2f, low: vec2f, high: vec2f) -> Flat {
+    return flat_point(in, tilt, mix(low, high, 0.5 + 0.5 * corner(in.vertex)));
+}
+
+fn flat_point(in: Instance, tilt: vec2f, p: vec2f) -> Flat {
     let axes = tilt_matrix(tilt);
-    let p = mix(low, high, 0.5 + 0.5 * corner(in.vertex));
     var out: Flat;
     out.clip = to_clip(in.a.xy + project(axes * vec3f(p, in.b.z)) * lift_scale(in.a.z));
     out.p = p;
@@ -94,10 +91,22 @@ fn vs_shadow(in: Instance) -> Flat {
     let light = transpose(tilt_matrix(tilt)) * frame.light;
     let top = in.d.y + in.d.z + select(0.0, 12.0, on_board && dot(in.b.xy, in.b.xy) > 0.0);
     let cast_by = -light.xy / light.z * top;
-    let blur = max(1.0 + PENUMBRA * top, select(4.0, 26.0 + in.d.y, on_board));
+    // The shadow proper, and the darkness all around the foot.
+    let blur = vec2f(1.0 + PENUMBRA * top);
+    let around = vec2f(select(1.4 + 0.63 * min(in.d.z, 8.0), 20.0 + 1.2 * in.d.y, on_board));
     let half = in.c.zw;
-    return flat_quad(in, tilt, in.c.xy - half + min(cast_by, vec2f(0.0)) - blur,
-        in.c.xy + half + max(cast_by, vec2f(0.0)) + blur);
+    let low = in.c.xy - half - max(around, blur - cast_by);
+    let high = in.c.xy + half + max(around, blur + cast_by);
+    // A frame of eight triangles around the part that the caster hides. The
+    // hole is given on screen. If nothing is hidden, it shrinks to a point.
+    let hole = max(-in.e.xy, vec2f(0.0));
+    let depth = in.b.z / (frame.eye - in.b.z);
+    let side = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0));
+    let s = side[(in.vertex >> 1u) & 3u];
+    let edge_of_hole = (hole * s + eye_point().xy * depth) / (1.0 + depth);
+    let inner = select(0.5 * (low + high), edge_of_hole, hole.x > 0.0);
+    let outer = mix(low, high, 0.5 + 0.5 * s);
+    return flat_point(in, tilt, select(inner, outer, (in.vertex & 1u) == 0u));
 }
 
 @fragment
@@ -111,18 +120,24 @@ fn fs_shadow(in: Flat) -> @location(0) vec4f {
     if on_board {
         gap = max(gap - dot(in.frame_info.xy, clamp(q, -half, half)), 0.0);
     }
-    // The caster is convex, so the best blocked height is found by bisection.
-    var low = gap;
-    var high = gap + height;
-    for (var i = 0; i < 6; i++) {
-        let h = 0.5 * (low + high);
-        if dot(rounded_rect(q + in.slope * h, half, radius).yz, in.slope) > 0.0 {
-            high = h;
-        } else {
-            low = h;
+    // At this height the caster blocks the light best.
+    var h: f32;
+    if min(half.x, half.y) <= radius && half.x == half.y {
+        h = clamp(-dot(q, in.slope) / dot(in.slope, in.slope), gap, gap + height);
+    } else {
+        // It is convex, so bisection finds the place.
+        var low = gap;
+        var high = gap + height;
+        for (var i = 0; i < 6; i++) {
+            h = 0.5 * (low + high);
+            if dot(rounded_rect(q + in.slope * h, half, radius).yz, in.slope) > 0.0 {
+                high = h;
+            } else {
+                low = h;
+            }
         }
+        h = 0.5 * (low + high);
     }
-    let h = 0.5 * (low + high);
     let d = rounded_rect(q + in.slope * h, half, radius).x;
     let w = 0.25 + PENUMBRA * h;
     // Wide casters keep a dark core; narrow ones wash out with distance.
@@ -154,7 +169,7 @@ fn fs_glow(in: Flat) -> @location(0) vec4f {
     let q = in.p - in.place.xy;
     let r = length(q);
     let radius = in.shape.x;
-    let window = clamp(1.0 - r / in.place.z, 0.0, 1.0);
+    let window = clamp(1.0 - r * r / (in.place.z * in.place.z), 0.0, 1.0);
     let kind = i32(in.frame_info.w);
     var c = vec3f(0.0);
     if kind == 0 {

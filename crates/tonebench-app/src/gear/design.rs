@@ -93,7 +93,7 @@ pub fn design(id: &str) -> Design {
             )
         },
         "eq" => plain(
-            PowderCoat(rgb(0x4A5F70)),
+            PowderCoat(rgb(0x445969)),
             0xF1EBDD,
             0xE9B44C,
             KnobStyle::Metal,
@@ -123,7 +123,7 @@ pub fn design(id: &str) -> Design {
             corner: 8.0,
             lettering: Title,
             ..plain(
-                PowderCoat(rgb(0xB8452F)),
+                PowderCoat(rgb(0xA33A26)),
                 0xFFF3DC,
                 0xF6C46A,
                 KnobStyle::Cream,
@@ -176,8 +176,8 @@ pub fn design(id: &str) -> Design {
         "flanger" => Design {
             corner: 4.0,
             ..plain(
-                BrushedMetal(rgb(0xD99A6E)),
-                0x24130B,
+                BrushedMetal(rgb(0xE3A87D)),
+                0x160A05,
                 0x4A2212,
                 KnobStyle::Fluted,
                 RED,

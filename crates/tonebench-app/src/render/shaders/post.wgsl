@@ -10,9 +10,9 @@ struct Post {
     pad2: f32,
 }
 
-@group(0) @binding(0) var source: texture_2d<f32>;
-@group(0) @binding(1) var smooth_sampler: sampler;
-@group(0) @binding(2) var<uniform> post: Post;
+@group(1) @binding(0) var source: texture_2d<f32>;
+@group(1) @binding(1) var smooth_sampler: sampler;
+@group(1) @binding(2) var<uniform> post: Post;
 
 struct Screen {
     @builtin(position) clip: vec4f,
@@ -26,10 +26,32 @@ fn vs_screen(@builtin(vertex_index) vertex: u32, @location(0) a: vec4f) -> Scree
     return Screen(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p, a.x);
 }
 
+struct Lit {
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+    @location(1) lamp: vec3f,
+}
+
+// The lamp hangs over the upper left, so its pool of light on the board fades
+// across the view. It stays there when the board scrolls, which is why it is
+// not part of the picture. This is how much brighter or darker it makes wood.
+fn lamp_on_wood(uv: vec2f) -> vec3f {
+    let across = (uv * 2.0 - 1.0) * frame.half_size / max(frame.half_size.x, frame.half_size.y);
+    let from_lamp = across + vec2f(0.30, 0.28);
+    let pool = exp(-0.40 * dot(from_lamp, from_lamp));
+    let average = vec3f(0.062, 0.029, 0.016);
+    let up = vec3f(0.0, 0.0, 1.0);
+    return wood(average, up, across, pool) / wood(average, up, vec2f(0.0), 1.0);
+}
+
+// A grid of `GRID` tiles, each its own strip, because the lamp needs only a few samples.
+const GRID: vec2u = vec2u(24u, 12u);
+
 @vertex
-fn vs_present(@builtin(vertex_index) vertex: u32) -> Screen {
-    let p = vec2f(f32((vertex << 1u) & 2u), f32(vertex & 2u));
-    return Screen(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), p, 1.0);
+fn vs_present(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tile: u32) -> Lit {
+    let at = vec2u(tile % GRID.x, tile / GRID.x) + vec2u(vertex & 1u, vertex >> 1u);
+    let uv = vec2f(at) / vec2f(GRID);
+    return Lit(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, lamp_on_wood(uv));
 }
 
 fn read(uv: vec2f) -> vec4f {
@@ -68,10 +90,12 @@ fn noise(p: vec2f) -> f32 {
 }
 
 @fragment
-fn fs_present(in: Screen) -> @location(0) vec4f {
+fn fs_present(in: Lit) -> @location(0) vec4f {
     let q = in.uv - 0.5;
     let vignette = 1.0 - 0.55 * dot(q, q);
-    let linear = clamp(tone_map(max(read(in.uv).rgb, vec3f(0.0)) * vignette * EXPOSURE), vec3f(0.0), vec3f(1.0));
+    let drawn = max(read(in.uv), vec4f(0.0));
+    let light = drawn.rgb * mix(in.lamp, vec3f(1.0), min(drawn.a, 1.0));
+    let linear = clamp(tone_map(light * vignette * EXPOSURE), vec3f(0.0), vec3f(1.0));
     let encoded = select(1.055 * pow(linear, vec3f(1.0 / 2.4)) - 0.055, linear * 12.92, linear <= vec3f(0.0031308));
     // Dither in display values so dark gradients do not band.
     let shown = encoded + (noise(in.clip.xy) - 0.5) / 255.0;
