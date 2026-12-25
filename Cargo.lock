@@ -3584,6 +3584,7 @@ dependencies = [
  "anyhow",
  "clap",
  "hound",
+ "tonebench-captures",
  "tonebench-dsp",
  "tonebench-engine",
 ]

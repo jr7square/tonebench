@@ -12,7 +12,18 @@ use tonebench_engine::{FileKind, Preset, Processor, engine_with_files};
 const BLOCK: usize = 256;
 
 /// Effects that are loaded from files.
-static FILE_KINDS: &[FileKind] = &[];
+static FILE_KINDS: &[FileKind] = &[
+    FileKind {
+        descriptor: &tonebench_captures::EFFECTS[0],
+        rings_out: false,
+        load: |path, rate| Ok(tonebench_captures::load_nam(path, rate)?),
+    },
+    FileKind {
+        descriptor: &tonebench_captures::EFFECTS[1],
+        rings_out: false,
+        load: |path, rate| Ok(tonebench_captures::load_cab(path, rate)?),
+    },
+];
 
 #[derive(Parser)]
 #[command(version, about = "Guitar effects from the command line")]
