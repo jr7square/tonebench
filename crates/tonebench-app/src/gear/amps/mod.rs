@@ -132,10 +132,10 @@ impl Paint {
 
     /// The enclosure and the lettering.
     fn colors(self) -> (Finish, Vec3) {
-        let (light, dark) = (rgb(0xF6F1E4), rgb(0x17171A));
+        let (light, dark) = (rgb(0xF6F1E4), rgb(0x0B0B0D));
         match self {
-            Self::Green => (Finish::PowderCoat(rgb(0x4E9A5B)), dark),
-            Self::Gold => (Finish::MetalFlake(rgb(0xC79A45)), dark),
+            Self::Green => (Finish::PowderCoat(rgb(0x5AA868)), dark),
+            Self::Gold => (Finish::MetalFlake(rgb(0xD9AE58)), dark),
             Self::Black => (Finish::PowderCoat(rgb(0x1B1B1E)), light),
             Self::Orange => (Finish::PowderCoat(rgb(0xE5702A)), dark),
             Self::Yellow => (Finish::PowderCoat(rgb(0xE9BE2E)), dark),
@@ -202,7 +202,7 @@ fn design(look: Look) -> Design {
             corner: 5.0,
             cover: black,
             place: Place::Below,
-            panel: Finish::BrushedMetal(rgb(0xD0A44E)),
+            panel: Finish::BrushedMetal(rgb(0xE0B862)),
             ink: coal,
             knob: KnobStyle::Capped(rgb(0xE2B75C)),
             lamp: red,
@@ -292,8 +292,8 @@ fn design(look: Look) -> Design {
             corner: 5.0,
             cover: black,
             place: Place::Below,
-            panel: Finish::BrushedMetal(rgb(0xC3C7CC)),
-            ink: rgb(0x16305E),
+            panel: Finish::BrushedMetal(rgb(0xD2D6DA)),
+            ink: rgb(0x0C1C3C),
             knob: KnobStyle::Capped(rgb(0xD6DADF)),
             lamp: red,
         },
@@ -322,8 +322,8 @@ fn design(look: Look) -> Design {
             corner: 4.0,
             cover: Finish::Tolex(rgb(0x131416)),
             place: Place::Below,
-            panel: Finish::BrushedMetal(rgb(0x8E9399)),
-            ink: coal,
+            panel: Finish::BrushedMetal(rgb(0x3E4247)),
+            ink: rgb(0xEAF2FA),
             knob: KnobStyle::Metal,
             lamp: rgb(0x4DA8FF),
         },

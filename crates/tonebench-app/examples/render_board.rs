@@ -17,7 +17,7 @@ use anyhow::{Context, Result, bail};
 use eframe::wgpu;
 use glam::{Vec2, Vec3};
 use tonebench_app::{
-    gear::{face, lane_color, merge_face},
+    gear::{self, captured_face, face, lane_color, merge_face},
     render::{Quality, Renderer},
     scene::{
         Cable, Camera, Controls, Face, Finish, Font, Item, KnobStyle, Light, Part, PartKind, Pose,
@@ -895,7 +895,11 @@ fn close_up(ids: &str, size: [u32; 2]) -> Result<Scene> {
         let (id, led) = id.strip_prefix('-').map_or((id, 1.0), |id| (id, 0.0));
         let captures = || tonebench_captures::EFFECTS.iter().find(|e| e.id == id);
         let effect = find_effect(id).or_else(captures);
-        let face = face(effect.with_context(|| format!("no effect or scene {id}"))?);
+        let look = gear::Look::all().find(|look| look.id() == id);
+        let face = match look {
+            Some(look) => captured_face(&tonebench_captures::EFFECTS[0], look),
+            None => face(effect.with_context(|| format!("no effect or scene {id}"))?),
+        };
         let mut item = item(face, x + face.size.x / 2.0, 0.0, led);
         item.controls.knobs = vec![0.62, 0.35, 0.5, 0.65, 0.4, 0.3, 0.45, 0.6, 0.75];
         x += face.size.x + GAP;

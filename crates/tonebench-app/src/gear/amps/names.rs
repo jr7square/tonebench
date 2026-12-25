@@ -1,6 +1,6 @@
 //! Tells amps by what their captures are called.
 
-use std::path::Path;
+use std::{ffi::OsStr, path::Path};
 
 use tonebench_captures::About;
 
@@ -13,55 +13,145 @@ const AMPS: &[(Look, &[&str])] = &[
     (
         Look::Tweed,
         &[
-            "tweed", "5e3", "5f1", "5f2", "5f4", "5f6", "5f6a", "5e8", "bassman 59", "59 bassman",
+            "tweed",
+            "5e3",
+            "5f1",
+            "5f2",
+            "5f4",
+            "5f6",
+            "5f6a",
+            "5e8",
+            "bassman 59",
+            "59 bassman",
             "1959 bassman",
         ],
     ),
     (
         Look::Ivory,
-        &["5153", "5150iii", "5150 iii", "5150 3", "evh", "lbx", "lbxii"],
+        &[
+            "5153", "5150iii", "5150 iii", "5150 3", "evh", "lbx", "lbxii",
+        ],
     ),
     (
         Look::Block,
-        &["5150", "5152", "6505", "6534", "peavey", "invective", "jsx", "triple xxx"],
+        &[
+            "5150",
+            "5152",
+            "6505",
+            "6534",
+            "peavey",
+            "invective",
+            "jsx",
+            "triple xxx",
+        ],
     ),
     (
         Look::Hardwood,
         &[
-            "mark i", "mark ii", "mark iia", "mark iib", "mark iic", "mark iii", "mark iv",
-            "mark v", "mark vii", "mark 1", "mark 2", "mark 3", "mark 4", "mark 5", "mark 7",
-            "mkii", "mkiii", "mkiv", "mkv", "mk iic", "mk iii", "mk iv", "mk v", "iic", "jp2c",
-            "jp 2c", "boogie mark",
+            "mark i",
+            "mark ii",
+            "mark iia",
+            "mark iib",
+            "mark iic",
+            "mark iii",
+            "mark iv",
+            "mark v",
+            "mark vii",
+            "mark 1",
+            "mark 2",
+            "mark 3",
+            "mark 4",
+            "mark 5",
+            "mark 7",
+            "mkii",
+            "mkiii",
+            "mkiv",
+            "mkv",
+            "mk iic",
+            "mk iii",
+            "mk iv",
+            "mk v",
+            "iic",
+            "jp2c",
+            "jp 2c",
+            "boogie mark",
         ],
     ),
     (
         Look::Rectifier,
         &[
-            "rectifier", "recto", "dual rec", "dualrec", "triple rec", "triplerec", "mesa",
-            "boogie", "badlander", "roadking", "road king", "stiletto",
+            "rectifier",
+            "recto",
+            "dual rec",
+            "dualrec",
+            "triple rec",
+            "triplerec",
+            "mesa",
+            "boogie",
+            "badlander",
+            "roadking",
+            "road king",
+            "stiletto",
         ],
     ),
-    (
-        Look::Jazz,
-        &["jc", "jazz chorus", "roland"],
-    ),
+    (Look::Jazz, &["jc", "jazz chorus", "roland"]),
     (
         Look::Plexi,
         &[
-            "marshall", "jcm", "jmp", "jtm", "jvm", "dsl", "plexi", "super lead", "superlead",
-            "silver jubilee", "jubilee", "2203", "2204", "2555", "1959", "1987", "friedman",
-            "be100", "be 100", "dirty shirley", "ceriatone",
+            "marshall",
+            "jcm",
+            "jmp",
+            "jtm",
+            "jvm",
+            "dsl",
+            "plexi",
+            "super lead",
+            "superlead",
+            "silver jubilee",
+            "jubilee",
+            "2203",
+            "2204",
+            "2555",
+            "1959",
+            "1987",
+            "friedman",
+            "be100",
+            "be 100",
+            "dirty shirley",
+            "ceriatone",
         ],
     ),
     (
         Look::Chime,
-        &["vox", "ac30", "ac15", "ac10", "ac4", "ac 30", "ac 15", "ac 10", "matchless", "dc30",
-          "bad cat", "badcat"],
+        &[
+            "vox",
+            "ac30",
+            "ac15",
+            "ac10",
+            "ac4",
+            "ac 30",
+            "ac 15",
+            "ac 10",
+            "matchless",
+            "dc30",
+            "bad cat",
+            "badcat",
+        ],
     ),
     (
         Look::Orange,
-        &["orange", "rockerverb", "thunderverb", "tiny terror", "dark terror", "or15", "or50",
-          "or80", "or100", "or120"],
+        &[
+            "orange",
+            "rockerverb",
+            "thunderverb",
+            "tiny terror",
+            "dark terror",
+            "or15",
+            "or50",
+            "or80",
+            "or100",
+            "or120",
+        ],
     ),
     (
         Look::Stage,
@@ -71,57 +161,135 @@ const AMPS: &[(Look, &[&str])] = &[
         Look::Bass,
         &["ampeg", "svt", "b15", "b 15", "portaflex", "v4b"],
     ),
-    (
-        Look::Lead,
-        &["soldano", "slo", "decatone"],
-    ),
+    (Look::Lead, &["soldano", "slo", "decatone"]),
     (
         Look::Boutique,
-        &["dumble", "ods", "overdrive special", "steel string singer", "two rock", "tworock",
-          "fuchs", "bludotone", "suhr", "carr", "morgan", "trainwreck"],
+        &[
+            "dumble",
+            "ods",
+            "overdrive special",
+            "steel string singer",
+            "two rock",
+            "tworock",
+            "fuchs",
+            "bludotone",
+            "suhr",
+            "carr",
+            "morgan",
+            "trainwreck",
+        ],
     ),
     (
         Look::Steel,
-        &["engl", "powerball", "fireball", "diezel", "vh4", "herbert", "hagen", "bogner",
-          "uberschall", "ecstasy", "shiva", "hughes kettner", "kettner", "triamp", "driftwood",
-          "revv", "fortin"],
+        &[
+            "engl",
+            "powerball",
+            "fireball",
+            "diezel",
+            "vh4",
+            "herbert",
+            "hagen",
+            "bogner",
+            "uberschall",
+            "ecstasy",
+            "shiva",
+            "hughes kettner",
+            "kettner",
+            "triamp",
+            "driftwood",
+            "revv",
+            "fortin",
+        ],
     ),
     (
         Look::Blackface,
-        &["fender", "blackface", "silverface", "twin reverb", "twin", "deluxe reverb", "princeton",
-          "vibrolux", "vibroverb", "bandmaster", "showman", "bassman", "hot rod deluxe",
-          "blues junior", "champ"],
+        &[
+            "fender",
+            "blackface",
+            "silverface",
+            "twin reverb",
+            "twin",
+            "deluxe reverb",
+            "princeton",
+            "vibrolux",
+            "vibroverb",
+            "bandmaster",
+            "showman",
+            "bassman",
+            "hot rod deluxe",
+            "blues junior",
+            "champ",
+        ],
     ),
 ];
 
 const PEDALS: &[(Paint, &[&str])] = &[
     (
         Paint::Green,
-        &["tube screamer", "tubescreamer", "screamer", "ts808", "ts 808", "ts9", "ts 9", "ts10",
-          "808", "odr", "big muff russian", "green"],
+        &[
+            "tube screamer",
+            "tubescreamer",
+            "screamer",
+            "ts808",
+            "ts 808",
+            "ts9",
+            "ts 9",
+            "ts10",
+            "808",
+            "odr",
+            "big muff russian",
+            "green",
+        ],
     ),
     (Paint::Gold, &["klon", "centaur", "ktr", "gold"]),
-    (Paint::Yellow, &["sd1", "sd 1", "od250", "dod 250", "od 250", "od3", "yellow"]),
+    (
+        Paint::Yellow,
+        &["sd1", "sd 1", "od250", "dod 250", "od 250", "od3", "yellow"],
+    ),
     (Paint::Orange, &["ds1", "ds 1", "ds2", "orange"]),
-    (Paint::Blue, &["bd2", "bd 2", "blues driver", "bluesbreaker", "fuzz face", "blue"]),
+    (
+        Paint::Blue,
+        &[
+            "bd2",
+            "bd 2",
+            "blues driver",
+            "bluesbreaker",
+            "fuzz face",
+            "blue",
+        ],
+    ),
     (Paint::Red, &["fulltone", "ocd", "red"]),
-    (Paint::Black, &["rat", "proco", "hm2", "hm 2", "metal zone", "mt2", "guv", "precision drive"]),
+    (
+        Paint::Black,
+        &[
+            "rat",
+            "proco",
+            "hm2",
+            "hm 2",
+            "metal zone",
+            "mt2",
+            "guv",
+            "precision drive",
+        ],
+    ),
 ];
 
 /// What the gear of a capture looks like, or nothing if there is no telling. What
 /// the file says counts more than what it is called, which counts more than the
 /// folder it is in.
 pub fn recognise(path: &Path, about: &About) -> Option<Look> {
-    let name = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy();
+    fn name(part: Option<&OsStr>) -> String {
+        part.unwrap_or_default().to_string_lossy().into_owned()
+    }
     let texts = [
         format!("{} {}", about.make, about.model),
         about.name.clone(),
-        name(path.file_stem()).into_owned(),
-        name(path.parent().and_then(Path::file_name)).into_owned(),
+        name(path.file_stem()),
+        name(path.parent().and_then(Path::file_name)),
     ];
     let texts = texts.each_ref().map(|text| words(text));
     if about.kind == "pedal" {
-        let known = first(PEDALS, &texts).map(|paint| *paint);
+        let known = first(PEDALS, &texts).copied();
         return Some(Look::Pedal(known.unwrap_or(Paint::Silver)));
     }
     first(AMPS, &texts).copied()
@@ -129,9 +297,9 @@ pub fn recognise(path: &Path, about: &About) -> Option<Look> {
 
 fn first<'a, T>(names: &'a [(T, &[&str])], texts: &[Vec<String>]) -> Option<&'a T> {
     texts.iter().find_map(|text| {
-        let known = names.iter().find(|(_, names)| {
-            names.iter().any(|name| contains(text, name))
-        });
+        let known = names
+            .iter()
+            .find(|(_, names)| names.iter().any(|name| contains(text, name)));
         known.map(|(what, _)| what)
     })
 }
