@@ -16,6 +16,11 @@ use crate::{Callback, Config, Error, Event, Format, Port, Ports, Stats, ports::c
 /// Waking a sleeping USB interface can take more than a second.
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// PipeWire 1.6.12 sometimes crashes if a client is closed right after its audio
+/// stopped, as its data thread may still be finishing. Out of thousands of
+/// closes, a pause of 10 ms already made that about 20 times rarer.
+const CLOSE_DELAY: Duration = Duration::from_millis(50);
+
 pub(crate) fn ports() -> Result<Ports, Error> {
     Ok(list(&connect("tonebench-ports")?))
 }
@@ -141,7 +146,7 @@ impl Connection {
             .activate_async(Notifications(Arc::clone(&shared)), process)
             .map_err(refused)?;
         let mut stream = Stream {
-            client,
+            client: Some(client),
             input: input_latency_port,
             outputs: latency_ports,
             shared,
@@ -174,8 +179,8 @@ impl Connection {
 /// Running audio. Dropping it stops the audio, then frees the callback on the
 /// dropping thread.
 pub struct Stream {
-    // Goes first: the ports below keep the client open.
-    client: Active,
+    /// Only `None` while being dropped.
+    client: Option<Active>,
     input: jack::Port<Unowned>,
     outputs: [jack::Port<Unowned>; 2],
     shared: Arc<Shared>,
@@ -229,7 +234,7 @@ impl Stream {
     /// Lists the ports that can be chosen in [`Config`], without our own.
     #[must_use]
     pub fn ports(&self) -> Ports {
-        list(self.client.as_client())
+        list(self.client())
     }
 
     /// Stops the audio and returns the callback, so that it can be started
@@ -241,8 +246,13 @@ impl Stream {
         callback.filter(|_| !self.shared.panicked.load(Relaxed))
     }
 
+    fn client(&self) -> &Client {
+        let client = self.client.as_ref();
+        client.expect("open until dropped").as_client()
+    }
+
     fn connect(&self, config: &Config) -> Result<(), Error> {
-        let client = self.client.as_client();
+        let client = self.client();
         let own = |port: &jack::Port<Unowned>| port.name().map_err(refused);
         if let Some(source) = &config.input {
             let connected = client.connect_ports_by_name(source, &own(&self.input)?);
@@ -275,5 +285,10 @@ impl Drop for Stream {
     fn drop(&mut self) {
         // Closing the client would leak this if the server has gone away.
         drop(self.shared.stop());
+        // On an error the server has gone away, and the client with it.
+        if let Some(Ok((client, ..))) = self.client.take().map(Active::deactivate) {
+            sleep(CLOSE_DELAY);
+            drop(client);
+        }
     }
 }
