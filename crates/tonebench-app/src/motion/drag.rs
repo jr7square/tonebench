@@ -6,9 +6,9 @@ use glam::Vec2;
 use tonebench_engine::{BlockId, Place, Side};
 
 use super::cable::{Cable, Socket};
-use super::layout::{self, EMPTY, MARGIN, Slot};
+use super::layout::{self, EMPTY, EMPTY_JACKS, MARGIN, Slot};
 use super::line::{Key, Kind, Token, place, unit_after, unit_before, unit_from};
-use super::pedal::{Pedal, face_of};
+use super::pedal::{Pedal, face_of, jack_line};
 use super::spring::Clock;
 use super::{BlockView, Board, Gesture, Intent, LEAD, Placement, sane_point};
 use crate::scene::Face;
@@ -61,10 +61,12 @@ impl Guest {
                 Kind::Close => 1,
                 Kind::Divider => usize::MAX - GUEST,
             };
+            let face = pedals.get(index).map(|pedal| pedal.view.face);
             Token {
                 kind,
                 id: BlockId::default(),
-                size: pedals.get(index).map_or(Vec2::ZERO, |p| p.view.face.size),
+                size: face.map_or(Vec2::ZERO, |face| face.size),
+                jacks: face.map_or(0.0, jack_line),
                 pedal: GUEST + index,
             }
         });
@@ -80,10 +82,8 @@ impl Guest {
 
     /// Whether it waits for this block.
     pub fn is_for(&self, view: &BlockView, place: Place) -> bool {
-        let boxes = if view.merge.is_some() { 2 } else { 1 };
         self.waited.is_some()
             && self.place == place
-            && self.pedals.len() == boxes
             && (self.pedals.iter())
                 .all(|pedal| std::ptr::eq(pedal.view.face, face_of(view, pedal.merge)))
     }
@@ -422,7 +422,7 @@ impl Board {
                     let y = slots[open].center.y + slots[open].lanes[lane];
                     self.empty_lanes.push(EmptyLane {
                         index: before + 1,
-                        center: Vec2::new(f32::midpoint(left, right), y),
+                        center: Vec2::new(f32::midpoint(left, right), y - EMPTY_JACKS),
                         half: Vec2::new(right - left, EMPTY.y) / 2.0,
                     });
                 }

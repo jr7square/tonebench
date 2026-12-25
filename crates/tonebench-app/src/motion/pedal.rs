@@ -262,7 +262,7 @@ impl Pedal {
     /// a lane is concerned.
     pub fn is_level(&self, side: Side, other: &Self) -> bool {
         let lane = self.center.target.y + self.lanes[usize::from(side == Side::B)];
-        (lane - other.center.target.y).abs() < 1.0
+        (lane - other.center.target.y - jack_line(other.view.face)).abs() < 1.0
     }
 
     /// Position and height of a cable socket. Where a box has one for each lane,
@@ -276,7 +276,7 @@ impl Pedal {
     }
 
     /// Whether `point` is on the pedal, and the control it would operate.
-    /// Everything except knobs and footswitches is bare enclosure.
+    /// Everything except knobs and switches is bare enclosure.
     pub fn hit(&self, point: Vec2) -> Option<Option<usize>> {
         let point = point - self.center.value;
         is_inside(self.view.face, point).then(|| {
@@ -289,6 +289,9 @@ impl Pedal {
                     let (radius, reach) = match part.kind {
                         PartKind::Knob { param, radius, .. } if param < self.knobs.len() => {
                             (radius, (radius + 2.5).max(7.0))
+                        }
+                        PartKind::Toggle { param, radius } if param < self.knobs.len() => {
+                            (radius, radius + 2.0)
                         }
                         PartKind::Footswitch { radius } => (radius, (radius + 4.0).max(9.0)),
                         _ => return None,
@@ -347,6 +350,12 @@ fn find_jacks(face: &Face, output: bool) -> [Vec2; 2] {
         jacks().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(edge),
         jacks().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(edge),
     ]
+}
+
+/// Height of the line that a face's cables are on, relative to its centre.
+pub(super) fn jack_line(face: &Face) -> f32 {
+    let [upper, lower] = find_jacks(face, false);
+    f32::midpoint(upper.y, lower.y)
 }
 
 /// Whether a point relative to the centre is within the rounded outline.

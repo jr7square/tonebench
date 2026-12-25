@@ -201,6 +201,8 @@ enum Gesture {
 
 #[derive(Clone, Copy, Debug)]
 struct Knob {
+    /// Whether it only knows off and on.
+    is_toggle: bool,
     key: Key,
     part: usize,
     param: usize,
@@ -341,14 +343,21 @@ impl Board {
     }
 
     /// Puts keyboard focus on a block, or on one of its face's parts. The part
-    /// is highlighted unless the pointer is over a control.
+    /// is highlighted unless the pointer is over a control. For a split, it is
+    /// a part of the box that joins its lanes.
     pub fn set_focus(&mut self, focus: Option<(BlockId, Option<usize>)>) {
-        self.focus = focus
-            .filter(|(id, _)| self.index(*id).is_some())
-            .map(|(id, part)| (id.into(), part));
+        self.focus = focus.and_then(|(id, part)| {
+            let merge = Key { id, merge: true };
+            let key = if self.index(merge).is_some() {
+                merge
+            } else {
+                id.into()
+            };
+            self.index(key).map(|_| (key, part))
+        });
     }
 
-    /// Like [`Board::set_focus`] for the knob of a parameter, on whichever box
+    /// Like [`Board::set_focus`] for the knob or toggle of a parameter, on whichever box
     /// of the block has it.
     pub fn focus_knob(&mut self, knob: Option<(BlockId, usize)>) {
         self.focus = knob.and_then(|(id, param)| {
@@ -368,14 +377,16 @@ impl Board {
         })
     }
 
-    /// Centre and radius of the knob of a parameter, on whichever box of the
+    /// Centre and radius of the knob or toggle of a parameter, on whichever box of the
     /// block has it.
     #[must_use]
     pub fn knob_placement(&self, id: BlockId, param: usize) -> Option<(Vec2, f32)> {
         let (pedal, part) = self.find_knob(id, param)?;
         let part = &pedal.view.face.parts[part];
         match part.kind {
-            PartKind::Knob { radius, .. } => Some((pedal.center.value + part.center, radius)),
+            PartKind::Knob { radius, .. } | PartKind::Toggle { radius, .. } => {
+                Some((pedal.center.value + part.center, radius))
+            }
             _ => None,
         }
     }
@@ -610,6 +621,12 @@ impl Board {
         };
         let key = self.pedals[index].key();
         self.gesture = Some(if let Some(knob) = self.knob(index, part) {
+            if knob.is_toggle {
+                self.set_knob(knob, if knob.origin < 0.5 { 1.0 } else { 0.0 });
+                self.intents.push(Intent::GestureEnded);
+                self.gesture = None;
+                return;
+            }
             Gesture::Turn {
                 knob,
                 last: point,
@@ -633,7 +650,8 @@ impl Board {
         });
     }
 
-    /// Resets a knob. Anything else takes it as an ordinary press.
+    /// Resets a knob, and leaves a toggle alone. Anything else takes it as an
+    /// ordinary press.
     fn double_click(&mut self, point: Vec2) {
         let hit = self.hit(point);
         let knob = hit.and_then(|(index, part)| Some((index, self.knob(index, part)?)));
@@ -654,6 +672,10 @@ impl Board {
             return;
         };
         self.pointer = Some(point);
+        if knob.is_toggle {
+            // The first press flipped it, and that is what was meant.
+            return;
+        }
         self.gesture = None;
         let default = self.pedals[index].view.defaults.get(knob.param).copied();
         let travel = default.map_or(knob.origin, sane_travel);
@@ -679,7 +701,11 @@ impl Board {
             Some(_) => return,
         }
         let notch = if self.fine { NOTCH * FINE } else { NOTCH };
-        let travel = self.travel(knob) + notches * notch;
+        let travel = match knob.is_toggle {
+            true if notches == 0.0 => return,
+            true => f32::from(notches > 0.0),
+            false => self.travel(knob) + notches * notch,
+        };
         self.set_knob(knob, sane_travel(travel));
         self.gesture = Some(Gesture::Wheel { knob, idle: 0.0 });
     }
@@ -901,8 +927,10 @@ impl Board {
     fn find_knob(&self, id: BlockId, wanted: usize) -> Option<(&Pedal, usize)> {
         let boxes = self.pedals.iter().filter(|pedal| pedal.view.id == id);
         boxes.into_iter().find_map(|pedal| {
-            let is_wanted =
-                |kind: &PartKind| matches!(kind, PartKind::Knob { param, .. } if *param == wanted);
+            let is_wanted = |kind: &PartKind| match kind {
+                PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => *param == wanted,
+                _ => false,
+            };
             let mut parts = pedal.view.face.parts.iter();
             Some((pedal, parts.position(|part| is_wanted(&part.kind))?))
         })
@@ -927,17 +955,20 @@ impl Board {
             })
     }
 
-    /// The knob that is a part of a pedal.
+    /// The knob or toggle that is a part of a pedal.
     fn knob(&self, index: usize, part: Option<usize>) -> Option<Knob> {
         let (part, pedal) = (part?, &self.pedals[index]);
         let view = &pedal.view;
         match view.face.parts.get(part)?.kind {
-            PartKind::Knob { param, .. } => Some(Knob {
-                key: pedal.key(),
-                part,
-                param,
-                origin: *view.knobs.get(param)?,
-            }),
+            ref kind @ (PartKind::Knob { param, .. } | PartKind::Toggle { param, .. }) => {
+                Some(Knob {
+                    is_toggle: matches!(kind, PartKind::Toggle { .. }),
+                    key: pedal.key(),
+                    part,
+                    param,
+                    origin: *view.knobs.get(param)?,
+                })
+            }
             _ => None,
         }
     }

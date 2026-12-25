@@ -1,4 +1,5 @@
 //! Places gear in rows, left to right, and the lanes of splits above each other.
+//! What is next to each other has its sockets level.
 //!
 //! A row never breaks inside a split. If a split is too wide for the board, each
 //! of its lanes wraps like a small board of its own between the two boxes, so
@@ -17,9 +18,11 @@ pub(super) const ROW_GAP: f32 = 36.0;
 /// Space between the boxes of a split and its lanes, where cables fan out.
 pub(super) const FORK: f32 = 70.0;
 /// Space between lanes.
-const LANE_GAP: f32 = 30.0;
-/// Room kept in an empty lane, so that a pedal fits without anything moving.
-pub(super) const EMPTY: Vec2 = Vec2::new(84.0, 118.0);
+const LANE_GAP: f32 = 36.0;
+/// Room kept in an empty lane, so that a pedal fits without anything moving,
+/// and the height of such a pedal's sockets relative to its centre.
+pub(super) const EMPTY: Vec2 = Vec2::new(84.0, 125.0);
+pub(super) const EMPTY_JACKS: f32 = -20.0;
 
 /// Where a box belongs.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -72,13 +75,13 @@ fn flow(line: &[Token], start: usize, width: f32, slots: &mut [Slot]) -> Rows {
         let unit = if line[end].kind == Kind::Open {
             fork(line, end, width, slots)
         } else {
-            let size = line[end].size;
-            slots[end].center = Vec2::new(size.x / 2.0, 0.0);
+            let Token { size, jacks, .. } = line[end];
+            slots[end].center = Vec2::new(size.x / 2.0, -jacks);
             Unit {
                 end: end + 1,
                 width: size.x,
-                above: size.y / 2.0,
-                below: size.y / 2.0,
+                above: size.y / 2.0 + jacks,
+                below: size.y / 2.0 - jacks,
             }
         };
         if end > row && x + unit.width > width + 0.01 {
@@ -98,8 +101,8 @@ fn flow(line: &[Token], start: usize, width: f32, slots: &mut [Slot]) -> Rows {
         return Rows {
             end,
             size: EMPTY,
-            first: EMPTY.y / 2.0,
-            last: EMPTY.y / 2.0,
+            first: EMPTY.y / 2.0 + EMPTY_JACKS,
+            last: EMPTY.y / 2.0 + EMPTY_JACKS,
         };
     }
     close_row(line, row..end, top + above, below, slots);
@@ -121,7 +124,7 @@ fn close_row(line: &[Token], row: std::ops::Range<usize>, y: f32, below: f32, sl
             depth -= 1;
         }
         if depth == 0 {
-            slots[index].below = below;
+            slots[index].below = below + line[index].jacks;
         }
         if line[index].kind == Kind::Open {
             depth += 1;
@@ -129,10 +132,11 @@ fn close_row(line: &[Token], row: std::ops::Range<usize>, y: f32, below: f32, sl
     }
 }
 
-/// Arranges a split with both boxes at height zero.
+/// Arranges a split with the sockets of both boxes at height zero.
 fn fork(line: &[Token], open: usize, width: f32, slots: &mut [Slot]) -> Unit {
     let close = unit_from(line, open).end - 1;
     let (first, last) = (line[open].size, line[close].size);
+    let (first_jacks, last_jacks) = (line[open].jacks, line[close].jacks);
     let room = (width - first.x - last.x - 2.0 * FORK).max(0.0);
     let a = flow(line, open + 1, room, slots);
     let b = flow(line, a.end + 1, room, slots);
@@ -146,16 +150,17 @@ fn fork(line: &[Token], open: usize, width: f32, slots: &mut [Slot]) -> Unit {
     shift(&mut slots[a.end + 1..close], lane_at(&b, half - b.first));
 
     let end = left + inner + FORK;
-    slots[open].center = Vec2::new(first.x / 2.0, 0.0);
-    slots[open].lanes = [-half, half];
-    slots[close].lanes = [-half, half];
-    slots[close].center = Vec2::new(end + last.x / 2.0, 0.0);
-    let box_half = first.y.max(last.y) / 2.0;
+    slots[open].center = Vec2::new(first.x / 2.0, -first_jacks);
+    slots[open].lanes = [-half, half].map(|lane| lane + first_jacks);
+    slots[close].lanes = [-half, half].map(|lane| lane + last_jacks);
+    slots[close].center = Vec2::new(end + last.x / 2.0, -last_jacks);
+    let box_above = (first.y / 2.0 + first_jacks).max(last.y / 2.0 + last_jacks);
+    let box_below = (first.y / 2.0 - first_jacks).max(last.y / 2.0 - last_jacks);
     Unit {
         end: close + 1,
         width: end + last.x,
-        above: box_half.max(half + a.last),
-        below: box_half.max(half + b.size.y - b.first),
+        above: box_above.max(half + a.last),
+        below: box_below.max(half + b.size.y - b.first),
     }
 }
 

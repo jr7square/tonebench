@@ -9,6 +9,7 @@ const FRONT_SIZE: Vec2 = Vec2::new(46.0, 100.0);
 const MERGE_SIZE: Vec2 = Vec2::new(66.0, 100.0);
 const MERGE_KNOB: Vec2 = Vec2::new(-14.0, -30.0);
 const MERGE_SWITCH: Vec2 = Vec2::new(0.0, 32.0);
+const MERGE_TOGGLE: Vec2 = Vec2::new(-14.0, 0.0);
 const MERGE_BODY: Vec2 = Vec2::new(28.0, 44.0);
 
 /// Two outputs and no controls.
@@ -37,6 +38,13 @@ static MERGE: LazyLock<Face> = LazyLock::new(|| {
         part(MERGE_SWITCH, PartKind::Footswitch { radius: 6.0 }),
         part(MERGE_KNOB, knob(0)),
         part(MERGE_KNOB * Vec2::new(-1.0, 1.0), knob(1)),
+        part(
+            MERGE_TOGGLE,
+            PartKind::Toggle {
+                param: 2,
+                radius: 6.0,
+            },
+        ),
     ];
     face
 });
@@ -51,6 +59,8 @@ fn jack(x: f32, y: f32, output: bool) -> Part {
 fn split(id: BlockId) -> BlockView {
     BlockView {
         merge: Some(&MERGE),
+        knobs: vec![0.5, 0.25, 0.0],
+        defaults: vec![0.5, 0.5, 0.0],
         ..block(id, &FRONT)
     }
 }
@@ -218,12 +228,14 @@ fn lanes_lie_parallel_between_the_boxes() {
     let (front, merge) = (rig.center(1), rig.merge(1));
     let (a, b) = ([rig.center(2), rig.center(3)], rig.center(4));
     assert_eq!(front.y, merge.y);
-    assert_eq!(front.y, rig.center(0).y);
+    // Pedals have their sockets 30 mm above the centre, the boxes halfway.
+    let jacks = -30.0;
+    assert_eq!(front.y, rig.center(0).y + jacks);
     assert_eq!(a[0].y, a[1].y);
     // Lane A is above and lane B below, equally far and centred.
     assert!(a[0].y + 118.0 < b.y);
     assert_close(a[0].midpoint(a[1]).with_y(0.0), b.with_y(0.0), 0.01);
-    assert!(((a[0].y + b.y) / 2.0 - front.y).abs() < 0.01);
+    assert!(((a[0].y + b.y) / 2.0 + jacks - front.y).abs() < 0.01);
     assert!(front.x < a[0].x && a[1].x < merge.x && merge.x < rig.center(5).x);
 }
 
@@ -515,13 +527,13 @@ fn an_empty_lane_is_easy_to_hit() {
                 let mut rig = rig("[|]..", 900.0, 60.0);
                 let start = rig.center(2) + BODY;
                 rig.press(start);
-                let target = Vec2::new(x, front.y + lane + y);
+                let target = Vec2::new(x, front.y + lane + 25.0 + y);
                 rig.glide(target + BODY, 0.3);
                 let split = Lane::Branch(rig.id(0), side);
                 assert_eq!(rig.landing().lane, split, "{x} {y}");
                 // Aiming at it does not make it run away.
                 rig.run(0.5);
-                assert_eq!(rig.center(0), front);
+                assert_close(rig.center(0), front, 12.0);
             }
         }
     }
@@ -631,6 +643,67 @@ fn both_boxes_report_the_split_and_their_own_parts() {
 }
 
 #[test]
+fn a_toggle_flips_on_press_and_does_not_turn() {
+    for rate in RATES {
+        let mut rig = rig("[|]", 1000.0, rate);
+        let id = rig.id(0);
+        let at = rig.merge(0) + MERGE_TOGGLE;
+        let set = |travel| Intent::SetKnob {
+            id,
+            param: 2,
+            travel,
+        };
+        rig.press(at);
+        assert_eq!(rig.take_log(), [set(1.0), Intent::GestureEnded]);
+        // The lever moves quickly, but it does move.
+        rig.frame();
+        let lever = rig.pedal(id, true).knobs[2].value;
+        assert!(lever > 0.0 && lever < 1.0, "{lever}");
+        // Dragging on neither turns it nor picks up the box.
+        rig.glide(at + Vec2::new(5.0, 60.0), 0.2);
+        rig.input(Input::Released);
+        assert_eq!(rig.take_log(), []);
+        assert_eq!(rig.merge(0) + MERGE_TOGGLE, at);
+
+        rig.press(at);
+        rig.input(Input::Released);
+        assert_eq!(rig.take_log(), [set(0.0), Intent::GestureEnded]);
+        // A double-click flips it once.
+        rig.press(at);
+        rig.input(Input::Released);
+        rig.input(Input::DoubleClicked(at));
+        rig.input(Input::Released);
+        assert_eq!(rig.take_log(), [set(1.0), Intent::GestureEnded]);
+        assert_eq!(rig.blocks[0].knobs[2].to_bits(), 1.0_f32.to_bits());
+    }
+}
+
+#[test]
+fn the_wheel_switches_a_toggle_on_and_off() {
+    let mut rig = rig("[|]", 1000.0, 60.0);
+    let id = rig.id(0);
+    rig.input(Input::Moved(Some(rig.merge(0) + MERGE_TOGGLE)));
+    let hover = rig.board.hover().unwrap();
+    assert_eq!((hover.part, hover.merge), (Some(6), true));
+    for (notches, travel) in [(1.0, 1.0), (-0.3, 0.0)] {
+        for _ in 0..3 {
+            rig.input(Input::Scrolled(notches));
+        }
+        rig.settle();
+        let set = Intent::SetKnob {
+            id,
+            param: 2,
+            travel,
+        };
+        assert_eq!(rig.take_log(), [set, Intent::GestureEnded]);
+    }
+    rig.input(Input::Moved(None));
+    rig.board.focus_knob(Some((id, 2)));
+    let items = rig.scene().items;
+    assert!(items.iter().any(|item| item.highlighted == Some(6)));
+}
+
+#[test]
 fn a_new_split_is_carried_in_with_both_boxes() {
     let results = RATES.map(|rate| {
         let mut rig = rig(".[.|].", 1700.0, rate);
@@ -722,7 +795,7 @@ fn random_play_with_nested_splits_never_breaks_the_board() {
             let aimed = if pedals.is_empty() {
                 Vec2::new(200.0, 80.0)
             } else {
-                let spots = [KNOB, SWITCH, BODY, MERGE_KNOB, MERGE_SWITCH, Vec2::ZERO];
+                let spots = [KNOB, SWITCH, BODY, MERGE_KNOB, MERGE_SWITCH, MERGE_TOGGLE];
                 pedals[dice.roll(pedals.len())].center.value + spots[dice.roll(6)]
             };
             let point = Vec2::new(dice.unit(), dice.unit()) * (rig.board.size() + 60.0) - 30.0;

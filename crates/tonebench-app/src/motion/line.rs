@@ -11,6 +11,7 @@ use glam::Vec2;
 use tonebench_engine::{BlockId, Lane, Place, Side};
 
 use super::BlockView;
+use super::pedal::{face_of, jack_line};
 
 /// One of the boxes on the board. A split has two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub(super) struct Token {
     pub kind: Kind,
     pub id: BlockId,
     pub size: Vec2,
+    /// Height of its sockets relative to its centre.
+    pub jacks: f32,
     /// Which pedal it is, unless it is a divider.
     pub pedal: usize,
 }
@@ -65,19 +68,22 @@ pub(super) fn line_up(blocks: &[BlockView]) -> Vec<(Token, usize)> {
     let mut pedals = 0..;
     let mut add = |line: &mut Vec<_>, kind, view: usize| {
         let block: &BlockView = &blocks[view];
-        let (size, pedal) = match kind {
-            Kind::Divider => (Vec2::ZERO, usize::MAX),
-            Kind::Close => (
-                block.merge.unwrap_or(block.face).size,
+        let (size, jacks, pedal) = if kind == Kind::Divider {
+            (Vec2::ZERO, 0.0, usize::MAX)
+        } else {
+            let face = face_of(block, kind == Kind::Close);
+            (
+                face.size,
+                jack_line(face),
                 pedals.next().unwrap_or_default(),
-            ),
-            Kind::Pedal | Kind::Open => (block.face.size, pedals.next().unwrap_or_default()),
+            )
         };
         let id = block.id;
         let token = Token {
             kind,
             id,
             size,
+            jacks,
             pedal,
         };
         line.push((token, view));
