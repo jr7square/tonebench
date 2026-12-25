@@ -31,9 +31,9 @@ impl Oversampler {
     pub(crate) fn new(rate: f32) -> Self {
         Self {
             doublings: match rate {
-                r if r <= 50_000.0 => 2,
-                r if r <= 100_000.0 => 1,
-                _ => 0,
+                r if r <= 50_000.0 => 3,
+                r if r <= 100_000.0 => 2,
+                _ => 1,
             },
             first: [HalfBand::new(0.04); 2],
             second: [HalfBand::new(0.27); 2],
@@ -169,6 +169,21 @@ mod tests {
                 let gain = db(tone_level(&output, hz, rate) / 0.5);
                 assert!(gain.abs() < 0.02, "{gain} dB at {hz} Hz, rate {rate}");
             }
+        }
+    }
+
+    /// Filters inside the nonlinearity are tuned for the rate this implies.
+    #[test]
+    fn the_nonlinearity_runs_as_often_as_promised() {
+        for rate in [44_100.0, 48_000.0, 88_200.0, 96_000.0, 176_400.0, 192_000.0] {
+            let mut os = Oversampler::new(rate);
+            let mut calls = 0.0;
+            os.process([0.0; 2], |x| {
+                calls += 1.0;
+                x
+            });
+            assert_eq!(calls, os.factor());
+            assert!((352_800.0..=384_000.0).contains(&(rate * calls)), "{rate}");
         }
     }
 
