@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="case" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e2553a"/><stop offset="1" stop-color="#a92c18"/>
+    </linearGradient>
+    <linearGradient id="knob" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4441"/><stop offset="1" stop-color="#1c1918"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f4f5f7"/><stop offset="1" stop-color="#7f858d"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="92" width="240" height="30" rx="8" fill="#8d9299"/>
+  <rect x="44" y="16" width="168" height="232" rx="26" fill="#6f1a0c"/>
+  <rect x="44" y="10" width="168" height="230" rx="26" fill="url(#case)"/>
+  <rect x="50" y="16" width="156" height="218" rx="21" fill="none" stroke="#fff" stroke-opacity=".25" stroke-width="3"/>
+  <circle cx="128" cy="84" r="50" fill="#5d1509" fill-opacity=".45"/>
+  <circle cx="128" cy="78" r="48" fill="url(#knob)"/>
+  <circle cx="128" cy="78" r="36" fill="#38322f"/>
+  <path d="M128 78 L154 46" stroke="#f6ead2" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="128" cy="150" r="9" fill="#ffc45a"/>
+  <circle cx="128" cy="150" r="16" fill="#ffc45a" fill-opacity=".3"/>
+  <circle cx="128" cy="200" r="28" fill="#5d1509" fill-opacity=".5"/>
+  <circle cx="128" cy="196" r="27" fill="#5a6068"/>
+  <circle cx="128" cy="194" r="20" fill="url(#steel)"/>
+</svg>
