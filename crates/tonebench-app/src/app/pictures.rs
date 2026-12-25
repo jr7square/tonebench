@@ -48,6 +48,7 @@ pictures!(
     "split",
     "summit",
     "tremolo",
+    "turbine",
     "wah",
 );
 
