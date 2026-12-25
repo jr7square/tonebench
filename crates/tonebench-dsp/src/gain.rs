@@ -1,8 +1,11 @@
-use crate::{Descriptor, Effect, ParamSpec, Ramp, Taper, db_to_gain};
+use crate::{Descriptor, Effect, Kind, ParamSpec, Ramp, Taper, db_to_gain};
 
 pub(crate) const DESCRIPTOR: Descriptor = Descriptor {
     id: "gain",
     name: "Gain",
+    kind: Kind::Utility,
+    about: "A clean level control, to push what follows or to even out two presets.",
+    inspired_by: None,
     params: &[ParamSpec {
         id: "gain",
         name: "Gain",

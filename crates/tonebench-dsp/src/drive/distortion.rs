@@ -14,7 +14,7 @@ use crate::diode::diode_clip;
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
 use crate::shaper::{Shaper, ShaperState};
-use crate::{Coefficients, Descriptor, Effect, ParamSpec, Svf, Taper, db_to_gain};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf, Taper, db_to_gain};
 
 static PARAMS: [ParamSpec; 5] = [
     knob("gain", "Gain", 5.0),
@@ -43,6 +43,9 @@ static PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "distortion",
     name: "Distortion",
+    kind: Kind::Distortion,
+    about: "Tight, saturated gain with its own mid control, for rhythm parts that need to cut.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Distortion::new(rate)),
 };

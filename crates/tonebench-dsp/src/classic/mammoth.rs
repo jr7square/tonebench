@@ -30,7 +30,7 @@ use crate::drive::{VOLTS, knob};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
 use crate::wide::Wide;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("sustain", "Sustain", 5.0),
@@ -41,6 +41,9 @@ static PARAMS: [ParamSpec; 3] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "mammoth",
     name: "Mammoth",
+    kind: Kind::Fuzz,
+    about: "Endless, violin-like sustain from four transistors in a row, with a deep scoop in the middle of its tone control.",
+    inspired_by: Some("Electro-Harmonix Big Muff Pi, third version (1977)"),
     params: &PARAMS,
     create: |rate| Box::new(Mammoth::new(rate)),
 };

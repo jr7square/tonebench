@@ -13,7 +13,7 @@
 use super::delay::DelayLine;
 use super::{Controls, OnePole, crossfade, flush, linear, log};
 use crate::lfo::Lfo;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.05, 0.25, 5.0]),
@@ -27,6 +27,9 @@ const PARAMS: [ParamSpec; 6] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "flanger",
     name: "Flanger",
+    kind: Kind::Flanger,
+    about: "A short moving delay fed back into itself, for jet sweeps and metallic colours.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Flanger::new(rate)),
 };

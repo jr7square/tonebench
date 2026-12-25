@@ -25,7 +25,7 @@ use crate::control::Controls;
 use crate::diode::Omega;
 use crate::drive::{VOLTS, knob};
 use crate::oversample::Oversampler;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("gain", "Gain", 4.0),
@@ -36,6 +36,9 @@ static PARAMS: [ParamSpec; 3] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "halcyon",
     name: "Halcyon",
+    kind: Kind::Overdrive,
+    about: "The \"transparent\" overdrive: as the gain goes up, clean signal stays underneath the clipped one. A favourite as an always-on boost.",
+    inspired_by: Some("Klon Centaur (1994)"),
     params: &PARAMS,
     create: |rate| Box::new(Halcyon::new(rate)),
 };

@@ -19,7 +19,7 @@ use super::{
     memory::{Memory, lagrange, split},
     percent,
 };
-use crate::{Coefficients, Descriptor, Effect, ParamSpec, Ramp, Svf, Taper};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Ramp, Svf, Taper};
 
 const LINES: usize = 16;
 const STAGES: usize = 3;
@@ -91,6 +91,9 @@ const PARAMS: [ParamSpec; 7] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "reverb",
     name: "Reverb",
+    kind: Kind::Reverb,
+    about: "A room around the guitar, from a small chamber to a cathedral.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Reverb::new(rate)),
 };

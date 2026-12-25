@@ -2,7 +2,8 @@
 //!
 //! Each follows a published analysis of the schematic, cited in its module, and
 //! is measured in its tests against a simulation of the whole circuit (see
-//! `circuit.rs`). Names and looks are our own.
+//! `circuit.rs`). Names and looks are our own; descriptions say which pedal each
+//! was inspired by.
 
 mod emerald;
 mod halcyon;
@@ -33,23 +34,6 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
 ];
-
-/// What kind of circuit an effect is modelled on, for lists. Nothing for
-/// effects that are not in this family.
-#[must_use]
-pub fn about(id: &str) -> Option<&'static str> {
-    Some(match id {
-        "keystone" => "Compressor, 1972",
-        "emerald" => "Overdrive, 1979",
-        "halcyon" => "Overdrive, 1994",
-        "monolith" => "Distortion, 1978",
-        "summit" => "Distortion, 1978",
-        "mammoth" => "Fuzz, 1977",
-        "honeycomb" => "Germanium fuzz, 1966",
-        "orrery" => "Phaser, 1974",
-        _ => return None,
-    })
-}
 
 /// Share of an audio-taper pot at a 0 to 10 knob: a tenth of it half way up.
 fn audio_taper(knob: f32) -> f32 {

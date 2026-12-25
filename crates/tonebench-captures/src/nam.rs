@@ -6,7 +6,7 @@
 
 use std::{f32::consts::TAU, path::Path};
 
-use tonebench_dsp::{Descriptor, Effect, ParamSpec, Ramp, Taper, db_to_gain};
+use tonebench_dsp::{Descriptor, Effect, Kind, ParamSpec, Ramp, Taper, db_to_gain};
 
 use crate::{
     Error, PassThrough, check_rate,
@@ -62,6 +62,9 @@ const PARAMS: [ParamSpec; 4] = [
 pub(crate) const DESCRIPTOR: Descriptor = Descriptor {
     id: "nam",
     name: "NAM Capture",
+    kind: Kind::Amp,
+    about: "Plays Neural Amp Modeler captures: the sound of a real amp or pedal, from a .nam file. Its looks follow the capture.",
+    inspired_by: None,
     params: &PARAMS,
     create: |_| Box::new(PassThrough),
 };

@@ -19,7 +19,7 @@ use crate::diode::{conduction, diode_clip};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
 use crate::shaper::{Shaper, ShaperState};
-use crate::{Descriptor, Effect, ParamSpec, db_to_gain};
+use crate::{Descriptor, Effect, Kind, ParamSpec, db_to_gain};
 
 static PARAMS: [ParamSpec; 5] = [
     knob("fuzz", "Fuzz", 6.5),
@@ -32,6 +32,9 @@ static PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "fuzz",
     name: "Fuzz",
+    kind: Kind::Fuzz,
+    about: "Thick, woolly fuzz whose bias goes from smooth to sputtering.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| {
         let mut fuzz = Fuzz::new(rate);

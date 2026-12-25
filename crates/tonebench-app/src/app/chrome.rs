@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
     Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use tonebench_dsp::{Descriptor, classic};
+use tonebench_dsp::{Descriptor, Kind};
 use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
@@ -23,8 +23,10 @@ const TIGHT: f32 = 700.0;
 const LEVELS: f32 = 190.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 50.0;
-const DRAWER_WIDTH: f32 = 272.0;
-const ROW_HEIGHT: f32 = 84.0;
+const DRAWER_WIDTH: f32 = 348.0;
+/// Least height of a row, which fits its picture.
+const ROW_HEIGHT: f32 = 88.0;
+const GROUP_HEIGHT: f32 = 38.0;
 
 /// The open gear drawer.
 #[derive(Default)]
@@ -73,6 +75,13 @@ impl Shell {
         if self.tuner.take().is_some() {
             // It covers the drawer, so whoever asks wants to see it.
             self.drawer = None;
+        }
+        if let Goal::Swap(id) = goal
+            && let Some(block) = self.session.block(id)
+            && !self.open_groups.contains(&block.effect.kind)
+        {
+            // Most swaps are for another one of the same kind.
+            self.open_groups.push(block.effect.kind);
         }
         self.drawer = match &self.drawer {
             Some(drawer) if drawer.goal.is_like(goal) => None,
@@ -269,6 +278,7 @@ impl Shell {
             return;
         };
         let (about_id, about) = about.flatten().map_or(("", ""), |e| (e.id, e.name));
+        let groups = &mut self.open_groups;
         let mut close = false;
         let mut chosen = None;
         let mut picked_up = None;
@@ -342,24 +352,30 @@ impl Shell {
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let mut in_classics = false;
-                for effect in matches {
-                    if classic::about(effect.id).is_some() && !in_classics {
-                        in_classics = true;
-                        ui.add_space(10.0);
-                        ui.horizontal(|ui| {
-                            ui.add_space(6.0);
-                            ui.weak("Classic circuits");
-                        });
-                        ui.add_space(2.0);
+                let searching = !drawer.search.trim().is_empty();
+                for group in matches.chunk_by(|a, b| a.kind == b.kind) {
+                    let kind = group[0].kind;
+                    let is_open = searching || groups.contains(&kind);
+                    if group_row(ui, kind, group.len(), is_open).clicked() && !searching {
+                        if is_open {
+                            groups.retain(|open| *open != kind);
+                        } else {
+                            groups.push(kind);
+                        }
                     }
-                    let row = gear_row(ui, effect, adding);
-                    if row.clicked() {
-                        chosen = Some(effect);
+                    if !is_open {
+                        continue;
                     }
-                    if row.drag_started() && adding {
-                        picked_up = Some(effect);
+                    for effect in group {
+                        let row = gear_row(ui, effect, adding);
+                        if row.clicked() {
+                            chosen = Some(*effect);
+                        }
+                        if row.drag_started() && adding {
+                            picked_up = Some(*effect);
+                        }
                     }
+                    ui.add_space(6.0);
                 }
             });
         });
@@ -392,23 +408,36 @@ impl Shell {
     }
 }
 
-/// Effects that are `wanted` and whose names or kinds contain every word of
-/// `search`, by name, with the classics last.
+/// Effects that are `wanted` and that every word of `search` says something
+/// about, by kind. The plain one of each kind comes first, then those that follow
+/// a well-known pedal, by name. When searching, what is called or is a kind of
+/// what was typed comes before what only mentions it.
 fn matching(search: &str, wanted: impl Fn(&Descriptor) -> bool) -> Vec<&'static Descriptor> {
     let search = search.to_lowercase();
+    let has_all = |text: String| {
+        let text = text.to_lowercase();
+        search.split_whitespace().all(|word| text.contains(word))
+    };
     let mut found: Vec<_> = effects::all()
         .filter(|effect| wanted(effect))
-        .filter(|effect| {
-            let about = classic::about(effect.id).unwrap_or_default();
-            let text = format!("{} {about}", effect.name).to_lowercase();
-            search.split_whitespace().all(|word| text.contains(word))
+        .filter_map(|effect| {
+            let inspired = effect.inspired_by.unwrap_or_default();
+            let title = format!("{} {} {inspired}", effect.name, effect.kind.plural());
+            let is_close = has_all(title.clone());
+            (is_close || has_all(format!("{title} {}", effect.about))).then_some((effect, is_close))
         })
         .collect();
-    found.sort_by_key(|effect| {
-        let is_classic = classic::about(effect.id).is_some();
-        (is_classic, effect.name.to_lowercase())
+    // A whole kind moves up with its best match, so that kinds stay together.
+    let close: Vec<Kind> = (found.iter().filter(|(_, is_close)| *is_close))
+        .map(|(effect, _)| effect.kind)
+        .collect();
+    found.sort_by_cached_key(|(effect, is_close)| {
+        let name = effect.name.to_lowercase();
+        let is_classic = effect.inspired_by.is_some();
+        let kind = effect.kind;
+        (!close.contains(&kind), kind, !is_close, is_classic, name)
     });
-    found
+    found.into_iter().map(|(effect, _)| effect).collect()
 }
 
 fn divider(ui: &mut Ui) {
@@ -445,8 +474,54 @@ pub fn search_field(ui: &mut Ui, text: &mut String, label: &str, id: Id) -> egui
     field.inner
 }
 
+/// The heading of all effects of a kind, which opens and closes them.
+fn group_row(ui: &mut Ui, kind: Kind, count: usize, is_open: bool) -> egui::Response {
+    let size = vec2(ui.available_width(), GROUP_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(Role::DisclosureTriangle, true, is_open, kind.plural())
+    });
+    paint_button(ui, rect, &response);
+    let painter = ui.painter();
+    let icon = if is_open { Icon::Down } else { Icon::Right };
+    let middle = rect.center().y;
+    let arrow = Rect::from_center_size(pos2(rect.left() + 16.0, middle), Vec2::splat(18.0));
+    paint_icon(painter, arrow, icon, style::MUTED);
+    painter.text(
+        pos2(rect.left() + 32.0, middle),
+        Align2::LEFT_CENTER,
+        kind.plural(),
+        style::strong(13.5),
+        style::TEXT,
+    );
+    painter.text(
+        pos2(rect.right() - 12.0, middle),
+        Align2::RIGHT_CENTER,
+        count,
+        style::regular(12.0),
+        style::MUTED,
+    );
+    response
+}
+
 fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::Response {
-    let size = vec2(ui.available_width(), ROW_HEIGHT);
+    const TEXT_LEFT: f32 = 102.0;
+    const PADDING: f32 = 10.0;
+    let width = ui.available_width();
+    let lines = |text: &str, font, color| {
+        let room = width - TEXT_LEFT - PADDING;
+        ui.painter().layout(text.to_owned(), font, color, room)
+    };
+    let mut texts = vec![lines(effect.name, style::strong(13.5), style::TEXT)];
+    if let Some(pedal) = effect.inspired_by {
+        let text = format!("Inspired by the {pedal}");
+        texts.push(lines(&text, style::regular(11.5), style::ACCENT));
+    }
+    texts.push(lines(effect.about, style::regular(11.5), style::MUTED));
+    let gaps = 3.0 * (texts.len() - 1) as f32;
+    let height = texts.iter().map(|text| text.size().y).sum::<f32>() + gaps;
+
+    let size = vec2(width, ROW_HEIGHT.max(height + 2.0 * PADDING));
     let sense = if draggable {
         Sense::click_and_drag()
     } else {
@@ -454,36 +529,21 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     };
     let (rect, response) = ui.allocate_exact_size(size, sense);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, effect.name));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
     paint_button(ui, rect, &response);
     let picture = Rect::from_center_size(
         pos2(rect.left() + 50.0, rect.center().y),
-        vec2(86.0, ROW_HEIGHT - 10.0),
+        vec2(84.0, ROW_HEIGHT - 12.0),
     );
     super::pictures::paint(ui.painter(), picture, effect);
-    let left = rect.left() + 106.0;
-    let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
-    let count = match (effects::file_need(effect), effect.params.len()) {
-        _ if effect.id == SPLIT.id => "Two paths side by side".to_owned(),
-        (Some(need), _) => format!("Plays a .{} file", need.extension),
-        (None, 1) => "1 control".to_owned(),
-        (None, count) => format!("{count} controls"),
-    };
-    let about = classic::about(effect.id).map_or(count, str::to_owned);
-    let middle = rect.center().y;
-    painter.text(
-        pos2(left, middle - 1.0),
-        Align2::LEFT_BOTTOM,
-        effect.name,
-        style::strong(13.5),
-        style::TEXT,
-    );
-    painter.text(
-        pos2(left, middle + 2.0),
-        Align2::LEFT_TOP,
-        about,
-        style::regular(11.5),
-        style::MUTED,
-    );
+    let mut at = pos2(rect.left() + TEXT_LEFT, rect.center().y - height / 2.0);
+    for text in texts {
+        let below = text.size().y + 3.0;
+        ui.painter().galley(at, text, style::TEXT);
+        at.y += below;
+    }
     if draggable {
         response.on_hover_cursor(CursorIcon::Grab)
     } else {
@@ -504,10 +564,32 @@ mod tests {
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
-        // Classics are found by what they are, after the plain effect.
-        assert_eq!(names("fuzz"), ["fuzz", "honeycomb", "mammoth"]);
+        // Kinds come first, and in each the plain effect before the classics.
+        let fuzzes = names("fuzz");
+        assert_eq!(fuzzes[0], "fuzz");
+        assert!(fuzzes.contains(&"honeycomb") && fuzzes.contains(&"mammoth"));
+        // Classics are found by the pedal they follow.
+        assert_eq!(names("tube screamer")[0], "emerald");
         assert_eq!(names("").len(), effects::all().count());
         assert!(names("split").contains(&SPLIT.id));
         assert!(matching("parametric", |effect| effect.id != "eq").is_empty());
+    }
+
+    #[test]
+    fn every_effect_is_described_and_each_kind_is_listed_once() {
+        for search in ["", "drive", "a", "boss"] {
+            let found = matching(search, |_| true);
+            let groups = found.chunk_by(|a, b| a.kind == b.kind);
+            let mut kinds: Vec<_> = groups.map(|group| group[0].kind).collect();
+            let count = kinds.len();
+            kinds.sort_unstable();
+            kinds.dedup();
+            assert_eq!(kinds.len(), count, "{search:?}");
+        }
+        for effect in effects::all() {
+            let about = effect.about;
+            assert!(about.ends_with('.'), "{}: {about}", effect.id);
+            assert!((40..=220).contains(&about.len()), "{}: {about}", effect.id);
+        }
     }
 }

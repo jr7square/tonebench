@@ -4,7 +4,7 @@
 //! Y-split) and mixed again after them (the reverse Y). Lanes hold any blocks,
 //! including further splits.
 
-use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper};
+use tonebench_dsp::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 use crate::BlockId;
 
@@ -93,6 +93,9 @@ const fn pan(id: &'static str, name: &'static str) -> ParamSpec {
 pub static SPLIT: Descriptor = Descriptor {
     id: "split",
     name: "Split",
+    kind: Kind::Utility,
+    about: "Sends the signal down two paths and joins them again: two amps, or a dry and a wet one.",
+    inspired_by: None,
     params: &[
         level("level_a", "Level A"),
         level("level_b", "Level B"),

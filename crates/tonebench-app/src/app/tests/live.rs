@@ -11,7 +11,7 @@ use eframe::egui::Key;
 use tonebench_audio::{Config, Connection};
 
 use super::super::{audio::State, meters::Advice, offscreen::Harness, settings::PortChoice};
-use super::{chain, click, command, harness, key, wait_until};
+use super::{chain, click_gear, command, harness, key, wait_until};
 
 /// A `PipeWire` without devices, so that the player's own is left alone.
 struct Server(Child);
@@ -116,7 +116,7 @@ fn play_live(server: &str) {
     let ctx = harness.ctx.clone();
     harness.shell.start_audio(&ctx);
     // Changes made while connecting must not be lost.
-    click(&mut harness, "Reverb");
+    click_gear(&mut harness, "Reverb");
     let live = |h: &Harness| h.shell.audio.state == State::Live;
     wait_until(&mut harness, "live audio", live);
     wait_until(&mut harness, "health", |h| h.shell.audio.stats().is_some());

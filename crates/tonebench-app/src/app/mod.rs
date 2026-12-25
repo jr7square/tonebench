@@ -46,7 +46,7 @@ use eframe::{
     egui::{self, Id, Pos2, Rect, Ui, ViewportCommand},
     egui_wgpu,
 };
-use tonebench_dsp::Descriptor;
+use tonebench_dsp::{Descriptor, Kind};
 use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 
 use self::{
@@ -99,6 +99,8 @@ pub struct Shell {
     library: Library,
     document: Document,
     drawer: Option<Drawer>,
+    /// Kinds of gear that are unfolded in the drawer.
+    open_groups: Vec<Kind>,
     popup: Option<Popup>,
     tempo: Tempo,
     /// Takes the place of the board while it is open.
@@ -171,6 +173,7 @@ impl Shell {
             tapes: Vec::new(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
+            open_groups: Vec::new(),
             popup: None,
             tempo: Tempo::default(),
             tuner: None,

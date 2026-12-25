@@ -56,6 +56,9 @@ fn synthetic(id: &'static str, name: &'static str, names: &[&'static str]) -> De
     Descriptor {
         id,
         name,
+        kind: tonebench_dsp::Kind::Utility,
+        about: "",
+        inspired_by: None,
         params: params.leak(),
         create: |_| Box::new(Silent),
     }

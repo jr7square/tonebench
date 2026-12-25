@@ -9,7 +9,7 @@
 use super::{approach, db, ms};
 use crate::control::Controls;
 use crate::one_pole::OnePole;
-use crate::{Descriptor, Effect, ParamSpec, db_to_gain};
+use crate::{Descriptor, Effect, Kind, ParamSpec, db_to_gain};
 
 static PARAMS: [ParamSpec; 5] = [
     db("threshold", "Threshold", -80.0, -20.0, -55.0),
@@ -22,6 +22,9 @@ static PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "gate",
     name: "Noise Gate",
+    kind: Kind::Gate,
+    about: "Closes when you stop playing, so that high gain stays quiet between riffs.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Gate::new(rate)),
 };

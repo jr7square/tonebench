@@ -174,7 +174,7 @@ fn two_amps_in_stereo_take_one_step() {
     let amp = id(&harness, 1);
     harness.shell.selected = Some(amp);
     key(&mut harness, Key::L);
-    click(&mut harness, "NAM Capture");
+    click_gear(&mut harness, "NAM Capture");
     let _ = harness.shell.take_dialog();
     assert_eq!(rig(&harness), "gain [nam|nam] reverb");
     let split = id(&harness, 1);
@@ -184,7 +184,7 @@ fn two_amps_in_stereo_take_one_step() {
     // A third goes in the middle unless told otherwise.
     harness.shell.selected = Some(split);
     key(&mut harness, Key::L);
-    click(&mut harness, "NAM Capture");
+    click_gear(&mut harness, "NAM Capture");
     let _ = harness.shell.take_dialog();
     assert_eq!(rig(&harness), "gain [[nam|nam]|nam] reverb");
     assert!(!harness.shell.session.is_spread(id(&harness, 1)));
@@ -235,13 +235,13 @@ fn lanes_can_be_filled_and_walked_from_the_keyboard() {
 #[test]
 fn a_new_split_is_filled_by_clicking() {
     let mut harness = harness(&["gain"]);
-    click(&mut harness, "Split");
+    click_gear(&mut harness, "Split");
     let split = harness.shell.selected;
-    click(&mut harness, "Reverb");
+    click_gear(&mut harness, "Reverb");
     harness.shell.selected = split;
-    click(&mut harness, "Chorus");
+    click_gear(&mut harness, "Chorus");
     harness.shell.selected = split;
-    click(&mut harness, "Fuzz");
+    click_gear(&mut harness, "Fuzz");
     assert_eq!(rig(&harness), "gain [reverb|chorus] fuzz");
 }
 
@@ -469,7 +469,7 @@ fn a_drop_that_would_be_too_deep_glides_back() {
 #[test]
 fn a_split_is_dragged_in_from_the_drawer() {
     let mut harness = harness(&["gain", "overdrive"]);
-    let row = find(&harness, "Split");
+    let row = gear(&mut harness, "Split");
     let target = harness.shell.stage.block_rect(id(&harness, 0)).unwrap();
     // It is too wide to fit behind the first pedal, so its place is a row below.
     let to = target.center_bottom() + vec2(0.0, target.height() * 1.5);

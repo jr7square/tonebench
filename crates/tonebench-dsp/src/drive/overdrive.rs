@@ -11,7 +11,7 @@ use crate::control::Controls;
 use crate::diode::{DiodePair, Omega};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
-use crate::{Descriptor, Effect, ParamSpec, db_to_gain};
+use crate::{Descriptor, Effect, Kind, ParamSpec, db_to_gain};
 
 static PARAMS: [ParamSpec; 4] = [
     knob("drive", "Drive", 4.5),
@@ -23,6 +23,9 @@ static PARAMS: [ParamSpec; 4] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "overdrive",
     name: "Overdrive",
+    kind: Kind::Overdrive,
+    about: "Warm, touch-sensitive drive with a body control. Cleans up when you play softly.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Overdrive::new(rate)),
 };

@@ -1,6 +1,6 @@
 use std::f32::consts::FRAC_1_SQRT_2;
 
-use crate::{Coefficients, Descriptor, Effect, ParamSpec, Ramp, Svf, Taper};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Ramp, Svf, Taper};
 
 const BANDS: usize = 5;
 /// Samples between coefficient updates while a control is moving.
@@ -53,6 +53,9 @@ const PARAMS: [ParamSpec; 9] = [
 pub(crate) const DESCRIPTOR: Descriptor = Descriptor {
     id: "eq",
     name: "Parametric EQ",
+    kind: Kind::Equalizer,
+    about: "A low cut, a movable mid band and a high cut, to make room in a mix or to tame a bright rig.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Eq::new(rate)),
 };

@@ -25,7 +25,7 @@ use crate::diode::Omega;
 use crate::drive::VOLTS;
 use crate::oversample::{Frame, Oversampler, flush};
 use crate::shaper::Shaper;
-use crate::{Descriptor, Effect, ParamSpec, Taper};
+use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 const fn knob(id: &'static str, name: &'static str, default: f32) -> ParamSpec {
     ParamSpec {
@@ -47,6 +47,9 @@ static PARAMS: [ParamSpec; 2] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "keystone",
     name: "Keystone",
+    kind: Kind::Compressor,
+    about: "Squashes the start of each note and lets the rest bloom. The snappy sound of country and funk rhythm.",
+    inspired_by: Some("MXR Dyna Comp (1972)"),
     params: &PARAMS,
     create: |rate| Box::new(Keystone::new(rate)),
 };

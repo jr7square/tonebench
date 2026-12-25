@@ -14,11 +14,15 @@ mod dynamics;
 mod eq;
 mod gain;
 mod lfo;
+#[allow(dead_code, reason = "the first pedal that uses it comes next")]
+mod live;
 #[cfg(test)]
 mod measure;
 mod modulation;
 mod one_pole;
 mod oversample;
+#[allow(dead_code, reason = "the first pedal that uses it comes next")]
+mod part;
 mod pitch;
 mod shaper;
 mod smooth;
@@ -112,6 +116,54 @@ pub trait Effect: Send {
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
 }
 
+/// What sort of effect something is. In the order in which lists show them,
+/// which is roughly that of a usual chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[allow(missing_docs)]
+pub enum Kind {
+    Amp,
+    Boost,
+    Overdrive,
+    Distortion,
+    Fuzz,
+    Compressor,
+    Gate,
+    Equalizer,
+    Wah,
+    Chorus,
+    Flanger,
+    Phaser,
+    Tremolo,
+    Delay,
+    Reverb,
+    Utility,
+}
+
+impl Kind {
+    /// What a group of them is called.
+    #[must_use]
+    pub fn plural(self) -> &'static str {
+        match self {
+            Self::Amp => "Amps & cabinets",
+            Self::Boost => "Boosts",
+            Self::Overdrive => "Overdrives",
+            Self::Distortion => "Distortions",
+            Self::Fuzz => "Fuzzes",
+            Self::Compressor => "Compressors",
+            Self::Gate => "Noise gates",
+            Self::Equalizer => "Equalizers",
+            Self::Wah => "Wahs & filters",
+            Self::Chorus => "Choruses",
+            Self::Flanger => "Flangers",
+            Self::Phaser => "Phasers & vibes",
+            Self::Tremolo => "Tremolos & vibratos",
+            Self::Delay => "Delays & echoes",
+            Self::Reverb => "Reverbs",
+            Self::Utility => "Utilities & routing",
+        }
+    }
+}
+
 /// An effect the user can add to a chain.
 #[derive(Debug)]
 pub struct Descriptor {
@@ -119,6 +171,12 @@ pub struct Descriptor {
     pub id: &'static str,
     /// Display name.
     pub name: &'static str,
+    /// What sort of effect it is.
+    pub kind: Kind,
+    /// What it does and what it is good for, in a sentence or two.
+    pub about: &'static str,
+    /// The well-known pedal it follows, with its maker and year.
+    pub inspired_by: Option<&'static str>,
     /// Parameters, in index order.
     pub params: &'static [ParamSpec],
     /// Creates an instance for a sample rate in Hz.

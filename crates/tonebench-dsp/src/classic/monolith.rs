@@ -23,7 +23,7 @@ use crate::diode::{DiodePair, Omega};
 use crate::drive::{VOLTS, knob};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("distortion", "Distortion", 5.0),
@@ -34,6 +34,9 @@ static PARAMS: [ParamSpec; 3] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "monolith",
     name: "Monolith",
+    kind: Kind::Distortion,
+    about: "One very hard-driven chip that goes from gritty overdrive to a thick wall of distortion. The filter works backwards: up is darker.",
+    inspired_by: Some("ProCo RAT (1978)"),
     params: &PARAMS,
     create: |rate| Box::new(Monolith::new(rate)),
 };

@@ -14,6 +14,9 @@ const RATE: f32 = 48_000.0;
 static CAPTURE: Descriptor = Descriptor {
     id: "capture",
     name: "Capture",
+    kind: tonebench_dsp::Kind::Utility,
+    about: "",
+    inspired_by: None,
     params: &[],
     create: |_| unreachable!(),
 };

@@ -6,7 +6,9 @@
 
 use std::{f32::consts::FRAC_1_SQRT_2, path::Path};
 
-use tonebench_dsp::{Coefficients, Descriptor, Effect, ParamSpec, Ramp, Svf, Taper, db_to_gain};
+use tonebench_dsp::{
+    Coefficients, Descriptor, Effect, Kind, ParamSpec, Ramp, Svf, Taper, db_to_gain,
+};
 
 use crate::{Error, PassThrough, check_rate, convolver::Convolver, read_file, wav};
 
@@ -57,6 +59,9 @@ const PARAMS: [ParamSpec; 4] = [
 pub(crate) const DESCRIPTOR: Descriptor = Descriptor {
     id: "cab",
     name: "Cabinet IR",
+    kind: Kind::Amp,
+    about: "Plays the sound of a speaker cabinet and microphone from a .wav impulse response. Goes after an amp.",
+    inspired_by: None,
     params: &PARAMS,
     create: |_| Box::new(PassThrough),
 };

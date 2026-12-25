@@ -5,78 +5,14 @@
 //! Newton's method, limiting junction voltages between iterations as SPICE
 //! does (L. W. Nagel, "SPICE2: A computer program to simulate semiconductor
 //! circuits", UC Berkeley, 1975).
-//!
-//! Node 0 is ground. All values are in volts, amps, ohms, farads and seconds.
 
-pub(crate) type Node = usize;
+pub(crate) use crate::part::{Node, Part, VT};
 
-/// Thermal voltage at room temperature.
-pub(crate) const VT: f64 = 0.02585;
 /// Leaks from every node to ground so that no node floats.
 const GMIN: f64 = 1e-12;
 const DC_GAIN: f64 = 1e5;
 /// Conductance of an inductor at rest.
 const SHORT: f64 = 1e3;
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Part {
-    Resistor(Node, Node, f64),
-    Capacitor(Node, Node, f64),
-    /// In henries. A short circuit while the resting point is sought.
-    Inductor(Node, Node, f64),
-    /// A fixed voltage against ground, such as the battery.
-    Supply(Node, f64),
-    /// The signal, against ground.
-    Input(Node),
-    /// From anode to cathode.
-    Diode {
-        from: Node,
-        to: Node,
-        saturation: f64,
-        ideality: f64,
-    },
-    /// Ebers-Moll in the transport form. `pnp` reverses all polarities.
-    Transistor {
-        collector: Node,
-        base: Node,
-        emitter: Node,
-        saturation: f64,
-        forward: f64,
-        reverse: f64,
-        pnp: bool,
-    },
-    /// One pole, slew limited, clipping at `low` and `high`.
-    OpAmp {
-        plus: Node,
-        minus: Node,
-        out: Node,
-        /// Gain-bandwidth product in Hz.
-        bandwidth: f64,
-        /// Volts per second.
-        slew: f64,
-        low: f64,
-        high: f64,
-    },
-    /// Transconductance amplifier: pushes `bias` tanh(v / 2 Vt) into `out`.
-    Ota {
-        plus: Node,
-        minus: Node,
-        out: Node,
-        bias: f64,
-    },
-    /// N-channel junction FET after Shichman and Hodges, without gate current.
-    Jfet {
-        drain: Node,
-        gate: Node,
-        source: Node,
-        /// Saturation current at zero gate voltage over the pinch-off voltage
-        /// squared.
-        beta: f64,
-        /// Pinch-off voltage, negative.
-        pinch: f64,
-        lambda: f64,
-    },
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct State {
@@ -99,8 +35,8 @@ impl Circuit {
     /// Settles at rest with no input. `rate` is the simulation's own rate; use
     /// 8 to 16 times the audio rate.
     pub(crate) fn new(parts: &[Part], rate: f64) -> Self {
-        let nodes = parts.iter().map(highest_node).max().unwrap_or(0);
-        let branches = parts.iter().filter(|p| has_branch(p)).count();
+        let nodes = parts.iter().map(Part::highest_node).max().unwrap_or(0);
+        let branches = parts.iter().filter(|p| p.has_branch()).count();
         let mut circuit = Self {
             parts: parts.to_vec(),
             states: vec![State::default(); parts.len()],
@@ -190,7 +126,7 @@ impl Circuit {
             let mut limited = false;
             let mut branch = self.nodes;
             for (part, state) in self.parts.iter().zip(&mut self.states) {
-                if has_branch(part) {
+                if part.has_branch() {
                     branch += 1;
                 }
                 limited |= stamp(
@@ -227,36 +163,6 @@ impl Circuit {
 
 fn at(solution: &[f64], node: Node) -> f64 {
     if node == 0 { 0.0 } else { solution[node - 1] }
-}
-
-fn has_branch(part: &Part) -> bool {
-    matches!(part, Part::Supply(..) | Part::Input(_) | Part::OpAmp { .. })
-}
-
-fn highest_node(part: &Part) -> Node {
-    match *part {
-        Part::Resistor(a, b, _) | Part::Capacitor(a, b, _) | Part::Inductor(a, b, _) => a.max(b),
-        Part::Supply(a, _) | Part::Input(a) => a,
-        Part::Diode { from, to, .. } => from.max(to),
-        Part::Transistor {
-            collector,
-            base,
-            emitter,
-            ..
-        } => collector.max(base).max(emitter),
-        Part::OpAmp {
-            plus, minus, out, ..
-        }
-        | Part::Ota {
-            plus, minus, out, ..
-        } => plus.max(minus).max(out),
-        Part::Jfet {
-            drain,
-            gate,
-            source,
-            ..
-        } => drain.max(gate).max(source),
-    }
 }
 
 /// Current and conductance of a junction, and whether its voltage had to be

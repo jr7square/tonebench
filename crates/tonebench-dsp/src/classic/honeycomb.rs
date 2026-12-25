@@ -39,13 +39,16 @@ use crate::drive::{VOLTS, knob};
 use crate::one_pole::OnePole;
 use crate::oversample::{Frame, Oversampler};
 use crate::wide::Wide;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [knob("fuzz", "Fuzz", 7.0), knob("volume", "Volume", 7.0)];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "honeycomb",
     name: "Honeycomb",
+    kind: Kind::Fuzz,
+    about: "Two germanium transistors, warm and round. Cleans up beautifully when you turn down the guitar.",
+    inspired_by: Some("Arbiter Fuzz Face (1966)"),
     params: &PARAMS,
     create: |rate| Box::new(Honeycomb::new(rate)),
 };

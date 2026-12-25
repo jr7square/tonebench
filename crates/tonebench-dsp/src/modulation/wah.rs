@@ -13,7 +13,7 @@
 //! filter at a steady speed.
 
 use super::{Controls, flush, linear, log};
-use crate::{Coefficients, Descriptor, Effect, ParamSpec, Svf};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 5] = [
     linear("position", "Position", "%", [0.0, 15.0, 100.0]),
@@ -26,6 +26,9 @@ const PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "wah",
     name: "Wah",
+    kind: Kind::Wah,
+    about: "A resonant filter that sweeps by hand or follows how hard you play.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Wah::new(rate)),
 };

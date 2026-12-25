@@ -261,7 +261,7 @@ fn nothing_reaches_a_board_the_pointer_rests_on() {
     harness.shell.stage.reveal(gain, true);
     harness.settle().unwrap();
     let knob = harness.shell.stage.knob_rect(gain, 0).unwrap().center();
-    let empty = pos2(280.0, BAR_HEIGHT + 4.0);
+    let empty = pos2(360.0, BAR_HEIGHT + 4.0);
     for rest in [empty, knob] {
         harness.move_to(rest);
         harness.settle().unwrap();

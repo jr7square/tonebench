@@ -10,7 +10,7 @@
 
 use super::{approach, db, ms};
 use crate::control::Controls;
-use crate::{Descriptor, Effect, ParamSpec, Taper};
+use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 static PARAMS: [ParamSpec; 6] = [
     db("threshold", "Threshold", -50.0, 0.0, -26.0),
@@ -40,6 +40,9 @@ static PARAMS: [ParamSpec; 6] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "compressor",
     name: "Compressor",
+    kind: Kind::Compressor,
+    about: "Studio-style compression with every control within reach. Evens out picking and lets notes ring longer.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Compressor::new(rate)),
 };

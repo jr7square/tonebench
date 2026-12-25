@@ -26,7 +26,7 @@ use crate::lfo::Lfo;
 use crate::one_pole::OnePole;
 use crate::oversample::{Frame, Oversampler};
 use crate::shaper::Shaper;
-use crate::{Descriptor, Effect, ParamSpec, Taper};
+use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 /// Speed in Hz, so that it can follow the tempo. The slow end is that of the
 /// 470k control fully in circuit. The fast end is the fastest published trace.
@@ -43,6 +43,9 @@ static PARAMS: [ParamSpec; 1] = [ParamSpec {
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "orrery",
     name: "Orrery",
+    kind: Kind::Phaser,
+    about: "One knob and four sweeping stages, from a slow swirl to a fast wobble.",
+    inspired_by: Some("MXR Phase 90 (1974)"),
     params: &PARAMS,
     create: |rate| Box::new(Orrery::new(rate)),
 };

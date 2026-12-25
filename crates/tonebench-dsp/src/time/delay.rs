@@ -12,7 +12,7 @@ use super::{
     memory::{Memory, lagrange, split},
     percent,
 };
-use crate::{Descriptor, Effect, ParamSpec, Ramp};
+use crate::{Descriptor, Effect, Kind, ParamSpec, Ramp};
 
 /// Left and right of the odd repeats, then of the even repeats.
 type Frame = [f32; 4];
@@ -35,6 +35,9 @@ const PARAMS: [ParamSpec; 6] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "delay",
     name: "Tape Echo",
+    kind: Kind::Delay,
+    about: "Tape-style echoes that grow darker and drift as they repeat.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Delay::new(rate)),
 };

@@ -14,7 +14,7 @@ use std::f32::consts::TAU;
 
 use super::{Controls, OnePole, linear, log};
 use crate::lfo::Lfo;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 5] = [
     log("rate", "Rate", "Hz", [0.5, 4.5, 12.0]),
@@ -27,6 +27,9 @@ const PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "tremolo",
     name: "Tremolo",
+    kind: Kind::Tremolo,
+    about: "Makes the volume pulse, from soft and round to choppy.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Tremolo::new(rate)),
 };

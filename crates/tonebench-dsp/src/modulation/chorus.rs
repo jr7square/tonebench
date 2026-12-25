@@ -16,7 +16,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 use super::delay::DelayLine;
 use super::{Controls, crossfade, linear, log};
 use crate::lfo::Lfo;
-use crate::{Coefficients, Descriptor, Effect, ParamSpec, Svf};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 5] = [
     log("rate", "Rate", "Hz", [0.1, 0.7, 8.0]),
@@ -29,6 +29,9 @@ const PARAMS: [ParamSpec; 5] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "chorus",
     name: "Chorus",
+    kind: Kind::Chorus,
+    about: "Doubles the guitar with slightly detuned copies, from a gentle shimmer to a wide wash.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Chorus::new(rate)),
 };

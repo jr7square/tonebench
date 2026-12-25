@@ -31,6 +31,9 @@ const PARAMS: &[ParamSpec] = &[ParamSpec {
 static CAPTURE: Descriptor = Descriptor {
     id: "capture",
     name: "Capture",
+    kind: tonebench_dsp::Kind::Utility,
+    about: "",
+    inspired_by: None,
     params: PARAMS,
     create: |_| unreachable!("blocks without a file must not call this"),
 };

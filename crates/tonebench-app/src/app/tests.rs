@@ -85,6 +85,23 @@ pub(super) fn click(harness: &mut Harness, label: &str) {
     release(harness, at);
 }
 
+/// Middle of an effect's row in the drawer, whose group is unfolded first.
+pub(super) fn gear(harness: &mut Harness, name: &str) -> Pos2 {
+    let effect = super::effects::all().find(|effect| effect.name == name);
+    let kind = effect.unwrap().kind;
+    if !harness.shell.open_groups.contains(&kind) {
+        click(harness, kind.plural());
+        harness.settle().unwrap();
+    }
+    find(harness, name)
+}
+
+pub(super) fn click_gear(harness: &mut Harness, name: &str) {
+    let at = gear(harness, name);
+    press(harness, at);
+    release(harness, at);
+}
+
 pub(super) fn key(harness: &mut Harness, key: Key) {
     harness.press(Modifiers::NONE, key);
     harness.settle().unwrap();
@@ -105,10 +122,10 @@ fn save_as(harness: &mut Harness, path: &Path) {
 #[test]
 fn gear_is_added_by_clicking_and_inserted_by_dragging() {
     let mut harness = harness(&["gain", "eq"]);
-    click(&mut harness, "Chorus");
+    click_gear(&mut harness, "Chorus");
     assert_eq!(chain(&harness), ["gain", "eq", "chorus"]);
 
-    let row = find(&harness, "Reverb");
+    let row = gear(&mut harness, "Reverb");
     let first = harness.shell.stage.block_rect(id(&harness, 0)).unwrap();
     let left_of_first = pos2(first.left() + 4.0, first.center().y);
     press(&mut harness, row);
@@ -124,7 +141,7 @@ fn gear_is_added_by_clicking_and_inserted_by_dragging() {
 #[test]
 fn gear_dropped_outside_or_cancelled_is_not_added() {
     let mut harness = harness(&["gain"]);
-    let row = find(&harness, "Reverb");
+    let row = gear(&mut harness, "Reverb");
     let board = pos2(900.0, 400.0);
     press(&mut harness, row);
     drag(&mut harness, row, board);
@@ -225,7 +242,7 @@ fn swapping_keeps_the_place_in_the_chain() {
     let mut harness = harness(&["gain", "eq", "wah"]);
     harness.shell.selected = Some(id(&harness, 1));
     key(&mut harness, Key::S);
-    click(&mut harness, "Reverb");
+    click_gear(&mut harness, "Reverb");
     assert_eq!(chain(&harness), ["gain", "reverb", "wah"]);
 }
 
@@ -274,7 +291,7 @@ fn capture() -> PathBuf {
 #[test]
 fn a_capture_is_chosen_saved_and_opened_again() {
     let mut harness = harness(&["gain"]);
-    click(&mut harness, "NAM Capture");
+    click_gear(&mut harness, "NAM Capture");
     let Some(Dialog::Pick { id, need, .. }) = harness.shell.take_dialog() else {
         panic!("did not ask for a file");
     };

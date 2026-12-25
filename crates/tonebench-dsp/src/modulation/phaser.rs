@@ -17,7 +17,7 @@ use std::f32::consts::PI;
 
 use super::{Controls, OnePole, crossfade, flush, linear, log};
 use crate::lfo::Lfo;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.05, 0.45, 8.0]),
@@ -31,6 +31,9 @@ const PARAMS: [ParamSpec; 6] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "phaser",
     name: "Phaser",
+    kind: Kind::Phaser,
+    about: "Sweeping notches with control over their centre, depth and feedback.",
+    inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Phaser::new(rate)),
 };

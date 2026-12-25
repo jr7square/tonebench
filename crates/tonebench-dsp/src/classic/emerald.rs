@@ -22,7 +22,7 @@ use crate::diode::{DiodePair, Omega, conduction};
 use crate::drive::{VOLTS, knob};
 use crate::oversample::Oversampler;
 use crate::shaper::Shaper;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("drive", "Drive", 5.0),
@@ -33,6 +33,9 @@ static PARAMS: [ParamSpec; 3] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "emerald",
     name: "Emerald",
+    kind: Kind::Overdrive,
+    about: "The mid-heavy overdrive that tightens an amp and carries solos. Turn the drive down and the level up to push a cranked amp.",
+    inspired_by: Some("Ibanez TS808 Tube Screamer (1979)"),
     params: &PARAMS,
     create: |rate| Box::new(Emerald::new(rate)),
 };

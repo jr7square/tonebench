@@ -27,7 +27,7 @@ use crate::drive::{VOLTS, knob};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
 use crate::table::limit;
-use crate::{Descriptor, Effect, ParamSpec};
+use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("tone", "Tone", 5.0),
@@ -38,6 +38,9 @@ static PARAMS: [ParamSpec; 3] = [
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "summit",
     name: "Summit",
+    kind: Kind::Distortion,
+    about: "Bright, hard-edged distortion with a scooped tone control. Made for a clean amp.",
+    inspired_by: Some("Boss DS-1 Distortion (1978)"),
     params: &PARAMS,
     create: |rate| Box::new(Summit::new(rate)),
 };
