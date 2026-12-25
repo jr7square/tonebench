@@ -217,6 +217,31 @@ fn captures_keep_their_response_at_other_rates() {
 }
 
 #[test]
+fn captures_report_their_delay() {
+    let tone = |rate: f32| -> Vec<f32> {
+        (0..rate as usize / 2)
+            .map(|n| 0.2 * (TAU * 700.0 * n as f32 / rate).sin())
+            .collect()
+    };
+    let play = |rate: f32| {
+        let mut fx = load_nam(&model("wavenet"), rate).unwrap();
+        let input = tone(rate);
+        let out = run(fx.as_mut(), &(input.clone(), input), 64).0;
+        (out, fx.latency())
+    };
+    let (native, latency) = play(48_000.0);
+    assert_eq!(latency, 0);
+    for times in [2, 4] {
+        let (out, latency) = play(48_000.0 * times as f32);
+        assert!(latency > 0);
+        for n in 12_000..20_000 {
+            let error = (out[n * times + latency] - native[n]).abs();
+            assert!(error < 2e-3, "{times}x: {error}");
+        }
+    }
+}
+
+#[test]
 fn normalize_follows_the_loudness_in_the_file() {
     // The file states -20.02 dB, and the target is -18 dB.
     let mut fx = load_nam(&model("wavenet"), 48_000.0).unwrap();

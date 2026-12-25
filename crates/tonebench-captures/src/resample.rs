@@ -158,7 +158,6 @@ impl RateAdapter {
     }
 
     /// Added delay in samples at the outer rate.
-    #[cfg(test)]
     pub fn latency(&self) -> usize {
         let (inner, outer) = self.start;
         ((inner - outer) as usize + self.up.spacing) / self.down.spacing

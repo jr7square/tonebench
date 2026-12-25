@@ -5,8 +5,8 @@ use std::{path::Path, sync::Barrier};
 use tonebench_dsp::{Descriptor, Effect, effects};
 
 use crate::{
-    Controller, Error, FileKind, FileStatus, LoadError, MAX_BLOCKS, MAX_EFFECTS, MAX_SLOTS, Preset,
-    Processor, engine, engine_with_files,
+    Block, Controller, Error, FileKind, FileStatus, Lane, LoadError, MAX_BLOCKS, MAX_EFFECTS,
+    MAX_SLOTS, Place, Preset, Processor, Side, engine, engine_with_files, slot::Slot,
 };
 
 const RATE: f32 = 48_000.0;
@@ -17,7 +17,7 @@ static CAPTURE: Descriptor = Descriptor {
     params: &[],
     create: |_| unreachable!(),
 };
-static KINDS: [FileKind; 2] = [
+static KINDS: [FileKind; 3] = [
     FileKind {
         descriptor: &CAPTURE,
         rings_out: false,
@@ -30,6 +30,14 @@ static KINDS: [FileKind; 2] = [
         },
         rings_out: true,
         load,
+    },
+    FileKind {
+        descriptor: &Descriptor {
+            id: "lag",
+            ..CAPTURE
+        },
+        rings_out: false,
+        load: load_lag,
     },
 ];
 
@@ -49,6 +57,37 @@ fn load(path: &Path, _: f32) -> Result<Box<dyn Effect>, LoadError> {
     Ok(Box::new(Scale(1.0 / (1.0 + length as f32 / 1e5))))
 }
 
+/// Delays by a time that depends on the file's length, and says so.
+struct Lag {
+    memory: Vec<[f32; 2]>,
+    position: usize,
+}
+
+impl Effect for Lag {
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn reset(&mut self) {
+        self.memory.fill([0.0; 2]);
+    }
+    fn latency(&self) -> usize {
+        self.memory.len()
+    }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (l, r) in left.iter_mut().zip(right) {
+            let late = std::mem::replace(&mut self.memory[self.position], [*l, *r]);
+            [*l, *r] = late;
+            self.position = (self.position + 1) % self.memory.len();
+        }
+    }
+}
+
+fn load_lag(path: &Path, _: f32) -> Result<Box<dyn Effect>, LoadError> {
+    let length = path.metadata()?.len() as usize;
+    Ok(Box::new(Lag {
+        memory: vec![[0.0; 2]; 1 + length % 200],
+        position: 0,
+    }))
+}
+
 struct Random(u64);
 
 impl Random {
@@ -60,67 +99,150 @@ impl Random {
     }
 }
 
+fn sine(sample: usize) -> f32 {
+    (sample as f32 * 0.05).sin() * 0.3
+}
+
 fn play(processor: &mut Processor, samples: usize) -> Vec<f32> {
-    let mut left: Vec<f32> = (0..samples)
-        .map(|i| (i as f32 * 0.05).sin() * 0.3)
-        .collect();
+    let mut left: Vec<f32> = (0..samples).map(sine).collect();
     processor.process(&mut left.clone(), &mut left);
     left
 }
 
+fn random_place(c: &Controller, random: &mut Random) -> Place {
+    let splits: Vec<_> = (c.blocks().iter())
+        .filter(|block| block.effect().id == "split")
+        .map(Block::id)
+        .collect();
+    let lane = match random.below(splits.len() + 1) {
+        0 => Lane::Main,
+        n => Lane::Branch(splits[n - 1], [Side::A, Side::B][random.below(2)]),
+    };
+    let index = random.below(6);
+    Place { lane, index }
+}
+
 fn random_edit(c: &mut Controller, random: &mut Random, presets: &[Preset]) -> Result<(), Error> {
-    let kinds = ["gain", "eq", "capture", "room"];
+    let kinds = ["gain", "eq", "capture", "room", "split", "lag"];
     let files = ["Cargo.toml", "src/lib.rs", "src/slot.rs", "missing"];
-    let index = random.below(MAX_BLOCKS);
-    let kind = kinds[random.below(4)];
+    let index = random.below(16);
+    let kind = kinds[random.below(6)];
     let Some(block) = c.blocks().get(index).cloned() else {
         return match random.below(8) {
             0 => c.load(&presets[random.below(presets.len())]),
             1 => c.set_output_gain(random.below(12) as f32 - 6.0),
-            _ => c.insert(kind, index).map(drop),
+            _ => c.insert(kind, random_place(c, random)).map(drop),
         };
     };
     let id = block.id();
     match random.below(12) {
-        0..3 => c.move_to(id, random.below(MAX_BLOCKS)),
+        0..3 => c.move_to(id, random_place(c, random)),
         3..5 => c.remove(id),
         5..7 => c.set_bypassed(id, random.below(2) == 0),
         7 => c.replace(id, kind),
         8..10 if block.takes_file() => c.set_file(id, Path::new(files[random.below(4)])),
         _ => {
-            let Some(spec) = block.effect().params.first() else {
+            let params = block.effect().params;
+            if params.is_empty() {
                 return Ok(());
-            };
-            c.set_param(
-                id,
-                spec.id,
-                spec.from_travel(random.below(101) as f32 / 100.0),
-            )
+            }
+            let spec = params[random.below(params.len())];
+            let travel = random.below(101) as f32 / 100.0;
+            c.set_param(id, spec.id, spec.from_travel(travel))
         }
     }
+}
+
+type Signal = [Vec<f32>; 2];
+
+/// Plays the blocks of a lane the simplest way there is: each on its own, over
+/// the whole signal. Returns how far the result lags behind.
+fn play_lane(blocks: &[Block], lane: Lane, signal: &mut Signal) -> usize {
+    let mut latency = 0;
+    for block in blocks.iter().filter(|block| block.lane() == lane) {
+        if block.effect().id == "split" {
+            latency += play_split(blocks, block, signal);
+        } else if !block.is_bypassed() {
+            let mut effect = match block.file().map(|file| (file.path(), file.status())) {
+                Some((path, FileStatus::Ready)) if block.effect().id == "lag" => {
+                    load_lag(path, RATE).unwrap()
+                }
+                Some((path, FileStatus::Ready)) => load(path, RATE).unwrap(),
+                _ if block.takes_file() => continue,
+                _ => (block.effect().create)(RATE),
+            };
+            for (index, value) in block.values().iter().enumerate() {
+                effect.set_param(index, *value);
+            }
+            effect.reset();
+            let [left, right] = signal;
+            effect.process(left, right);
+            latency += effect.latency();
+        }
+    }
+    latency
+}
+
+fn play_split(blocks: &[Block], split: &Block, signal: &mut Signal) -> usize {
+    let mut other = signal.clone();
+    let a = play_lane(blocks, Lane::Branch(split.id(), Side::A), signal);
+    if split.is_bypassed() {
+        return a;
+    }
+    let b = play_lane(blocks, Lane::Branch(split.id(), Side::B), &mut other);
+    let &[level_a, level_b, pan_a, pan_b, invert_b] = split.values() else {
+        panic!("a split has five parameters");
+    };
+    let gain = |level: f32, pan: f32, channel: usize| {
+        let turned_away = if channel == 0 { pan } else { -pan };
+        10.0_f32.powf(level / 20.0) * (1.0 - turned_away.max(0.0) / 100.0)
+    };
+    let sign = if invert_b < 0.5 { 1.0 } else { -1.0 };
+    let latency = a.max(b);
+    for (channel, (first, second)) in signal.iter_mut().zip(&other).enumerate() {
+        let late = |x: &[f32], n: usize, lag| if n < lag { 0.0 } else { x[n - lag] };
+        let mixed = (0..first.len()).map(|n| {
+            gain(level_a, pan_a, channel) * late(first, n, latency - a)
+                + sign * gain(level_b, pan_b, channel) * late(second, n, latency - b)
+        });
+        *first = mixed.collect();
+    }
+    latency
 }
 
 /// After any sequence of edits, at any moments, the processor must end up with
 /// exactly the chain the player sees, and must sound like it.
 #[test]
 fn the_processor_always_catches_up_with_the_controller() {
-    let presets = ["", "gain", "gain eq", "capture gain room"].map(|effects| {
-        let (mut c, _p) = engine_with_files(RATE, 64, &KINDS);
-        for effect in effects.split_whitespace() {
-            let id = c.insert(effect, usize::MAX).unwrap();
-            if effect == "capture" {
-                c.set_file(id, Path::new("src/lib.rs")).unwrap();
-            }
-        }
-        c.preset("x")
-    });
-    let mut audible = 0;
-    for seed in 1..=60 {
+    const DUAL: &str = "
+        [[blocks]]
+        effect = 'split'
+        [[blocks.a]]
+        effect = 'capture'
+        file = { path = 'src/lib.rs' }
+        [[blocks.b]]
+        effect = 'split'
+        [[blocks.b.a]]
+        effect = 'lag'
+        file = { path = 'src/slot.rs' }
+        [[blocks.b.b]]
+        effect = 'room'";
+    let presets = ["", "[[blocks]]\neffect = 'gain'", DUAL]
+        .map(|blocks| Preset::from_toml(&format!("version = 2\nname = 'x'\n{blocks}")).unwrap());
+    let (mut audible, mut deep) = (0, 0);
+    for seed in 1..=150 {
         let mut random = Random(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed));
         let (mut c, mut p) = engine_with_files(RATE, 64, &KINDS);
         for _ in 0..random.below(300) {
             match random_edit(&mut c, &mut random, &presets) {
-                Ok(()) | Err(Error::Busy) => {}
+                Ok(())
+                | Err(
+                    Error::Busy
+                    | Error::ChainFull
+                    | Error::TooDeep
+                    | Error::OwnLane
+                    | Error::SplitReplaced,
+                ) => {}
                 Err(error) => panic!("seed {seed}: {error}"),
             }
             if random.below(3) == 0 {
@@ -140,29 +262,46 @@ fn the_processor_always_catches_up_with_the_controller() {
         c.collect();
 
         let seen: Vec<_> = (c.blocks().iter())
-            .map(|block| (block.id(), block.is_bypassed()))
+            .map(|block| (block.id(), block.lane(), block.is_bypassed()))
             .collect();
         let playing: Vec<_> = (p.slots.iter())
-            .map(|slot| (slot.id, slot.is_bypassed()))
+            .map(|slot| (slot.id, slot.lane, slot.is_bypassed()))
             .collect();
+
         assert_eq!(seen, playing, "seed {seed}");
-        assert!(p.slots.iter().all(|slot| slot.is_settled()));
+        assert!(p.slots.iter().all(Slot::is_settled), "seed {seed}");
         assert_eq!(c.order.len(), seen.len(), "seed {seed}");
         assert_eq!(c.effects_alive, seen.len(), "seed {seed}");
+        assert_eq!(c.orders_alive, 0, "seed {seed}");
+        let split = |lane| {
+            matches!(lane, Lane::Branch(id, _) if c.blocks().iter()
+            .any(|b| b.id() == id && b.lane() != Lane::Main))
+        };
+        deep += usize::from(seen.iter().any(|(_, lane, _)| split(*lane)));
 
-        let (mut fresh, mut reference) = engine_with_files(RATE, 64, &KINDS);
-        fresh.load(&c.preset("x")).unwrap();
-        fresh.set_output_gain(c.output_gain()).unwrap();
-        fresh.wait_for_files().unwrap();
-        reference.settle();
-        play(&mut reference, RATE as usize);
-        let (heard, expected) = (play(&mut p, 9600), play(&mut reference, 9600));
-        for (x, y) in heard.iter().zip(&expected).skip(4800) {
-            assert!((x - y).abs() < 1e-4, "seed {seed}: {x} instead of {y}");
+        p.set_safety(false);
+        let input: Vec<f32> = (0..2 * RATE as usize).map(sine).collect();
+        let mut expected = [input.clone(), input.clone()];
+        play_lane(c.blocks(), Lane::Main, &mut expected);
+        let mut heard = [input.clone(), input];
+        let [left, right] = &mut heard;
+        p.process(left, right);
+        let gain = 10.0_f32.powf(c.output_gain() / 20.0);
+        let mut loudest = 0.0_f32;
+        for (heard, expected) in heard.iter().zip(&expected) {
+            for (x, y) in heard.iter().zip(expected).skip(RATE as usize) {
+                let y = y * gain;
+                assert!(
+                    (x - y).abs() < 1e-4 * y.abs().max(1.0),
+                    "seed {seed}: {x} instead of {y}"
+                );
+                loudest = loudest.max(y.abs());
+            }
         }
-        audible += usize::from(expected.iter().any(|x| x.abs() > 0.01));
+        audible += usize::from(loudest > 0.01);
     }
-    assert!(audible > 20, "only {audible} chains could be compared");
+    assert!(audible > 50, "only {audible} chains could be compared");
+    assert!(deep > 30, "only {deep} chains had nested splits");
 }
 
 /// The audio thread must never see part of a change: a new block would be heard
