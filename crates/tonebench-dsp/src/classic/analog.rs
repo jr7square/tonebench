@@ -12,10 +12,12 @@ pub(super) struct Analog {
     state: [[f64; 3]; 2],
 }
 
-/// What a transistor as a follower lacks to a gain of one. It damps the peaks of
-/// the filters below. Assumed: 65 ohms of a small transistor at 0.4 mA against 10k,
-/// and as much again for the current into its base.
-const LOSS: f64 = 0.015;
+/// Resistors around [`Analog::follower`].
+const OHMS: f64 = 10e3;
+/// Collector current of its transistor, 4 V across 10k, over the thermal voltage.
+const SIEMENS: f64 = 0.4e-3 / 0.0258;
+/// Its current gain.
+const GAIN: f64 = 300.0;
 
 /// Multiplies two polynomials whose product is of third order at most.
 fn product(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -71,24 +73,46 @@ impl Analog {
         Self::new([1.0, 0.0, 0.0, 0.0], bottom, rate)
     }
 
-    /// Two equal resistors into a transistor as a follower, with `first` from their
-    /// middle to its output and `last` from its input to ground.
-    pub(super) fn sallen_key_2(ohms: f64, [first, last]: [f64; 2], rate: f32) -> Self {
-        let [a, b] = [ohms * first, ohms * last];
-        let bottom = [1.0, 2.0 * b + a * LOSS, a * b, 0.0];
-        Self::new([1.0, 0.0, 0.0, 0.0], bottom, rate)
-    }
-
-    /// The same with one more resistor in front, and `ground` between the two.
-    pub(super) fn sallen_key_3(ohms: f64, [ground, first, last]: [f64; 3], rate: f32) -> Self {
-        let [a, b, c] = [ohms * ground, ohms * first, ohms * last];
-        let bottom = [
-            1.0,
-            a + 3.0 * c + 2.0 * b * LOSS,
-            2.0 * c * (a + b) + a * b * LOSS,
-            a * b * c,
-        ];
-        Self::new([1.0, 0.0, 0.0, 0.0], bottom, rate)
+    /// A transistor as a follower, with 10k at its emitter and 10k twice in a row into
+    /// its base: `first` from their middle to its emitter and `last` from its base to
+    /// ground. `front` is one more such resistor with a capacitor to ground before
+    /// them. The source has some `ohms` itself, and `load` is what follows.
+    ///
+    /// That the transistor needs some current damps the filter's peak a lot, so this
+    /// is Kirchhoff's law and not the formula for an ideal follower.
+    pub(super) fn follower(
+        [ohms, load]: [f64; 2],
+        front: Option<f64>,
+        [first, last]: [f64; 2],
+        rate: f32,
+    ) -> Self {
+        let sum = |a: [f64; 4], b: [f64; 4], share: f64| from_fn(|i| a[i] + share * b[i]);
+        let into_base = SIEMENS / GAIN;
+        let gain = SIEMENS + into_base;
+        let droop = 1.0 + OHMS * into_base;
+        // From the output back to the input, all as multiples of the same unknown.
+        let output = [gain, first * droop, first * last * OHMS, 0.0];
+        let base = [1.0 / OHMS + 1.0 / load + gain, first * droop, 0.0, 0.0];
+        let mut middle = product(base, [droop, OHMS * last, 0.0, 0.0]);
+        middle = sum(middle, output, -OHMS * into_base);
+        // But for rounding.
+        middle[2] = output[2];
+        // Through both resistors and `first`, times 10k.
+        let across: [f64; 4] = sum(middle, output, -1.0);
+        let current = sum(
+            sum(middle, base, -1.0),
+            product(across, [0.0, first, 0.0, 0.0]),
+            OHMS,
+        );
+        let input = match front {
+            None => sum(middle, current, 1.0 + ohms / OHMS),
+            Some(farads) => {
+                let ohms = OHMS + ohms;
+                let corner = product(sum(middle, current, 1.0), [1.0, ohms * farads, 0.0, 0.0]);
+                sum(corner, current, ohms / OHMS)
+            }
+        };
+        Self::new(output, input, rate)
     }
 
     #[inline]
@@ -136,10 +160,41 @@ mod tests {
         assert!((level(&mut first, 1000.0) + 3.01).abs() < 0.05);
         let mut second = Analog::resonant(500.0, 2.0, 48_000.0);
         assert!((level(&mut second, 500.0) - 6.02).abs() < 0.05);
-        // With only the first capacitor it is a filter of first order.
-        let mut third = Analog::sallen_key_3(10e3, [15.9155e-9, 1e-13, 0.0], 48_000.0);
-        assert!((level(&mut third, 1000.0) + 3.01).abs() < 0.05);
         let mut high = Analog::high_pass(100.0, 48_000.0);
         assert!((level(&mut high, 100.0) + 3.01).abs() < 0.05);
+    }
+
+    /// Against the same three circuits solved node by node at each frequency.
+    #[test]
+    fn followers_are_those_of_the_circuit() {
+        let rate = 192_000.0;
+        let cases = [
+            (
+                [0.0, 100e3],
+                Some(6.8e-9),
+                [82e-9, 330e-12],
+                [0.38, 0.50, -7.66],
+            ),
+            (
+                [5e3, f64::INFINITY],
+                Some(2.2e-9),
+                [33e-9, 1e-9],
+                [1.86, 0.89, -10.96],
+            ),
+            ([0.0, 6.7e3], None, [39e-9, 330e-12], [0.10, 1.30, 4.59]),
+        ];
+        for (ohms, front, farads, expected) in cases {
+            let mut filter = Analog::follower(ohms, front, farads, rate);
+            for (hz, expected) in [1000.0, 2000.0, 3500.0].into_iter().zip(expected) {
+                filter.reset();
+                let output: Vec<f32> = sine(hz, 1.0, rate, 38_400)
+                    .into_iter()
+                    .map(|x| filter.tick([x; 2])[0])
+                    .collect();
+                let found = db(tone_level(&output, hz, rate));
+                println!("{hz}: {found:.2}");
+                assert!((found - expected).abs() < 0.1, "{hz} Hz: {found}");
+            }
+        }
     }
 }
