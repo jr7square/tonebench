@@ -30,7 +30,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
             grainy and loud when dug into. Loves an amp on the edge.",
     inspired_by: Some("Crowther Hot Cake (2003)"),
     params: &PARAMS,
-    create: |rate| live::play(&SCHEMATIC, rate),
+    create: |rate| live::play_finely(&SCHEMATIC, rate, &[0]),
 };
 
 pub(super) static SCHEMATIC: Schematic = Schematic {
@@ -65,7 +65,7 @@ fn circuit(knobs: &[f64], parts: &mut Vec<Part>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::gain_within;
+    use super::super::testing::{gain_within, worst_alias};
     use super::*;
 
     /// 1 + 100 k / (220 + 50 k) to 1 + 100 k / 220, measured where the op-amp has gain to
@@ -82,5 +82,11 @@ mod tests {
     fn presence_lifts_the_upper_middle() {
         let lift = |hz| gain_within(&SCHEMATIC, 0, &[5.0, 10.0, 5.0], hz) - gain_within(&SCHEMATIC, 0, &[5.0, 0.0, 5.0], hz);
         assert!(lift(2000.0) > 4.0 && lift(80.0) < 1.0);
+    }
+
+    #[test]
+    fn high_notes_do_not_alias() {
+        let level = worst_alias("cascade", &[("drive", 10.0), ("presence", 0.0)]);
+        assert!(level < -60.0, "{level} dB");
     }
 }
