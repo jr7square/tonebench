@@ -35,7 +35,7 @@ pub(super) struct Pipelines {
     pub layer: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub cable_shadow: wgpu::RenderPipeline,
-    /// Shadows keep what they fall on marked as wood or gear, except in a layer,
+    /// Shadows keep what they fall on marked as table or gear, except in a layer,
     /// where they need opacity of their own.
     shadow: wgpu::RenderPipeline,
     layer_shadow: wgpu::RenderPipeline,

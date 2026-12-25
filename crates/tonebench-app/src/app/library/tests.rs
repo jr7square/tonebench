@@ -901,7 +901,12 @@ fn an_open_library_is_at_rest() {
     // Only the text cursor blinks.
     plain(&mut harness, Key::P);
     wait(&mut harness);
-    assert!(harness.repaint.as_secs_f32() > 0.1);
+    // The next blink may be due any moment, but the one after it is not.
+    let blinks = (0..20).any(|_| {
+        harness.frame();
+        harness.repaint.as_secs_f32() > 0.1
+    });
+    assert!(blinks);
     plain(&mut harness, Key::Escape);
     wait(&mut harness);
     // At most one more look at the chain is due, and then nothing.

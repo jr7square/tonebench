@@ -91,7 +91,7 @@ The interface is a main feature, not a skin over the engine.
   tolex, grille cloth), so they stay sharp at any size and zoom.
 - Controls behave physically: knobs have weight, footswitches travel and click,
   toggles snap, LEDs glow onto the enclosure, tubes warm up with the signal.
-- Cables hang between pedals and swing when one is moved.
+- Cables are stiff: they go along with the gear and never swing.
 - All designs are original. No manufacturer names, logos or trade dress.
 
 ### Artwork

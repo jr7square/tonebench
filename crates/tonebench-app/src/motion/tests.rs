@@ -816,21 +816,23 @@ fn rows_wrap_and_every_cable_joins_the_right_sockets() {
 }
 
 #[test]
-fn moving_a_pedal_swings_its_cables() {
+fn cables_follow_a_moved_pedal_without_bouncing() {
     let mut rig = Rig::new(3, 3, 144.0);
     let start = rig.center(1) + BODY;
     rig.press(start);
     rig.glide(start + Vec2::new(0.0, 60.0), 0.15);
-    let middle = |rig: &Rig| rig.scene().cables[1].points[20].truncate();
+    let at = |rig: &Rig, i: usize| rig.scene().cables[1].points[i].truncate();
     let mut path = Vec::new();
     while rig.frame() {
-        path.push(middle(&rig));
+        path.push([at(&rig, 39), at(&rig, 20)]);
     }
-    let rest = middle(&rig);
-    let beyond = path.iter().map(|p| p.y - rest.y).fold(0.0, f32::max);
-    assert!(beyond > 1.0, "{beyond}");
+    let rest = [at(&rig, 39), at(&rig, 20)];
+    // Less than anyone can see: it changes its shape a little on the way.
+    let beyond = |i: usize| path.iter().map(|p| p[i].y - rest[i].y).fold(0.0, f32::max);
+    let (plug, middle) = (beyond(0), beyond(1));
+    assert!(middle < plug + 1.0, "{middle} mm, plug {plug} mm");
     let seconds = path.len() as f32 / 144.0;
-    assert!((0.3..3.0).contains(&seconds), "{seconds}");
+    assert!((0.1..1.5).contains(&seconds), "{seconds}");
 }
 
 #[test]

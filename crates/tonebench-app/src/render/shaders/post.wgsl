@@ -34,20 +34,14 @@ struct Lit {
 
 // The lamp hangs over the upper left, so its pool of light on the board fades
 // across the view. It stays there when the board scrolls, which is why it is
-// not part of the picture. This is how much brighter or darker it makes wood.
-// A blue lamp behind the lower right corner fills in where the first one fades.
-fn lamp_on_wood(uv: vec2f) -> vec3f {
+// not part of the picture. This is how much brighter or darker it makes the table.
+fn lamp_on_table(uv: vec2f) -> vec3f {
     let across = (uv * 2.0 - 1.0) * frame.half_size / max(frame.half_size.x, frame.half_size.y);
     let from_lamp = across + vec2f(0.30, 0.28);
     let pool = exp(-1.1 * dot(from_lamp, from_lamp));
-    let average = vec3f(0.024, 0.020, 0.019);
+    let average = vec3f(0.019, 0.0195, 0.0205);
     let up = vec3f(0.0, 0.0, 1.0);
-    let from_blue = across - vec2f(0.95, 0.62);
-    let blue = vec3f(0.10, 0.42, 1.65) * exp(-1.5 * dot(from_blue, from_blue));
-    let from_red = across - vec2f(-0.95, 0.75);
-    let red = vec3f(1.05, 0.16, 0.42) * 0.8 * exp(-2.2 * dot(from_red, from_red));
-    return wood(average, up, across, pool) / wood(average, up, vec2f(0.0), 1.0) * vec3f(1.12, 1.0, 0.86)
-        + blue + red;
+    return table(average, up, across, pool) / table(average, up, vec2f(0.0), 1.0);
 }
 
 // A grid of `GRID` tiles, each its own strip, because the lamp needs only a few samples.
@@ -57,7 +51,7 @@ const GRID: vec2u = vec2u(24u, 12u);
 fn vs_present(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tile: u32) -> Lit {
     let at = vec2u(tile % GRID.x, tile / GRID.x) + vec2u(vertex & 1u, vertex >> 1u);
     let uv = vec2f(at) / vec2f(GRID);
-    return Lit(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, lamp_on_wood(uv));
+    return Lit(vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0), uv, lamp_on_table(uv));
 }
 
 fn read(uv: vec2f) -> vec4f {

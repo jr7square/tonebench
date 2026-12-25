@@ -10,45 +10,45 @@ fn vs_board(in: Instance) -> @builtin(position) vec4f {
 // Cable shadows, at half the picture's resolution.
 @group(1) @binding(0) var cable_shadows: texture_2d<f32>;
 
-// Black stained and oiled wood in wide boards running across.
+// Width of a tow, a flat ribbon of carbon fibres, in millimetres.
+const TOW: f32 = 3.2;
+
+// Carbon fibre in a 2x2 twill under clear lacquer: every tow passes over two
+// others and under two, one place further along in each row.
 @fragment
 fn fs_board(@builtin(position) pixel_position: vec4f) -> @location(0) vec4f {
     let screen = from_pixel(pixel_position.xy);
     let p = screen - vec2f(0.0, frame.lean * frame.plane);
     let pixel = 1.0 / frame.pixels_per_mm;
-    let width = 118.0;
-    let row = floor(p.y / width);
-    let within = p.y - row * width;
-    let plank = hash2(vec2f(row, 17.0));
-    let q = vec2f(p.x + plank.x * 900.0, p.y + plank.y * 400.0);
+    let q = p / TOW;
+    let cell = floor(q);
+    let at = q - cell;
+    let turn = cell.x + cell.y;
+    let phase = turn - 4.0 * floor(turn * 0.25);
+    let upright = phase < 2.0;
+    // Place along the visible part of the tow and across it, from -1 to 1.
+    let second = phase - 2.0 * floor(phase * 0.5);
+    let along = second + select(at.x, at.y, upright) - 1.0;
+    let across = 2.0 * select(at.y, at.x, upright) - 1.0;
+    let id = select(cell.y + 0.5, cell.x, upright);
 
-    // Growth rings cut at a shallow angle: long, nearly parallel, never closed.
-    let bend = detail_at(vec2f(q.x * 0.045, q.y * 0.30), GRAIN, 190.0, pixel).x;
-    let warp = detail_at(vec2f(q.x * 0.10, q.y * 0.8) + 70.0, GRAIN, 120.0, pixel).z;
-    let ring = q.y * 0.17 + bend * 9.0 + warp * 0.9;
-    let f = fract(ring);
-    // They darken slowly and end abruptly.
-    let late = smoothstep(0.0, 0.85, f) * (1.0 - smoothstep(0.85, 1.0, f)) * (0.45 + 0.75 * warp);
-    let coarse = detail_at(vec2f(q.x * 0.5, q.y), GRAIN, 80.0, pixel);
-    let fine = detail_at(vec2f(q.x * 0.45, q.y) + 31.0, GRAIN, 33.0, pixel);
-    let fibre = mix(coarse, fine, 0.5);
-    let pore = smoothstep(0.60, 0.80, fibre.y);
-
-    var albedo = mix(vec3f(0.036, 0.031, 0.030), vec3f(0.012, 0.0095, 0.009), clamp(late, 0.0, 1.0));
-    albedo *= 0.72 + 0.5 * plank.z;
-    albedo *= 1.12 - 0.35 * fibre.y;
-    albedo *= 1.0 - 0.45 * pore;
-    albedo *= 0.8 + 0.4 * warp;
-
-    let edge_distance = min(within, width - within);
-    let bevel = exp(-edge_distance / 0.7) * select(-1.0, 1.0, within > 0.5 * width);
-    let gap = clamp((0.55 - edge_distance) / max(pixel, 0.2) + 0.5, 0.0, 1.0) * clamp(1.1 / pixel, 0.0, 1.0);
-    let n = normalize(vec3f(0.0, (fibre.y - 0.5) * 0.10 + pore * 0.03 + bevel * 0.5, 1.0));
+    // Fades to an even grey before the weave gets too fine to draw.
+    let fine = smoothstep(0.45, 0.15, pixel / TOW);
+    let threads = clamp(1.4 - pixel * 3.5, 0.0, 1.0);
+    let strand = detail_at(select(p.yx, p, upright) * vec2f(1.0, 0.06) + id * 3.7, GRAIN, 40.0, pixel).y - 0.5;
+    // Tows lie flat in the middle, and dive at both ends and at their sides.
+    let dive = along * along * along * along;
+    let side = across * across * across * across;
+    let sheen = select(0.78, 1.22, upright) * (1.0 - 0.4 * dive) * (1.0 - 0.4 * side);
+    let tone = mix(0.85, sheen * (1.0 + 0.5 * strand * threads), fine);
+    let albedo = vec3f(0.0190, 0.0205, 0.0228) * tone;
+    let slope = vec2f(across * 0.05, along * 0.10) * fine;
+    let n = normalize(vec3f(select(slope.yx, slope, upright), 1.0));
 
     let shadow_uv = pixel_position.xy * 0.5 / vec2f(textureDimensions(cable_shadows));
     let open = 1.0 - textureSampleLevel(cable_shadows, clamped, shadow_uv, 0.0).r;
-    // Transparency marks what `lamp_on_wood` in `post.wgsl` applies to.
-    return vec4f(wood(albedo, n, vec2f(0.0), 1.0) * open * (1.0 - 0.9 * gap), 0.0);
+    // Transparency marks what `lamp_on_table` in `post.wgsl` applies to.
+    return vec4f(table(albedo, n, vec2f(0.0), 1.0) * open, 0.0);
 }
 
 struct Flat {

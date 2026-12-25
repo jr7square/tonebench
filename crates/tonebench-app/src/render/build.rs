@@ -2,7 +2,7 @@
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
-use glam::{EulerRot, Mat3, Vec2, Vec3};
+use glam::{EulerRot, FloatExt, Mat3, Vec2, Vec3};
 
 use super::dirty::Mapping;
 use super::text::GlyphAtlas;
@@ -615,7 +615,12 @@ impl DrawList {
             }
             for (end, from) in ends.iter().zip([s, length - s]) {
                 let rigid = end.at + end.direction * from;
-                p = p.lerp(rigid, 1.0 - smoothstep(plug, plug * 3.0, from));
+                let level = 1.0 - smoothstep(plug, plug * 2.2, from);
+                let height = 1.0 - smoothstep(plug, plug * 3.0, from);
+                p = p
+                    .truncate()
+                    .lerp(rigid.truncate(), level)
+                    .extend(p.z.lerp(rigid.z, height));
             }
             p
         };
