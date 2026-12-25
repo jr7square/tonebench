@@ -37,6 +37,7 @@ pictures!(
     "gate",
     "halcyon",
     "honeycomb",
+    "humpback",
     "keystone",
     "luna",
     "mammoth",
