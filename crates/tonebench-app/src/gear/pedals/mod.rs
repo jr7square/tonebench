@@ -32,8 +32,8 @@ macro_rules! designs {
 }
 
 designs!(
-    breakwater, chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain,
-    gate, halcyon, honeycomb, keystone, mammoth, monolith, orrery, overdrive, phaser,
+    breakwater, capstan, chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz,
+    gain, gate, halcyon, honeycomb, keystone, mammoth, monolith, orrery, overdrive, phaser,
     reverb, ridgeline, sandstone, stillwater, summit, tremolo, wah,
 );
 

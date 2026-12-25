@@ -10,6 +10,7 @@ const ALL: &[&str] = &[
     "ridgeline",
     "stillwater",
     "breakwater",
+    "capstan",
 ];
 
 fn peak(x: &[f32]) -> f32 {
@@ -172,6 +173,7 @@ fn aliases_stay_low() {
     let cases: &[(&str, &[(&str, f32)])] = &[
         ("ridgeline", &[("echo", 10.0), ("intensity", 5.0)]),
         ("stillwater", &[("level", 10.0), ("depth", 0.0)]),
+        ("capstan", &[("volume", 0.0)]),
         ("breakwater", &[("dwell", 10.0), ("mixer", 10.0)]),
     ];
     for &(id, settings) in cases {

@@ -8,6 +8,7 @@
 mod analog;
 mod breakwater;
 mod bucket;
+mod capstan;
 #[cfg(test)]
 mod checks;
 mod emerald;
@@ -42,6 +43,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
+    capstan::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
     breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,
