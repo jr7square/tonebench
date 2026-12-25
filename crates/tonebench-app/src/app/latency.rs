@@ -10,6 +10,7 @@ const SERVER_VARIABLE: &str = "PIPEWIRE_LATENCY";
 /// Tells that we set [`SERVER_VARIABLE`], rather than the player.
 const OUR_VARIABLE: &str = "TONEBENCH_BUFFER";
 /// `PipeWire` wants a duration, written as samples at some rate.
+#[cfg(target_os = "linux")]
 const RATE: u32 = 48_000;
 
 /// What this process has asked for.

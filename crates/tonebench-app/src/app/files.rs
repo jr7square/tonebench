@@ -618,6 +618,7 @@ pub fn article(noun: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use tonebench_engine::{PresetBlock, PresetFile};
 
     use super::*;
