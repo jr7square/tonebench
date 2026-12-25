@@ -24,7 +24,7 @@ use gpu::{Mask, Pipelines, Target};
 use text::GlyphAtlas;
 
 /// How much work to spend on each pixel.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
     /// Three quarters of the resolution and the fewest samples, for software
     /// rendering and very old graphics.
@@ -32,7 +32,6 @@ pub enum Quality {
     /// Full resolution with fewer samples, for integrated graphics.
     Medium,
     /// Full resolution and the smoothest edges.
-    #[default]
     High,
 }
 
@@ -90,7 +89,7 @@ pub struct Renderer {
 
 impl Renderer {
     /// Creates pipelines for a target of the given format, without multisampling
-    /// or a depth buffer.
+    /// or a depth buffer. The quality suits the graphics adapter.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Self {
         let pipelines = Pipelines::new(device, target);
@@ -99,7 +98,7 @@ impl Renderer {
         let frame = gpu::uniform_buffer(device, "board frame", FRAME_SIZE);
         let resources = pipelines.bind_resources(device, &frame, &detail, &glyphs);
         Self {
-            quality: Quality::default(),
+            quality: Quality::for_adapter(&device.adapter_info()),
             pipelines,
             atlas: GlyphAtlas::new(),
             glyphs,

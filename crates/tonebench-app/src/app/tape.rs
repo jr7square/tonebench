@@ -1,0 +1,118 @@
+//! Strips of tape on gear that plays a file, with the file's name on them.
+
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
+};
+use tonebench_engine::{BlockId, FileStatus};
+
+use super::{
+    Shell,
+    effects::{FileNeed, file_need},
+    files::article,
+    sentence, style,
+};
+
+const HEIGHT: f32 = 24.0;
+const PAPER: Color32 = Color32::from_rgb(233, 224, 200);
+const WARNING_PAPER: Color32 = Color32::from_rgb(246, 178, 150);
+const PEN: Color32 = Color32::from_rgb(38, 34, 30);
+
+impl Shell {
+    /// Draws the tape of every block that needs a file. Clicking it chooses
+    /// another file.
+    pub(super) fn tapes(&mut self, ui: &Ui, clear: Rect) {
+        self.tapes.clear();
+        let mut chosen = None;
+        for block in self.session.chain() {
+            let Some(need) = file_need(block.effect) else {
+                continue;
+            };
+            let Some(gear) = self.stage.block_rect(block.id) else {
+                continue;
+            };
+            let status = self.session.file_status(block.id);
+            let name = (block.file.as_ref())
+                .and_then(|file| file.path.file_stem())
+                .map(|stem| stem.to_string_lossy().into_owned());
+            let text = tape_text(name.as_deref(), status.as_ref(), need);
+            let rect = tape(ui, clear, gear, &text, status.as_ref(), block.id);
+            self.tapes.push(rect.0);
+            if rect.1 {
+                chosen = Some(block.id);
+            }
+        }
+        if let Some(id) = chosen {
+            self.selected = Some(id);
+            self.choose_file(ui.ctx(), id);
+        }
+    }
+}
+
+fn tape_text(name: Option<&str>, status: Option<&FileStatus>, need: FileNeed) -> String {
+    let Some(name) = name else {
+        return format!("Choose {} {}\u{2026}", article(need.name), need.name);
+    };
+    match status {
+        Some(FileStatus::Loading) => format!("Loading {name}\u{2026}"),
+        Some(FileStatus::Changed) => format!("Changed: {name}"),
+        Some(FileStatus::Missing) => format!("Not found: {name}"),
+        Some(FileStatus::Failed(_)) => format!("Cannot load {name}"),
+        Some(FileStatus::Ready) | None => name.to_owned(),
+    }
+}
+
+/// Returns where the tape is, and whether it was clicked.
+fn tape(
+    ui: &Ui,
+    clear: Rect,
+    gear: Rect,
+    text: &str,
+    status: Option<&FileStatus>,
+    id: BlockId,
+) -> (Rect, bool) {
+    let painter = ui.painter_at(clear);
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(text.to_owned(), style::strong(12.0), PEN);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(gear.width() - 52.0);
+    let galley = painter.layout_job(job);
+    let size = vec2(galley.size().x + 26.0, HEIGHT);
+    let rect = Rect::from_center_size(gear.center_bottom() - vec2(0.0, HEIGHT / 2.0 + 4.0), size);
+    let problem = status.is_some_and(FileStatus::is_problem);
+    let response = ui
+        .interact(
+            rect.intersect(clear),
+            egui::Id::unique(("tape", id)),
+            Sense::click(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
+
+    let paper = if problem { WARNING_PAPER } else { PAPER };
+    let paper = if response.hovered() {
+        paper
+    } else {
+        paper.gamma_multiply(0.94)
+    };
+    let shadow = Color32::from_black_alpha(90);
+    painter.rect_filled(rect.translate(vec2(0.0, 1.5)), 1, shadow);
+    painter.rect_filled(rect, 1, paper);
+    if response.has_focus() {
+        let ring = Stroke::new(2.0, style::ACCENT);
+        painter.rect_stroke(rect.expand(2.0), 2, ring, StrokeKind::Outside);
+    }
+    let at = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), rect);
+    painter.galley(at.min, galley, PEN);
+
+    let clicked = response.clicked();
+    let hint = match status {
+        None => return (rect, clicked),
+        Some(FileStatus::Changed) => {
+            "The file is not the one this preset was saved with. Choose it again to accept it."
+                .to_owned()
+        }
+        Some(status) if problem => sentence(status),
+        Some(_) => "Click to choose another file".to_owned(),
+    };
+    response.on_hover_text(hint);
+    (rect, clicked)
+}

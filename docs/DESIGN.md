@@ -14,16 +14,20 @@ out of scope.
 | `tonebench-dsp` | exists | Effects and primitives; no I/O |
 | `tonebench-engine` | exists | Chain, edits, presets |
 | `tonebench-cli` | exists | Offline rendering |
-| `tonebench-app` | planned | Interface |
-| `tonebench-audio` | planned | Devices: JACK on Linux, `cpal` elsewhere |
-| `tonebench-captures` | planned | NAM models and cabinet impulse responses |
+| `tonebench-app` | in progress | Interface |
+| `tonebench-audio` | exists | Devices: JACK on Linux; `cpal` elsewhere is planned |
+| `tonebench-captures` | exists | NAM models and cabinet impulse responses |
 
 The engine has two halves joined by lock-free queues. The `Controller` holds the
 chain as the player sees it and answers instantly. The `Processor` runs on the
 audio thread, crossfades every edit, and sends old effects back to be freed.
 Adding, removing, bypassing and swapping are crossfaded; reordering and preset
-changes happen behind a brief dip in output (8 ms down, 8 ms up, rounded up to
-the audio buffer).
+changes happen behind a brief dip at input and output (8 ms down, 8 ms up,
+rounded up to the audio buffer). Delays and reverbs ring out when bypassed or
+removed. A final safety stage keeps live output within full scale.
+
+Files load on worker threads and are swapped in when ready. Presets store their
+path and hash; a missing or changed file is reported, never silently dropped.
 
 ## Interface
 

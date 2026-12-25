@@ -1,0 +1,220 @@
+//! Keyboard commands.
+
+use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
+
+/// Something the player can do from the keyboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// Start an empty preset.
+    New,
+    /// Open a preset.
+    Open,
+    /// Save the preset.
+    Save,
+    /// Save the preset under another name.
+    SaveAs,
+    /// Undo one step.
+    Undo,
+    /// Redo one step.
+    Redo,
+    /// Show or hide the list of gear.
+    Gear,
+    /// Show the audio settings.
+    Audio,
+    /// Show or hide this list.
+    Help,
+    /// Select the previous block.
+    Previous,
+    /// Select the next block.
+    Next,
+    /// Turn the focused control by this much travel.
+    Turn(f32),
+    /// Turn the focused control to this travel.
+    TurnTo(f32),
+    /// Put the focused control back to its default.
+    Reset,
+    /// Type a value for the focused control.
+    Type,
+    /// Move the selected block by this many places.
+    Shift(isize),
+    /// Switch the selected block off or on.
+    Bypass,
+    /// Choose a replacement for the selected block.
+    Swap,
+    /// Choose the file of the selected block.
+    File,
+    /// Remove the selected block.
+    Remove,
+    /// Clear the selection.
+    Deselect,
+}
+
+/// Travel per press.
+const COARSE: f32 = 0.05;
+const FINE: f32 = 0.005;
+
+/// Finds the command for a key press.
+#[must_use]
+pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
+    let Modifiers { shift, alt, .. } = modifiers;
+    if modifiers.command {
+        return match (key, shift, alt) {
+            (Key::N, false, false) => Some(Command::New),
+            (Key::O, false, false) => Some(Command::Open),
+            (Key::S, false, false) => Some(Command::Save),
+            (Key::S, true, false) => Some(Command::SaveAs),
+            (Key::Z, false, false) => Some(Command::Undo),
+            (Key::Z, true, false) | (Key::Y, false, false) => Some(Command::Redo),
+            (Key::ArrowLeft, false, false) => Some(Command::Shift(-1)),
+            (Key::ArrowRight, false, false) => Some(Command::Shift(1)),
+            _ => None,
+        };
+    }
+    if alt || modifiers.ctrl {
+        return None;
+    }
+    let step = if shift { FINE } else { COARSE };
+    match key {
+        Key::Questionmark | Key::F1 => Some(Command::Help),
+        Key::ArrowUp => Some(Command::Turn(step)),
+        Key::ArrowDown => Some(Command::Turn(-step)),
+        _ if shift => None,
+        Key::ArrowLeft => Some(Command::Previous),
+        Key::ArrowRight => Some(Command::Next),
+        Key::Home => Some(Command::TurnTo(0.0)),
+        Key::End => Some(Command::TurnTo(1.0)),
+        Key::R => Some(Command::Reset),
+        Key::Enter => Some(Command::Type),
+        Key::G => Some(Command::Gear),
+        Key::A => Some(Command::Audio),
+        Key::Space => Some(Command::Bypass),
+        Key::S => Some(Command::Swap),
+        Key::F => Some(Command::File),
+        Key::Delete | Key::Backspace => Some(Command::Remove),
+        Key::Escape => Some(Command::Deselect),
+        _ => None,
+    }
+}
+
+impl Command {
+    /// Whether holding the key down repeats the command.
+    #[must_use]
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Undo | Self::Redo | Self::Previous | Self::Next | Self::Turn(_) | Self::Shift(_)
+        )
+    }
+
+    /// Whether the command works on presets, so that it also applies while
+    /// text is being typed.
+    #[must_use]
+    pub fn is_global(self) -> bool {
+        matches!(self, Self::New | Self::Open | Self::Save | Self::SaveAs)
+    }
+
+    /// Whether a focused button or list uses the same key.
+    #[must_use]
+    pub fn yields_to_focus(self) -> bool {
+        matches!(
+            self,
+            Self::Previous
+                | Self::Next
+                | Self::Turn(_)
+                | Self::TurnTo(_)
+                | Self::Type
+                | Self::Bypass
+        )
+    }
+}
+
+/// Key combinations and what they do.
+type Shortcut = (&'static [&'static str], &'static str);
+
+/// Everything in the shortcut overlay: a heading, then keys and what they do.
+pub const HELP: [(&str, &[Shortcut]); 4] = [
+    (
+        "Select",
+        &[
+            (&["\u{2190}", "\u{2192}"], "Previous or next pedal"),
+            (&["Tab"], "Next control"),
+            (&["Shift+Tab"], "Previous control"),
+            (&["Esc"], "Let go, or deselect"),
+        ],
+    ),
+    (
+        "Adjust",
+        &[
+            (&["\u{2191}", "\u{2193}"], "Turn up or down"),
+            (&["Shift+\u{2191}", "Shift+\u{2193}"], "Turn finely"),
+            (&["0\u{2013}9", "Enter"], "Type a value"),
+            (&["Home", "End"], "Minimum or maximum"),
+            (&["R"], "Reset to default"),
+        ],
+    ),
+    (
+        "Pedals",
+        &[
+            (&["Space"], "Bypass"),
+            (&["CMD+\u{2190}", "CMD+\u{2192}"], "Move along the chain"),
+            (&["G"], "Add gear"),
+            (&["S"], "Swap"),
+            (&["F"], "Choose its capture or cabinet"),
+            (&["Del"], "Remove"),
+        ],
+    ),
+    (
+        "Preset",
+        &[
+            (&["CMD+Z"], "Undo"),
+            (&["CMD+Shift+Z"], "Redo"),
+            (&["CMD+S"], "Save"),
+            (&["CMD+Shift+S"], "Save as"),
+            (&["CMD+N", "CMD+O"], "New or open"),
+            (&["A"], "Audio settings"),
+        ],
+    ),
+];
+
+/// Name of the platform's main shortcut modifier.
+#[must_use]
+pub fn command_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "\u{2318}"
+    } else {
+        "Ctrl"
+    }
+}
+
+/// Text for a shortcut in a tooltip.
+#[must_use]
+pub fn shortcut(modifiers: Modifiers, key: Key) -> String {
+    KeyboardShortcut::new(modifiers, key)
+        .format(&ModifierNames::NAMES, cfg!(target_os = "macos"))
+        .replace("Cmd+", "\u{2318}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_keys_do_nothing_with_other_modifiers() {
+        assert_eq!(command(Key::S, Modifiers::NONE), Some(Command::Swap));
+        assert_eq!(command(Key::S, Modifiers::COMMAND), Some(Command::Save));
+        let save_as = command(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
+        assert_eq!(save_as, Some(Command::SaveAs));
+        assert_eq!(command(Key::S, Modifiers::ALT), None);
+        assert_eq!(command(Key::Delete, Modifiers::SHIFT), None);
+    }
+
+    #[test]
+    fn shift_turns_finely() {
+        let turn = |modifiers| match command(Key::ArrowDown, modifiers) {
+            Some(Command::Turn(travel)) => travel,
+            other => panic!("{other:?}"),
+        };
+        assert!(turn(Modifiers::NONE) < turn(Modifiers::SHIFT));
+        assert!(turn(Modifiers::SHIFT) < 0.0);
+    }
+}

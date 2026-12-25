@@ -4,15 +4,16 @@ An open source guitar multi-effects app in Rust: build a pedalboard, play
 through it live, and load [Neural Amp Modeler](https://www.neuralampmodeler.com/)
 captures and cabinet impulse responses.
 
-**Status: early development.** The real-time engine, a gain, a parametric EQ
-and offline WAV rendering work today. Live audio, NAM, cabinets and the app's
-interface do not exist yet. See [the design and roadmap](docs/DESIGN.md).
+**Status: early development.** The engine, fourteen effects, NAM and cabinet
+loading, live audio on Linux (JACK or PipeWire) and offline rendering work. The
+desktop interface is being built. See [the design and roadmap](docs/DESIGN.md).
 
 ## Try it
 
 ```sh
 cargo run --release -p tonebench-cli -- list
 cargo run --release -p tonebench-cli -- render -p presets/example.toml -i guitar.wav -o out.wav
+cargo run --release -p tonebench-cli -- bench
 ```
 
 ## Development

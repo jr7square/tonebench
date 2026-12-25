@@ -4,13 +4,22 @@
 //! [`Effect::reset`] run on the audio thread, so implementations must not
 //! allocate, lock or panic in them.
 
+mod control;
+mod diode;
 mod drive;
 mod dynamics;
 mod eq;
 mod gain;
+mod lfo;
+#[cfg(test)]
+mod measure;
 mod modulation;
+mod one_pole;
+mod oversample;
+mod shaper;
 mod smooth;
 mod svf;
+mod table;
 mod time;
 
 pub use eq::Eq;
