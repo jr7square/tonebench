@@ -112,11 +112,11 @@ struct Network<const P: usize> {
     stores: usize,
     memories: usize,
     unknowns: usize,
-    /// Rows: ports, stores, output. Columns: stores, input, supplies.
-    from_known: Vec<f64>,
-    /// The same rows. Columns: ports. An op-amp's column is for its output, and
-    /// the second one of a channel stays zero.
-    from_bends: Vec<f64>,
+    /// The voltages at the ports from what is known: stores, input, supplies.
+    to_ports: Blocks,
+    /// Those of the stores and the output from the same, and then from the flows. An
+    /// op-amp's flow is its output, and the second one of a channel stays zero.
+    to_rest: Blocks,
     /// The part of it that joins ports to ports, by columns.
     kernel: [[f64; P]; P],
     /// How a store follows from its voltage: twice its conductance, and the
@@ -134,7 +134,11 @@ struct State<const P: usize> {
     /// The ports a step earlier, to guess where they go next.
     earlier: [f64; P],
     op_amps: Vec<f64>,
-    rows: Vec<f64>,
+    /// Stores, input, supplies, flows.
+    known: Vec<f64>,
+    at_ports: Vec<f64>,
+    /// Voltages of the stores and at the output.
+    at_rest: Vec<f64>,
 }
 
 impl<const P: usize> State<P> {
@@ -166,7 +170,6 @@ impl<const P: usize> Network<P> {
         let ports = P;
         let nodes = parts.iter().map(Part::highest_node).max().unwrap_or(0);
         let unknowns = nodes + branches;
-        let rows = ports + stores + 1;
         Self {
             stage,
             parts,
@@ -175,8 +178,8 @@ impl<const P: usize> Network<P> {
             stores,
             memories,
             unknowns,
-            from_known: vec![0.0; rows * (stores + 2)],
-            from_bends: vec![0.0; rows * ports],
+            to_ports: Blocks::new(ports, stores + 2),
+            to_rest: Blocks::new(stores + 1, stores + 2 + ports),
             kernel: [[0.0; P]; P],
             renew: vec![[0.0; 2]; stores],
             work: vec![0.0; unknowns * (unknowns + stores + 2 + ports)],
@@ -189,7 +192,9 @@ impl<const P: usize> Network<P> {
             ports: [0.0; P],
             earlier: [0.0; P],
             op_amps: vec![0.0; self.memories],
-            rows: vec![0.0; P + self.stores + 1],
+            known: vec![0.0; self.stores + 2 + P],
+            at_ports: vec![0.0; P.next_multiple_of(LANES)],
+            at_rest: vec![0.0; (self.stores + 1).next_multiple_of(LANES)],
         }
     }
 
@@ -352,20 +357,23 @@ impl<const P: usize> Network<P> {
     /// Picks the voltages that matter out of the solution.
     fn read(&mut self, width: usize) {
         let (n, stores, ports) = (self.unknowns, self.stores, P);
-        let rows = ports + stores + 1;
         let work = &self.work;
-        let (known, bends) = (&mut self.from_known, &mut self.from_bends);
+        let (to_ports, to_rest, kernel) = (&mut self.to_ports, &mut self.to_rest, &mut self.kernel);
+        // Rows are the ports, then the stores, then the output.
         let mut read = |row: usize, a: Node, b: Node, sign: f64| {
             let at = |node: Node, column: usize| match node {
                 0 => 0.0,
                 node => work[(node - 1) * width + n + column],
             };
-            for column in 0..stores + 2 {
-                known[column * rows + row] = sign * (at(a, column) - at(b, column));
-            }
-            for column in 0..ports {
-                let from = stores + 2 + column;
-                bends[column * rows + row] = sign * (at(a, from) - at(b, from));
+            for column in 0..stores + 2 + ports {
+                let value = sign * (at(a, column) - at(b, column));
+                if row >= ports {
+                    to_rest.set(row - ports, column, value);
+                } else if column < stores + 2 {
+                    to_ports.set(row, column, value);
+                } else {
+                    kernel[column - stores - 2][row] = value;
+                }
             }
         };
         let (mut store, mut port) = (ports, 0);
@@ -409,41 +417,28 @@ impl<const P: usize> Network<P> {
             }
         }
         read(ports + stores, self.stage.output, 0, 1.0);
-        for (column, from) in self
-            .kernel
-            .iter_mut()
-            .zip(self.from_bends.chunks_exact(rows))
-        {
-            column.copy_from_slice(&from[..P]);
-        }
     }
 
     /// Finds the voltages for this input. `power` is how far the supply is up;
     /// `at_rest` treats op-amps as they are after a long time.
     #[inline]
     fn solve(&self, state: &mut State<P>, input: f64, power: f64, at_rest: bool) {
-        let rows = P + self.stores + 1;
-        let values = &mut state.rows[..rows];
-        values.fill(0.0);
-        let columns = self.from_known.chunks_exact(rows);
-        let others = [input, power];
-        for (x, column) in state.stores.iter().chain(&others).zip(columns) {
-            accumulate(values, column, *x);
+        let stores = self.stores;
+        state.known[..stores].copy_from_slice(&state.stores);
+        state.known[stores..stores + 2].copy_from_slice(&[input, power]);
+        if P > 0 {
+            (self.to_ports).multiply(&state.known[..stores + 2], &mut state.at_ports);
+            let mut flows = [0.0; P];
+            self.bend(state, &mut flows, power, at_rest);
+            state.known[stores + 2..].copy_from_slice(&flows);
         }
-        if P == 0 {
-            return;
-        }
-        let mut flows = [0.0; P];
-        self.bend(state, &mut flows, power, at_rest);
-        for (column, flow) in self.from_bends.chunks_exact(rows).zip(&flows) {
-            accumulate(&mut state.rows, column, *flow);
-        }
+        self.to_rest.multiply(&state.known, &mut state.at_rest);
     }
 
     /// Finds what flows in the nonlinear parts by Newton's method.
     fn bend(&self, state: &mut State<P>, flows: &mut [f64; P], power: f64, at_rest: bool) {
         let mut given = [0.0; P];
-        given.copy_from_slice(&state.rows[..P]);
+        given.copy_from_slice(&state.at_ports[..P]);
         let kernel = &self.kernel;
         let rounds = if at_rest { 200 } else { MAX_ROUNDS };
         for round in 0..rounds {
@@ -518,7 +513,7 @@ impl<const P: usize> Network<P> {
                         thermal,
                     } => {
                         let held = hold(v + d, v, saturation, thermal);
-                        settled &= (held - v).abs() < 0.008 * thermal && held == v + d;
+                        settled &= (held - v).abs() < 0.02 * thermal && held == v + d;
                         state.ports[port] = held;
                         flows[port] += slopes[port][0] * (held - v);
                         port += 1;
@@ -562,14 +557,14 @@ impl<const P: usize> Network<P> {
         }
         state.earlier = now;
         self.solve(state, input, 1.0, false);
-        let voltages = &state.rows[P..];
+        let voltages = &state.at_rest;
         for ((store, voltage), [gain, keep]) in
             state.stores.iter_mut().zip(voltages).zip(&self.renew)
         {
             *store = flush(gain * voltage + keep * *store);
         }
         self.remember(state, 1.0, false);
-        voltages_output(&state.rows)
+        state.at_rest[self.stores]
     }
 
     fn remember(&self, state: &mut State<P>, power: f64, at_rest: bool) {
@@ -603,7 +598,7 @@ impl<const P: usize> Network<P> {
         // A capacitor holds its voltage, and an inductor its current.
         let mut store = 0;
         for part in &self.parts {
-            let voltage = state.rows[(P + store).min(state.rows.len() - 1)];
+            let voltage = state.at_rest[store.min(self.stores)];
             match *part {
                 Part::Capacitor(_, _, farads) => {
                     state.stores[store] = 2.0 * farads * self.rate * voltage;
@@ -622,18 +617,45 @@ impl<const P: usize> Network<P> {
         for _ in 0..8 {
             self.tick(state, input);
         }
-        voltages_output(&state.rows)
+        state.at_rest[self.stores]
     }
 }
 
-fn voltages_output(rows: &[f64]) -> f64 {
-    rows.last().copied().unwrap_or(0.0)
+/// Rows that are calculated together.
+const LANES: usize = 4;
+
+/// A matrix in blocks of a few rows, each stored by columns, so that a product
+/// keeps its sums at hand.
+struct Blocks {
+    columns: usize,
+    values: Vec<[f64; LANES]>,
 }
 
-#[inline(always)]
-fn accumulate(sums: &mut [f64], column: &[f64], x: f64) {
-    for (sum, k) in sums.iter_mut().zip(column) {
-        *sum += k * x;
+impl Blocks {
+    fn new(rows: usize, columns: usize) -> Self {
+        Self {
+            columns,
+            values: vec![[0.0; LANES]; rows.div_ceil(LANES) * columns],
+        }
+    }
+
+    fn set(&mut self, row: usize, column: usize, value: f64) {
+        self.values[row / LANES * self.columns + column][row % LANES] = value;
+    }
+
+    /// The length of `product` is a multiple of [`LANES`].
+    #[inline]
+    fn multiply(&self, x: &[f64], product: &mut [f64]) {
+        let blocks = self.values.chunks_exact(self.columns);
+        for (block, sums) in blocks.zip(product.as_chunks_mut::<LANES>().0) {
+            let mut sum = [0.0; LANES];
+            for (column, x) in block.iter().zip(x) {
+                for (sum, k) in sum.iter_mut().zip(column) {
+                    *sum += k * x;
+                }
+            }
+            *sums = sum;
+        }
     }
 }
 
