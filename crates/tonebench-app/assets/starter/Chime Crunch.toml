@@ -1,4 +1,4 @@
-version = 2
+version = 3
 name = "Chime Crunch"
 
 [[blocks]]
@@ -16,3 +16,4 @@ bypassed = true
 
 [[blocks]]
 effect = "reverb"
+stereo = true

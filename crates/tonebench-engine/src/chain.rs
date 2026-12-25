@@ -189,7 +189,7 @@ pub(crate) fn compare(slots: &[Slot], order: &[Entry]) -> Change {
         }
         lane
     };
-    let heard = |index: &usize| slots[*index].running && melting(*index).is_none();
+    let heard = |index: &usize| slots[*index].is_heard() && melting(*index).is_none();
     let now = (0..slots.len())
         .filter(heard)
         .map(|index| (slots[index].id, outer(slots[index].lane)));

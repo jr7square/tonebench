@@ -52,6 +52,9 @@ pub struct Block {
     pub notes: Vec<Option<Note>>,
     /// Whether it is switched off.
     pub bypassed: bool,
+    /// Whether left and right stay apart, instead of being joined into one.
+    /// Means nothing for a split.
+    pub stereo: bool,
     /// The capture or impulse response it uses.
     pub file: Option<ChosenFile>,
 }
@@ -74,6 +77,7 @@ impl Block {
             notes: vec![None; effect.params.len()],
             values: effect.params.iter().map(|spec| spec.default).collect(),
             bypassed: false,
+            stereo: false,
             file: None,
         }
     }
@@ -96,6 +100,7 @@ impl Block {
             && self.values == other.values
             && self.notes == other.notes
             && self.bypassed == other.bypassed
+            && self.stereo == other.stereo
             && self.file == other.file
     }
 }
@@ -495,7 +500,7 @@ impl Session {
         }
     }
 
-    /// Exchanges a block's effect, keeping its bypass state and the values of
+    /// Exchanges a block's effect, keeping its switches and the values of
     /// parameters both effects have, like [`Controller::replace`]. A split can
     /// not be exchanged, because its lanes hold gear.
     pub fn replace(&mut self, id: BlockId, effect: &'static Descriptor) {
@@ -509,6 +514,7 @@ impl Session {
         let mut new = Block::new(id, effect);
         new.lane = block.lane;
         new.bypassed = block.bypassed;
+        new.stereo = block.stereo;
         for (index, spec) in effect.params.iter().enumerate() {
             let old = block.effect.params.iter().position(|p| p.id == spec.id);
             if let Some(old) = old {
@@ -567,6 +573,13 @@ impl Session {
     pub fn set_bypassed(&mut self, id: BlockId, bypassed: bool) {
         if let Some(block) = self.block_mut(id) {
             block.bypassed = bypassed;
+        }
+    }
+
+    /// Makes a block stereo or mono.
+    pub fn set_stereo(&mut self, id: BlockId, stereo: bool) {
+        if let Some(block) = self.block_mut(id) {
+            block.stereo = stereo;
         }
     }
 
@@ -773,6 +786,7 @@ impl Session {
             .ok_or_else(|| Error::UnknownEffect(source.effect.clone()))?;
         let mut block = Block::new(self.new_id(), effect);
         block.bypassed = source.bypassed;
+        block.stereo = source.stereo;
         let find = |param: &String| {
             let index = effect.params.iter().position(|spec| spec.id == param);
             index.ok_or_else(|| Error::UnknownParam {
@@ -824,6 +838,7 @@ impl Session {
                 PresetBlock {
                     effect: block.effect.id.to_owned(),
                     bypassed: block.bypassed,
+                    stereo: block.stereo,
                     file: block.file.as_ref().map(|file| PresetFile {
                         path: file.path.clone(),
                         sha256: self.hashes.get(&file.choice).cloned(),
@@ -953,6 +968,10 @@ impl Session {
             self.reconcile_file(id, &block)?;
             if engine.is_bypassed() != block.bypassed {
                 self.controller.set_bypassed(id, block.bypassed)?;
+                self.sent(false);
+            }
+            if engine.is_stereo() != block.stereo {
+                self.controller.set_stereo(id, block.stereo)?;
                 self.sent(false);
             }
             for (spec, (new, old)) in

@@ -422,6 +422,6 @@ fn only_real_switches_are_toggles() {
         .iter()
         .map(|i| nam.params[*i].id)
         .collect();
-    assert_eq!(names, ["normalize", "stereo"]);
+    assert_eq!(names, ["normalize"]);
     assert!(effects().all(|effect| toggles(face(effect)).is_empty()));
 }

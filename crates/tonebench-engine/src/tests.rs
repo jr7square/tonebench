@@ -135,7 +135,8 @@ fn random_edit(c: &mut Controller, random: &mut Random, presets: &[Preset]) -> R
         };
     };
     let id = block.id();
-    match random.below(12) {
+    match random.below(13) {
+        12 => c.set_stereo(id, random.below(2) == 0),
         0..3 => c.move_to(id, random_place(c, random)),
         3..5 => c.remove(id),
         5..7 => c.set_bypassed(id, random.below(2) == 0),
@@ -162,7 +163,12 @@ fn play_lane(blocks: &[Block], lane: Lane, signal: &mut Signal) -> usize {
     for block in blocks.iter().filter(|block| block.lane() == lane) {
         if block.effect().id == "split" {
             latency += play_split(blocks, block, signal);
-        } else if !block.is_bypassed() {
+            continue;
+        }
+        if !block.is_stereo() {
+            join(signal);
+        }
+        if !block.is_bypassed() {
             let mut effect = match block.file().map(|file| (file.path(), file.status())) {
                 Some((path, FileStatus::Ready)) if block.effect().id == "lag" => {
                     load_lag(path, RATE).unwrap()
@@ -178,9 +184,19 @@ fn play_lane(blocks: &[Block], lane: Lane, signal: &mut Signal) -> usize {
             let [left, right] = signal;
             effect.process(left, right);
             latency += effect.latency();
+            if !block.is_stereo() {
+                join(signal);
+            }
         }
     }
     latency
+}
+
+fn join([left, right]: &mut Signal) {
+    for (l, r) in left.iter_mut().zip(right) {
+        let mid = 0.5 * (*l + *r);
+        (*l, *r) = (mid, mid);
+    }
 }
 
 fn play_split(blocks: &[Block], split: &Block, signal: &mut Signal) -> usize {
@@ -262,10 +278,13 @@ fn the_processor_always_catches_up_with_the_controller() {
         c.collect();
 
         let seen: Vec<_> = (c.blocks().iter())
-            .map(|block| (block.id(), block.lane(), block.is_bypassed()))
+            .map(|block| {
+                let is_stereo = block.is_stereo() || block.effect().id == "split";
+                (block.id(), block.lane(), block.is_bypassed(), is_stereo)
+            })
             .collect();
         let playing: Vec<_> = (p.slots.iter())
-            .map(|slot| (slot.id, slot.lane, slot.is_bypassed()))
+            .map(|slot| (slot.id, slot.lane, slot.is_bypassed(), slot.is_stereo()))
             .collect();
 
         assert_eq!(seen, playing, "seed {seed}");
@@ -277,7 +296,7 @@ fn the_processor_always_catches_up_with_the_controller() {
             matches!(lane, Lane::Branch(id, _) if c.blocks().iter()
             .any(|b| b.id() == id && b.lane() != Lane::Main))
         };
-        deep += usize::from(seen.iter().any(|(_, lane, _)| split(*lane)));
+        deep += usize::from(seen.iter().any(|(_, lane, ..)| split(*lane)));
 
         p.set_safety(false);
         let input: Vec<f32> = (0..2 * RATE as usize).map(sine).collect();

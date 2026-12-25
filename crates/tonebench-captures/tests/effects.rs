@@ -185,15 +185,14 @@ fn reset_gives_a_fresh_effect() {
 }
 
 #[test]
-fn captures_are_silent_in_silence_and_mono_on_request() {
+fn captures_are_silent_in_silence() {
     for name in MODELS {
         for rate in RATES {
             let mut fx = load_nam(&model(name), rate).unwrap();
             let silence = run(&mut *fx, &(vec![0.0; 4096], vec![0.0; 4096]), 64);
             assert!(silence.0.iter().all(|x| x.abs() < 1e-4), "{name} at {rate}");
-            fx.set_param(index("nam", "stereo"), 0.0);
             fx.reset();
-            let (l, r) = run(&mut *fx, &(noise(4096, 1), noise(4096, 2)), 64);
+            let (l, r) = run(&mut *fx, &(noise(4096, 1), noise(4096, 1)), 64);
             assert!(l == r && l.iter().any(|x| x.abs() > 1e-3));
         }
     }

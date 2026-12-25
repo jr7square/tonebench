@@ -1,4 +1,4 @@
-version = 2
+version = 3
 name = "Modern High Gain"
 
 [[blocks]]
@@ -20,5 +20,6 @@ params = { low_cut = 70.0 }
 
 [[blocks]]
 effect = "delay"
+stereo = true
 bypassed = true
 params = { mix = 15.0 }

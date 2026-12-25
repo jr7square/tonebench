@@ -221,6 +221,9 @@ pub(crate) struct Slot {
     /// Zero passes the input through, one is fully processed. A bypassed split
     /// is still fully processed.
     pub wet: Ramp,
+    /// One keeps left and right apart, zero joins them where the signal enters
+    /// and leaves an effect, also while it is bypassed.
+    width: Ramp,
     /// Whether going away fades the block's input, so that its tail stays, or
     /// its output. Changes only while the two are equivalent.
     trails: bool,
@@ -243,7 +246,7 @@ impl Slot {
     pub fn new(
         id: BlockId,
         body: Body,
-        bypassed: bool,
+        [bypassed, stereo]: [bool; 2],
         peak: Arc<AtomicU32>,
         times: Times,
     ) -> Self {
@@ -253,6 +256,7 @@ impl Slot {
             rank: usize::MAX,
             body,
             wet: Ramp::new(0.0, times.fade),
+            width: Ramp::new(1.0, times.fade),
             trails: false,
             running: false,
             leaving: false,
@@ -260,6 +264,7 @@ impl Slot {
         };
         slot.wet.set(1.0);
         slot.set_bypassed(bypassed);
+        slot.set_stereo(stereo);
         slot
     }
 
@@ -275,10 +280,17 @@ impl Slot {
         }
     }
 
+    /// Keeps left and right apart, or joins them. A split always keeps them.
+    pub fn set_stereo(&mut self, stereo: bool) {
+        let stereo = stereo || self.split().is_some();
+        self.width.set(if stereo { 1.0 } else { 0.0 });
+    }
+
     /// Lets the block fade out, and whatever tail it has ring out.
     pub fn leave(&mut self) {
         self.leaving = true;
         self.wet.set(0.0);
+        self.width.set(1.0);
     }
 
     pub fn set_param(&mut self, index: usize, value: f32) {
@@ -336,6 +348,11 @@ impl Slot {
     /// Whether its place is known, and with it what is in its lanes.
     pub fn is_placed(&self) -> bool {
         self.rank != usize::MAX
+    }
+
+    /// Whether it changes the sound. A mono block does so even while bypassed.
+    pub fn is_heard(&self) -> bool {
+        self.running || self.width.value() != 1.0
     }
 
     /// Blocks in its lanes, which follow it directly.
@@ -409,6 +426,7 @@ impl Slot {
             self.start();
         }
         self.wet.snap();
+        self.width.snap();
         match &mut self.body {
             Body::Effect(voice) => self.trails = voice.unit.rings,
             Body::Split(split) => split.snap(),
@@ -423,6 +441,9 @@ impl Slot {
         if let Body::Effect(voice) = &mut self.body {
             voice.finish_swap(garbage);
         }
+        let stereo = self.width.target();
+        self.width = Ramp::new(1.0, self.width.length());
+        self.width.set(stereo);
         if self.running {
             self.running = false;
             let target = self.wet.target();
@@ -450,6 +471,22 @@ impl Slot {
     /// Processes the block and `held`, the blocks in its lanes. The last of
     /// `scratch` belong to the lanes. `gate` fades the input of whatever rings.
     pub fn process(
+        &mut self,
+        held: &mut [Slot],
+        [left, right]: Stereo,
+        gate: Option<&[f32]>,
+        scratch: &mut [Scratch],
+        moment: &mut Moment,
+    ) {
+        // Until it has its place in the chain, it must not be heard.
+        let hold = moment.hold || (moment.still && !self.running);
+        let mut width = self.width;
+        narrow([&mut *left, &mut *right], &mut width, hold);
+        self.play(held, [&mut *left, &mut *right], gate, scratch, moment);
+        narrow([left, right], &mut self.width, hold);
+    }
+
+    fn play(
         &mut self,
         held: &mut [Slot],
         [left, right]: Stereo,
@@ -649,6 +686,17 @@ pub(crate) fn multiply([left, right]: Stereo, gains: &[f32]) {
     }
 }
 
+/// Averages both sides as far as `width` is below one.
+fn narrow([left, right]: Stereo, width: &mut Ramp, hold: bool) {
+    if is_one(width) {
+        return;
+    }
+    for (l, r) in left.iter_mut().zip(right) {
+        let (mid, side) = (0.5 * (*l + *r), 0.5 * (*l - *r) * advance(width, hold));
+        (*l, *r) = (mid + side, mid - side);
+    }
+}
+
 fn add(to: &mut [f32], from: &[f32]) {
     for (to, from) in to.iter_mut().zip(from) {
         *to += from;
@@ -689,10 +737,15 @@ impl Slot {
         }
     }
 
+    pub fn is_stereo(&self) -> bool {
+        self.width.target() == 1.0
+    }
+
     /// Blocks that cannot be heard have yet to fade in.
     pub fn is_settled(&self) -> bool {
         !self.running
-            || self.wet.value() == self.wet.target()
+            || self.width.is_settled()
+                && self.wet.value() == self.wet.target()
                 && match &self.body {
                     Body::Effect(voice) => voice.outgoing.is_none() && voice.queued.is_none(),
                     Body::Split(split) => split.solo.is_settled(),

@@ -2,8 +2,7 @@
 //!
 //! Captures are mono, so a stereo signal goes through two of them, like two
 //! identical amps side by side. The second one only runs while the sides differ,
-//! so a mono signal costs no more than one amp. With Stereo off the sides are
-//! averaged, as they would be by plugging into a single amp.
+//! so a mono signal costs no more than one amp.
 
 use std::{f32::consts::TAU, path::Path};
 
@@ -19,8 +18,7 @@ use crate::{
 const INPUT: usize = 0;
 const OUTPUT: usize = 1;
 const NORMALIZE: usize = 2;
-const STEREO: usize = 3;
-const SIZE: usize = 4;
+const SIZE: usize = 3;
 
 /// Seconds the second side runs unheard after a pause. It has to replace all
 /// that the network remembers, which is under 0.1 s for the usual captures.
@@ -52,13 +50,11 @@ const fn unit(id: &'static str, name: &'static str) -> ParamSpec {
     }
 }
 
-const PARAMS: [ParamSpec; 5] = [
+const PARAMS: [ParamSpec; 4] = [
     level("input", "Input"),
     level("output", "Output"),
     // On from 0.5: evens out level differences between captures.
     unit("normalize", "Normalize"),
-    // On from 0.5: a separate amp for each side.
-    unit("stereo", "Stereo"),
     // Captures that hold several sizes trade accuracy for processor time.
     unit("size", "Size"),
 ];
@@ -202,8 +198,6 @@ impl Link {
 struct Nam {
     channels: [Channel; 2],
     link: Link,
-    /// From 0 (both sides averaged) to 1 (kept apart).
-    stereo: Ramp,
     input: Ramp,
     output: Ramp,
     output_db: f32,
@@ -221,7 +215,6 @@ impl Nam {
         let mut nam = Self {
             channels: networks.map(|network| Channel::new(network, rate)),
             link: Link::new(rate),
-            stereo: Ramp::new(1.0, smoothing),
             input: Ramp::new(1.0, smoothing),
             output: Ramp::new(1.0, smoothing),
             output_db: PARAMS[OUTPUT].default,
@@ -300,10 +293,8 @@ impl Nam {
 
     fn process_slice(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (l, r) in left.iter_mut().zip(&mut *right) {
-            let gain = 0.5 * self.input.tick();
-            let mid = gain * (*l + *r);
-            let side = gain * (*l - *r) * self.stereo.tick();
-            (*l, *r) = (mid + side, mid - side);
+            let gain = self.input.tick();
+            (*l, *r) = (*l * gain, *r * gain);
         }
         let mut buffer = [0.0; MAX_SLICE];
         let given = &mut buffer[..left.len()];
@@ -337,7 +328,6 @@ impl Effect for Nam {
                 self.normalize = value >= 0.5;
                 self.update_output();
             }
-            STEREO => self.stereo.set(if value >= 0.5 { 1.0 } else { 0.0 }),
             SIZE => {
                 self.size_setting = value;
                 let network = &self.channels[0].network;
@@ -358,7 +348,6 @@ impl Effect for Nam {
         self.mute = 0;
         self.change_size();
         self.clear();
-        self.stereo.snap();
         self.input.snap();
         self.output.snap();
     }

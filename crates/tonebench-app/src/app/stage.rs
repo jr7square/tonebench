@@ -13,13 +13,7 @@ use glam::Vec2;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{BlockId, SPLIT};
 
-use super::{
-    lanes::Routed as _,
-    pointer::BoardEvent,
-    session::{Block, ChosenFile},
-    stereo,
-    view::View,
-};
+use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, stereo, view::View};
 use crate::{
     gear,
     motion::{BlockView, Board, Hover, Input, Intent, Placement},
@@ -106,8 +100,6 @@ pub struct Stage {
     /// Whether the board may show something else than it was told.
     stale: bool,
     blocks: Vec<BlockView>,
-    /// Whether impulse responses have two channels.
-    wide_files: Vec<(ChosenFile, bool)>,
     carry: Option<Carry>,
     /// Gear that was let go over the board and waits for [`Intent::Insert`].
     dropped: Option<Carry>,
@@ -124,7 +116,6 @@ impl Default for Stage {
             chain: Vec::new(),
             stale: false,
             blocks: Vec::new(),
-            wide_files: Vec::new(),
             carry: None,
             dropped: None,
             reduced_motion: false,
@@ -172,21 +163,7 @@ impl Stage {
         self.faces
             .used
             .retain(|(id, _), _| carried == Some(*id) || chain.iter().any(|block| block.id == *id));
-        let files = chain.iter().filter_map(|block| block.file.as_ref());
-        self.wide_files
-            .retain(|(file, _)| files.clone().any(|f| f == file));
-        for file in files {
-            if !self.wide_files.iter().any(|(known, _)| known == file) {
-                let is_wide = tonebench_captures::is_stereo(&file.path);
-                self.wide_files.push((file.clone(), is_wide));
-            }
-        }
-        let signals = stereo::signals(chain, |block| {
-            let known = |(file, is_wide): &(ChosenFile, bool)| {
-                *is_wide && Some(file) == block.file.as_ref()
-            };
-            self.wide_files.iter().any(known)
-        });
+        let signals = stereo::signals(chain);
         let blocks = chain
             .iter()
             .zip(signals)

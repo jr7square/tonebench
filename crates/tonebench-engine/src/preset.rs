@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{MAX_DEPTH, SPLIT};
 
-/// Written format. Version 1 is the same without lanes, tempo and notes.
-const VERSION: u32 = 2;
+/// Written format. Version 2 had no mono blocks, and version 1 no lanes, tempo and
+/// notes either.
+const VERSION: u32 = 3;
 const OLDEST_VERSION: u32 = 1;
 
 /// Why a preset could not be read or written.
@@ -65,6 +66,9 @@ pub struct PresetBlock {
     /// Whether the block is switched off.
     #[serde(default)]
     pub bypassed: bool,
+    /// Whether left and right stay apart, instead of being joined into one.
+    #[serde(default)]
+    pub stereo: bool,
     /// The capture or impulse response it uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PresetFile>,
@@ -114,6 +118,9 @@ impl Preset {
             return Err(PresetError::Version(preset.version));
         }
         preset.check()?;
+        if preset.version < 3 {
+            keep_stereo(&mut preset.blocks);
+        }
         preset.version = VERSION;
         Ok(preset)
     }
@@ -174,6 +181,17 @@ impl Preset {
             let _ = fs::remove_file(&temporary);
             access(error)
         })
+    }
+}
+
+/// Makes blocks sound as they did when all of them were stereo. Captures had a
+/// switch for it among their parameters.
+fn keep_stereo(blocks: &mut [PresetBlock]) {
+    for block in blocks {
+        let switch = (block.effect == "nam").then(|| block.params.remove("stereo"));
+        block.stereo = switch.flatten().is_none_or(|on| on >= 0.5);
+        keep_stereo(&mut block.a);
+        keep_stereo(&mut block.b);
     }
 }
 

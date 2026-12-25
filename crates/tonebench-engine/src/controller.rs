@@ -78,6 +78,7 @@ pub struct Block {
     /// Note lengths by parameter, kept for whoever saves the chain.
     notes: BTreeMap<String, String>,
     bypassed: bool,
+    stereo: bool,
     peak: Arc<AtomicU32>,
 }
 
@@ -131,6 +132,14 @@ impl Block {
         self.bypassed
     }
 
+    /// Whether left and right stay apart. Otherwise it is like a pedal with one
+    /// input and one output, also while it is switched off. Means nothing for a
+    /// split.
+    #[must_use]
+    pub fn is_stereo(&self) -> bool {
+        self.stereo
+    }
+
     /// Whether this effect needs a file, chosen with [`Controller::set_file`].
     #[must_use]
     pub fn takes_file(&self) -> bool {
@@ -153,6 +162,7 @@ impl Block {
             values: effect.params.iter().map(|p| p.default).collect(),
             notes: BTreeMap::new(),
             bypassed: false,
+            stereo: false,
             peak: Arc::default(),
         }
     }
@@ -507,8 +517,8 @@ impl Controller {
         Ok(())
     }
 
-    /// Exchanges a block's effect in place. Its bypass state and any
-    /// parameters with matching identifiers carry over; its file does not. A
+    /// Exchanges a block's effect in place. Its bypass state, whether
+    /// it is stereo, and any parameters with matching identifiers carry over; its file does not. A
     /// split and an effect cannot be exchanged for each other.
     pub fn replace(&mut self, id: BlockId, effect: &str) -> Result<(), Error> {
         let effect = self.lookup(effect)?;
@@ -523,6 +533,7 @@ impl Controller {
         let mut new = Block::new(id, effect);
         new.lane = old.lane;
         new.bypassed = old.bypassed;
+        new.stereo = old.stereo;
         new.peak = Arc::clone(&old.peak);
         for (value, spec) in new.values.iter_mut().zip(new.effect.params) {
             if let Ok(i) = old.param_index(spec.id) {
@@ -581,6 +592,15 @@ impl Controller {
         Ok(())
     }
 
+    /// Makes a block stereo or mono. New blocks are mono.
+    pub fn set_stereo(&mut self, id: BlockId, stereo: bool) -> Result<(), Error> {
+        let index = self.index(id)?;
+        self.reserve(1, 0, 0)?;
+        self.blocks[index].stereo = stereo;
+        self.send_if_playing(Command::Stereo(id, stereo));
+        Ok(())
+    }
+
     /// Replaces the whole chain with a preset.
     ///
     /// If the preset uses files, the old chain keeps playing until they are
@@ -623,6 +643,7 @@ impl Controller {
             let mut block = Block::new(id, self.lookup(&source.effect)?);
             block.lane = lane;
             block.bypassed = source.bypassed;
+            block.stereo = source.stereo;
             for (param, value) in &source.params {
                 let index = block.param_index(param)?;
                 block.values[index] = block.effect.params[index].clamp(*value);
@@ -659,6 +680,7 @@ impl Controller {
             .map(|block| PresetBlock {
                 effect: block.effect.id.to_owned(),
                 bypassed: block.bypassed,
+                stereo: block.stereo,
                 file: block.file.as_ref().map(|file| file.saved.clone()),
                 params: (block.effect.params.iter().zip(&block.values))
                     .map(|(spec, value)| (spec.id.to_owned(), *value))
@@ -835,6 +857,7 @@ impl Controller {
             id: block.id,
             body,
             bypassed: block.bypassed,
+            stereo: block.stereo,
             peak: Arc::clone(&block.peak),
         }
     }

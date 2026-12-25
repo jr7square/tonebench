@@ -81,6 +81,7 @@ enum Command {
         id: BlockId,
         body: Body,
         bypassed: bool,
+        stereo: bool,
         /// Where to report the block's output peak.
         peak: Arc<AtomicU32>,
     },
@@ -93,6 +94,7 @@ enum Command {
     Order(Vec<Entry>),
     Param(BlockId, usize, f32),
     Bypass(BlockId, bool),
+    Stereo(BlockId, bool),
     /// Applies the following structural changes behind one short output dip,
     /// without tails from the old chain.
     Duck,

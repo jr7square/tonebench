@@ -666,6 +666,13 @@ impl Shell {
                     self.session.set_bypassed(id, bypassed);
                 }
             }
+            Command::Stereo => {
+                let block = block.and_then(|id| self.session.block(id));
+                if let Some(block) = block.filter(|block| !block.is_split()) {
+                    let (id, stereo) = (block.id, !block.stereo);
+                    self.session.set_stereo(id, stereo);
+                }
+            }
             Command::Remove => {
                 if let Some(id) = block {
                     self.remove(ctx, id);

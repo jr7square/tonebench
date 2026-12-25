@@ -394,6 +394,9 @@ impl Shell {
             style::pill().inner_margin(Margin::same(4)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
+                    if !block.is_split() && stereo_switch(ui, block.stereo).clicked() {
+                        command = Some(Command::Stereo);
+                    }
                     for (icon, label, keys, wanted) in tools {
                         let refusal = refusal(*wanted);
                         let button = icon_button(ui, *icon, label, keys, refusal.is_none());
@@ -702,6 +705,37 @@ impl Shell {
 
 /// What a screen reader says about a block.
 /// What switching a split does. Like an A/B box, it then plays only one lane.
+/// Shows and changes whether a block is mono or stereo.
+fn stereo_switch(ui: &mut Ui, stereo: bool) -> egui::Response {
+    const HALF: f32 = 52.0;
+    const HEIGHT: f32 = 26.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(2.0 * HALF + 8.0, 34.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, stereo, "Stereo"));
+    let track = Rect::from_center_size(rect.center(), vec2(2.0 * HALF, HEIGHT));
+    let moved = ui.animate_bool_with_time(response.id, stereo, 0.12);
+    let thumb = Rect::from_min_size(track.min + vec2(HALF * moved, 0.0), vec2(HALF, HEIGHT));
+    let painter = ui.painter();
+    painter.rect_filled(track, 7, Color32::from_black_alpha(90));
+    painter.rect_filled(thumb.shrink(2.0), 5, Color32::from_white_alpha(34));
+    if response.hovered() || response.has_focus() {
+        let ring = Stroke::new(1.0, Color32::from_white_alpha(50));
+        painter.rect_stroke(track, 7, ring, StrokeKind::Inside);
+    }
+    for (index, text) in ["Mono", "Stereo"].into_iter().enumerate() {
+        let x = track.left() + HALF * (index as f32 + 0.5);
+        let is_on = stereo == (index == 1);
+        let color = if is_on { style::TEXT } else { style::MUTED };
+        let at = pos2(x, track.center().y);
+        painter.text(at, Align2::CENTER_CENTER, text, style::strong(11.5), color);
+    }
+    let label = if stereo {
+        "Play in mono"
+    } else {
+        "Play in stereo"
+    };
+    response.on_hover_ui(|ui| style::hint(ui, label, "M"))
+}
+
 fn split_switch(bypassed: bool) -> &'static str {
     if bypassed {
         "Play both lanes"

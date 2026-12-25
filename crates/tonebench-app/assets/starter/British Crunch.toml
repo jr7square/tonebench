@@ -1,4 +1,4 @@
-version = 2
+version = 3
 name = "British Crunch"
 
 [[blocks]]
@@ -17,4 +17,5 @@ file = { path = "files/4x12 Closed Back.wav" }
 
 [[blocks]]
 effect = "reverb"
+stereo = true
 params = { mix = 12.0 }

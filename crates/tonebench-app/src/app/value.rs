@@ -7,7 +7,7 @@ use super::notes::{Note, can_follow};
 /// Whether a parameter is either off or on.
 #[must_use]
 pub fn is_switch(spec: &ParamSpec) -> bool {
-    matches!(spec.id, "invert_b" | "normalize" | "stereo")
+    matches!(spec.id, "invert_b" | "normalize")
 }
 
 fn is_pan(spec: &ParamSpec) -> bool {

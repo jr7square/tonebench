@@ -1,4 +1,4 @@
-version = 2
+version = 3
 name = "Clean Chorus"
 
 [[blocks]]
@@ -11,6 +11,8 @@ params = { output = 7.0 }
 
 [[blocks]]
 effect = "chorus"
+stereo = true
 
 [[blocks]]
 effect = "reverb"
+stereo = true

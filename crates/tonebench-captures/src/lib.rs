@@ -17,7 +17,6 @@ use std::{fs::File, io::Read, path::Path};
 
 pub use cab::load_cab;
 pub use nam::load_nam;
-pub use wav::is_stereo;
 use tonebench_dsp::{Descriptor, Effect};
 
 /// The effects in this crate.

@@ -435,7 +435,7 @@ fn presets_keep_lanes_tempo_and_notes() {
     let path = folder.0.join("lanes.toml");
     preset.write(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("version = 2"), "{text}");
+    assert!(text.starts_with("version = 3"), "{text}");
     // Files in lanes are relative too, at any depth, so the folder can move.
     let relative = text.matches("path = \"captures/a\"").count();
     assert_eq!(relative, 2, "{text}");
@@ -550,4 +550,34 @@ fn the_input_can_be_read_while_muted() {
     heard.clear();
     rig.controller.read_input(&mut heard);
     assert!(heard.is_empty());
+}
+
+/// Like a pedal with one input and one output, even while it is switched off.
+#[test]
+fn mono_blocks_join_the_sides_without_a_click() {
+    let (mut c, mut p) = tonebench_engine::engine(48_000.0, 64);
+    let id = c.insert("gain", 0).unwrap();
+    let mut play = |samples: usize| {
+        let wave = |hz: f32| (0..samples).map(move |n| 0.3 * (n as f32 * hz * 1.309e-4).sin());
+        let (mut left, mut right): (Vec<f32>, Vec<f32>) =
+            (wave(100.0).collect(), wave(170.0).collect());
+        p.process(&mut left, &mut right);
+        (left, right)
+    };
+    play(48_000);
+    let (left, right) = play(480);
+    assert!(left == right);
+    for (stereo, bypassed) in [(true, false), (true, true), (false, true), (false, false)] {
+        c.set_stereo(id, stereo).unwrap();
+        c.set_bypassed(id, bypassed).unwrap();
+        let (left, right) = play(9600);
+        for side in [&left, &right] {
+            let step = side
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max);
+            assert!(step < 0.01, "{stereo} {bypassed}: {step}");
+        }
+        assert_eq!(left[9000..] == right[9000..], !stereo);
+    }
 }

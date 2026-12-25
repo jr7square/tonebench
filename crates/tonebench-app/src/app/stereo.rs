@@ -1,62 +1,41 @@
-//! Works out where in a chain left and right differ, to draw two cables there.
+//! Works out where a chain is stereo, to draw two cables there.
 
 use tonebench_engine::{Lane, Side};
 
 use super::{lanes::Routed as _, session::Block};
 
 /// Whether the signal is stereo at the input and the output of every block. The
-/// guitar is mono. `is_wide` tells whether a block's file has two channels.
-pub fn signals(chain: &[Block], is_wide: impl Fn(&Block) -> bool) -> Vec<[bool; 2]> {
+/// guitar is mono, and every block says for itself what it puts out.
+pub fn signals(chain: &[Block]) -> Vec<[bool; 2]> {
     let mut found = vec![[false; 2]; chain.len()];
-    follow(chain, Lane::Main, false, &is_wide, &mut found);
+    follow(chain, Lane::Main, false, &mut found);
     found
 }
 
 /// Follows the signal along one path and returns whether it ends in stereo.
-fn follow(
-    chain: &[Block],
-    lane: Lane,
-    mut stereo: bool,
-    is_wide: &impl Fn(&Block) -> bool,
-    found: &mut [[bool; 2]],
-) -> bool {
+fn follow(chain: &[Block], lane: Lane, mut stereo: bool, found: &mut [[bool; 2]]) -> bool {
     for (index, block) in chain.iter().enumerate() {
         if block.lane != lane {
             continue;
         }
         let input = stereo;
-        if block.is_split() {
+        stereo = if block.is_split() {
             let [a, b] = [Side::A, Side::B]
-                .map(|side| follow(chain, Lane::Branch(block.id, side), input, is_wide, found));
-            let is_panned = ["pan_a", "pan_b"]
-                .iter()
-                .any(|id| value(block, id).is_some_and(|(pan, _)| pan.abs() > 1e-3));
+                .map(|side| follow(chain, Lane::Branch(block.id, side), input, found));
             // Switched off, it plays lane A alone.
-            stereo = a || (!block.bypassed && (b || is_panned));
-        } else if !block.bypassed {
-            stereo = output(block, input) || is_wide(block);
-        }
+            a || (!block.bypassed && (b || is_panned(block)))
+        } else {
+            block.stereo
+        };
         found[index] = [input, stereo];
     }
     stereo
 }
 
-fn output(block: &Block, input: bool) -> bool {
-    // An amp for both sides joins them.
-    if value(block, "stereo").is_some_and(|(value, _)| value < 0.5) {
-        return false;
-    }
-    let is_heard = value(block, "mix").is_none_or(|(mix, min)| mix > min);
-    let widens = ["spread", "width"]
-        .iter()
-        .any(|id| value(block, id).is_some_and(|(width, min)| width > min));
-    input || (widens && is_heard)
-}
-
-/// The value of a parameter and the least it can be.
-fn value(block: &Block, id: &str) -> Option<(f32, f32)> {
-    let index = block.effect.params.iter().position(|spec| spec.id == id)?;
-    Some((*block.values.get(index)?, block.effect.params[index].min))
+fn is_panned(split: &Block) -> bool {
+    let pans = split.effect.params.iter().zip(&split.values);
+    pans.into_iter()
+        .any(|(spec, pan)| spec.id.starts_with("pan_") && pan.abs() > 1e-3)
 }
 
 #[cfg(test)]
@@ -65,36 +44,47 @@ mod tests {
     use crate::app::{effects, session::Session};
     use tonebench_engine::Preset;
 
-    /// Signals of a preset, with parameters given by name.
-    fn trace(preset: &str) -> Vec<[bool; 2]> {
+    fn trace(version: u32, blocks: &str) -> Vec<[bool; 2]> {
         let (controller, _processor) = effects::engine(48_000.0, 64);
         let mut session = Session::new(controller);
-        let preset = format!("version = 2\nname = \"x\"\n{preset}");
+        let preset = format!("version = {version}\nname = \"x\"\n{blocks}");
         session.load(&Preset::from_toml(&preset).unwrap()).unwrap();
-        signals(session.chain(), |_| false)
-    }
-
-    fn block(effect: &str, rest: &str) -> String {
-        assert!(effects::find(effect).is_some(), "{effect}");
-        format!("[[blocks]]\neffect = \"{effect}\"\n{rest}\n")
+        signals(session.chain())
     }
 
     #[test]
-    fn effects_that_widen_make_everything_after_them_stereo() {
-        let chain = ["overdrive", "chorus", "fuzz"].map(|id| block(id, ""));
-        let expected = [[false, false], [false, true], [true, true]];
-        assert_eq!(trace(&chain.concat()), expected);
+    fn every_block_decides_for_itself() {
+        let chain = "blocks = [
+            { effect = 'chorus' },
+            { effect = 'reverb', stereo = true, bypassed = true },
+            { effect = 'fuzz' },
+        ]";
+        assert_eq!(
+            trace(3, chain),
+            [[false, false], [false, true], [true, false]]
+        );
     }
 
     #[test]
-    fn width_mix_bypass_and_mono_amps_count() {
-        let narrow = block("chorus", "params = { width = 0.0 }");
-        let dry = block("reverb", "params = { mix = 0.0 }");
-        let off = block("delay", "bypassed = true");
-        let wide = block("tremolo", "");
-        let amp = block("nam", "params = { stereo = 0.0 }");
-        let chain = [narrow, dry, off, wide, amp].concat();
-        let outputs = trace(&chain).into_iter().map(|[_, output]| output);
-        assert!(outputs.eq([false, false, false, true, false]));
+    fn a_split_is_stereo_if_a_lane_is_or_if_it_pans() {
+        let split = |rest: &str| format!("blocks = [{{ effect = 'split', {rest} }}]");
+        let ends = |rest: &str| trace(3, &split(rest))[0][1];
+        assert!(!ends("a = [{ effect = 'fuzz' }]"));
+        assert!(ends("b = [{ effect = 'fuzz', stereo = true }]"));
+        assert!(ends("params = { pan_a = -100.0 }"));
+        assert!(!ends("params = { pan_a = -100.0 }, bypassed = true"));
+    }
+
+    #[test]
+    fn old_presets_stay_stereo() {
+        let chain = "blocks = [
+            { effect = 'gain' },
+            { effect = 'nam', params = { stereo = 0.0 } },
+            { effect = 'nam', params = { stereo = 1.0 } },
+        ]";
+        assert_eq!(
+            trace(2, chain),
+            [[false, true], [true, false], [false, true]]
+        );
     }
 }

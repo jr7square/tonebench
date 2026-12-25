@@ -44,6 +44,8 @@ pub enum Command {
     Shift(isize),
     /// Switch the selected block off or on.
     Bypass,
+    /// Make the selected block stereo or mono.
+    Stereo,
     /// Choose a replacement for the selected block.
     Swap,
     /// Choose the file of the selected block.
@@ -123,6 +125,7 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::T => Some(Command::Tuner),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
+        Key::M => Some(Command::Stereo),
         Key::F => Some(Command::File),
         Key::D => Some(Command::Duplicate),
         Key::L => Some(Command::Parallel),
@@ -203,6 +206,7 @@ pub const HELP: [(&str, &[Shortcut]); 6] = [
         "Pedals",
         &[
             (&["Space"], "Bypass"),
+            (&["M"], "Mono or stereo"),
             (&["CMD+\u{2190}", "CMD+\u{2192}"], "Move along the chain"),
             (&["G"], "Add gear"),
             (&["S"], "Swap"),

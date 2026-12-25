@@ -133,9 +133,10 @@ impl Processor {
                     id,
                     body,
                     bypassed,
+                    stereo,
                     peak,
                 } => {
-                    let slot = Slot::new(id, body, bypassed, peak, self.times);
+                    let slot = Slot::new(id, body, [bypassed, stereo], peak, self.times);
                     if self.slots.len() == self.slots.capacity() {
                         slot.retire(&mut self.garbage);
                     } else {
@@ -175,6 +176,11 @@ impl Processor {
                 Command::Bypass(id, bypassed) => {
                     if let Some(slot) = self.slot(id).filter(|slot| !slot.leaving) {
                         slot.set_bypassed(bypassed);
+                    }
+                }
+                Command::Stereo(id, stereo) => {
+                    if let Some(slot) = self.slot(id).filter(|slot| !slot.leaving) {
+                        slot.set_stereo(stereo);
                     }
                 }
                 Command::Duck => {
@@ -246,7 +252,7 @@ impl Processor {
             let slot = &self.slots[index];
             let holds = |next: &Slot| matches!(next.lane, Lane::Branch(id, _) if id == slot.id);
             let empty = slot.is_placed() && !self.slots.get(index + 1).is_some_and(holds);
-            if slot.leaving && !slot.running && empty {
+            if slot.leaving && !slot.is_heard() && empty {
                 self.slots.remove(index).retire(&mut self.garbage);
             }
         }
