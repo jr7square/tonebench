@@ -392,7 +392,7 @@ mod tests {
                 path: real.join("amp.nam"),
                 sha256: None,
             }),
-            params: std::collections::BTreeMap::new(),
+            ..PresetBlock::default()
         };
         let linked = Preset::new("x", vec![block]);
         save(&link, &linked, &Overwrite::Always).unwrap();

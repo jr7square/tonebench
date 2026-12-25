@@ -14,7 +14,7 @@ mod spring;
 mod tests;
 
 use glam::Vec2;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, Lane, Place};
 
 use self::cable::{Cable, Ends};
 use self::layout::{MARGIN, ROW_GAP, Slot, arrange};
@@ -75,6 +75,11 @@ pub struct BlockView {
     pub defaults: Vec<f32>,
     /// Whether the block is switched off.
     pub bypassed: bool,
+    /// The path it is in. Views are ordered like the engine's blocks.
+    pub lane: Lane,
+    /// For a split, the design of the box that joins its lanes. That box has the
+    /// split's knobs; `face` is the box where the lanes begin.
+    pub merge: Option<&'static Face>,
 }
 
 /// Input, with positions in board millimetres.
@@ -103,13 +108,13 @@ pub enum Intent {
     Move {
         /// The block.
         id: BlockId,
-        /// Its new index.
-        index: usize,
+        /// Its new position.
+        to: Place,
     },
     /// Add the pedal given to [`Board::carry`]. Sent once, on drop.
     Insert {
-        /// Its index in the chain.
-        index: usize,
+        /// Its position.
+        to: Place,
     },
     /// Set a parameter. Sent continuously while turning.
     SetKnob {
@@ -817,7 +822,7 @@ impl Board {
         if from != to {
             let pedal = self.pedals.remove(from);
             self.pedals.insert(to, pedal);
-            self.intents.push(Intent::Move { id, index: to });
+            self.intents.push(Intent::Move { id, to: to.into() });
             self.intents.push(Intent::GestureEnded);
         }
         self.arrange();
@@ -831,7 +836,7 @@ impl Board {
             guest.index = index;
             guest.waited = Some(0.0);
             guest.pedal.set_down(speed);
-            self.intents.push(Intent::Insert { index });
+            self.intents.push(Intent::Insert { to: index.into() });
             self.intents.push(Intent::GestureEnded);
         }
         self.arrange();

@@ -38,13 +38,16 @@ pub struct Preset {
     version: u32,
     /// Display name.
     pub name: String,
+    /// Beats per minute, for synced times.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<f32>,
     /// Blocks from input to output.
     #[serde(default)]
     pub blocks: Vec<PresetBlock>,
 }
 
 /// One block of a [`Preset`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PresetBlock {
     /// Effect identifier.
@@ -58,6 +61,16 @@ pub struct PresetBlock {
     /// Values by parameter identifier. Missing ones use defaults.
     #[serde(default)]
     pub params: BTreeMap<String, f32>,
+    /// Note lengths by parameter identifier, for parameters that follow the
+    /// tempo, such as `1/8.`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<String, String>,
+    /// Blocks in lane A, if this is a split.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub a: Vec<PresetBlock>,
+    /// Blocks in lane B, if this is a split.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub b: Vec<PresetBlock>,
 }
 
 /// Reference to a file used by a block.
@@ -79,6 +92,7 @@ impl Preset {
         Self {
             version: VERSION,
             name: name.to_owned(),
+            tempo: None,
             blocks,
         }
     }

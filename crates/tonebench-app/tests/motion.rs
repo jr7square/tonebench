@@ -29,6 +29,8 @@ fn full_board() -> Board {
             knobs: vec![0.5; effect.params.len()],
             defaults: vec![0.5; effect.params.len()],
             bypassed: false,
+            lane: tonebench_engine::Lane::Main,
+            merge: None,
         })
         .collect();
     let mut board = Board::new();

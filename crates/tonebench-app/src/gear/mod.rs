@@ -42,3 +42,11 @@ fn build(effect: &Descriptor) -> Face {
         _ => pedal::face(effect),
     }
 }
+
+/// The box that joins the lanes of a split. [`face`] of
+/// [`tonebench_engine::SPLIT`] is the one where they begin. Where a box has two
+/// jacks on one side, the upper one is lane A.
+#[must_use]
+pub fn merge_face() -> &'static Face {
+    face(&tonebench_engine::SPLIT)
+}

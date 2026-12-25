@@ -67,6 +67,8 @@ fn block(id: BlockId, face: &'static Face) -> BlockView {
         knobs: vec![0.5, 0.25],
         defaults: vec![0.5, 0.5],
         bypassed: false,
+        lane: Lane::Main,
+        merge: None,
     }
 }
 
@@ -117,7 +119,8 @@ impl Rig {
         for intent in &intents {
             let find = |id| self.blocks.iter().position(|b| b.id == id).unwrap();
             match *intent {
-                Intent::Move { id, index } => {
+                Intent::Move { id, to } => {
+                    let index = to.index;
                     let block = self.blocks.remove(find(id));
                     self.blocks.insert(index, block);
                 }
@@ -129,7 +132,8 @@ impl Rig {
                     let index = find(id);
                     self.blocks[index].bypassed = bypassed;
                 }
-                Intent::Insert { index } => {
+                Intent::Insert { to } => {
+                    let index = to.index;
                     let known = |block: &BlockView| self.blocks.iter().any(|b| b.id == block.id);
                     if let Some(block) = self.next.take().filter(|block| !known(block)) {
                         self.blocks.insert(index, block);
@@ -222,7 +226,13 @@ fn dragging_ends_the_same_at_every_frame_rate() {
         let index = rig.blocks.iter().position(|b| b.id == id).unwrap();
         assert_eq!(
             rig.take_log(),
-            [Intent::Move { id, index }, Intent::GestureEnded]
+            [
+                Intent::Move {
+                    id,
+                    to: index.into()
+                },
+                Intent::GestureEnded
+            ]
         );
         assert!(index >= 4);
         rig.settle();
@@ -902,7 +912,7 @@ fn a_new_pedal_is_carried_in_and_settles_seamlessly() {
         rig.input(Input::Released);
         assert_eq!(
             rig.take_log(),
-            [Intent::Insert { index: 1 }, Intent::GestureEnded]
+            [Intent::Insert { to: 1.into() }, Intent::GestureEnded]
         );
         assert!(rig.board.guest.is_none(), "not adopted");
         assert_eq!(rig.id(1), new);
@@ -975,7 +985,7 @@ fn an_empty_board_accepts_a_new_pedal() {
     rig.board.carry(&NARROW, Vec2::new(300.0, 100.0));
     rig.input(Input::Released);
     rig.settle();
-    assert_eq!(rig.log[0], Intent::Insert { index: 0 });
+    assert_eq!(rig.log[0], Intent::Insert { to: 0.into() });
     assert_eq!(rig.at(0).view.id, new);
     assert_eq!(rig.scene().cables.len(), 2);
 }

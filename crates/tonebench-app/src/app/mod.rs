@@ -313,12 +313,13 @@ impl Shell {
     fn apply_intents(&mut self, ctx: &egui::Context) {
         for intent in self.stage.intents() {
             match intent {
-                Intent::Insert { index } => {
+                Intent::Insert { to } => {
+                    let index = to.index;
                     if let Some((id, effect)) = self.stage.take_dropped() {
                         self.add(ctx, id, effect, index, None);
                     }
                 }
-                Intent::Move { id, index } => self.session.move_to(id, index),
+                Intent::Move { id, to } => self.session.move_to(id, to.index),
                 Intent::SetKnob { id, param, travel } => {
                     self.session.set_travel(id, param, travel);
                 }

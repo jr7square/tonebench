@@ -96,6 +96,12 @@ pub trait Effect: Send {
     /// Clears audio state and jumps parameters to their targets.
     fn reset(&mut self);
 
+    /// Samples by which the output lags behind the input, so that parallel paths
+    /// can be aligned. Must not change while the effect exists.
+    fn latency(&self) -> usize {
+        0
+    }
+
     /// Processes two channels of equal length in place.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
 }

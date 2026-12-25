@@ -427,6 +427,7 @@ impl Session {
             params: (block.effect.params.iter().zip(&block.values))
                 .map(|(spec, value)| (spec.id.to_owned(), *value))
                 .collect(),
+            ..PresetBlock::default()
         });
         Preset::new(name, blocks.collect())
     }
@@ -900,6 +901,7 @@ mod tests {
                 bypassed: false,
                 file: None,
                 params: [(param.to_owned(), 0.0)].into(),
+                ..PresetBlock::default()
             };
             assert!(session.load(&Preset::new("bad", vec![block])).is_err());
             assert_eq!(session.chain(), before);

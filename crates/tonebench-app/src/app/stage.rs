@@ -148,6 +148,8 @@ impl Stage {
                         .map(|spec| spec.to_travel(spec.default))
                         .collect(),
                     bypassed: block.bypassed,
+                    lane: tonebench_engine::Lane::Main,
+                    merge: None,
                 }
             })
             .collect();

@@ -13,6 +13,7 @@ mod file;
 mod meter;
 mod preset;
 mod processor;
+mod route;
 mod slot;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,7 @@ pub use file::{BlockFile, FileKind, FileStatus, LoadError, Loader};
 pub use meter::{Level, Levels};
 pub use preset::{Preset, PresetBlock, PresetError, PresetFile};
 pub use processor::Processor;
+pub use route::{Lane, Place, SPLIT, Side};
 
 use tonebench_dsp::{Descriptor, Effect};
 
@@ -48,6 +50,14 @@ pub fn rings_out(effect: &Descriptor) -> bool {
 /// Identifies a block for as long as it exists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct BlockId(u32);
+
+impl BlockId {
+    /// Makes an identifier for use outside an engine. An engine makes its own.
+    #[must_use]
+    pub fn new(number: u32) -> Self {
+        Self(number)
+    }
+}
 
 /// Desired chain order.
 #[derive(Clone, Copy)]

@@ -106,6 +106,8 @@ impl Pedal {
             knobs: vec![0.5; params.max().unwrap_or(0)],
             defaults: Vec::new(),
             bypassed: false,
+            lane: tonebench_engine::Lane::Main,
+            merge: None,
         });
         pedal.placed = true;
         pedal

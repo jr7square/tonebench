@@ -29,6 +29,17 @@ removed. A final safety stage keeps live output within full scale.
 Files load on worker threads and are swapped in when ready. Presets store their
 path and hash; a missing or changed file is reported, never silently dropped.
 
+## Routing
+
+A split is a block with two lanes. The signal is copied into both and mixed again
+after them, with level and pan per lane. On the board it is two boxes: a Y-split
+where the lanes begin and a reverse Y where they join. Lanes hold any gear,
+including more splits, which covers parallel pedals, wet/dry rigs and two amps in
+stereo. Removing a split keeps the gear of both lanes, in series.
+
+The chain stays one flat list: a split, then its lane A, then its lane B. Every
+block says which lane it is in. Lanes are delay-aligned using `Effect::latency`.
+
 ## Interface
 
 The interface is a main feature, not a skin over the engine.
@@ -94,7 +105,8 @@ in daily use, the board moves to `winit` and `wgpu` directly.
    Still to be judged by hand, and measured on integrated graphics.
 3. **Playable rig** (built): live audio on Linux, NAM, cabinets and the core
    effects. Still to be played and voiced by ear.
-4. **Next:** tuner, tap tempo and synced times, dropping files on Wayland.
+4. **In progress:** splits and parallel lanes, tuner, tap tempo and synced times,
+   preset library.
 5. **Release 0.1:** documentation, packages, redistributable starter content.
 6. **Later:** Windows and macOS releases, pitch effects, original amp models,
    more capture formats.

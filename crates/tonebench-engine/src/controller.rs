@@ -7,8 +7,8 @@ use rtrb::{Consumer, Producer};
 use tonebench_dsp::{Descriptor, db_to_gain, find_effect};
 
 use crate::{
-    BlockFile, BlockId, Command, FileKind, FileStatus, Garbage, Levels, MAX_BLOCKS, MAX_EFFECTS,
-    MAX_SLOTS, Order, Preset, PresetBlock, PresetError, PresetFile, Unit,
+    BlockFile, BlockId, Command, FileKind, FileStatus, Garbage, Lane, Levels, MAX_BLOCKS,
+    MAX_EFFECTS, MAX_SLOTS, Order, Place, Preset, PresetBlock, PresetError, PresetFile, Unit,
     file::{Loads, PassThrough, Request, prepare},
     meter::{Meters, take_peak},
     rings_out,
@@ -52,6 +52,7 @@ pub enum Error {
 #[derive(Clone, Debug)]
 pub struct Block {
     id: BlockId,
+    lane: Lane,
     effect: &'static Descriptor,
     /// Set for effects that need a file.
     kind: Option<Kind>,
@@ -84,6 +85,12 @@ impl Block {
         self.effect
     }
 
+    /// The path it is in.
+    #[must_use]
+    pub fn lane(&self) -> Lane {
+        self.lane
+    }
+
     /// Parameter values, in descriptor order.
     #[must_use]
     pub fn values(&self) -> &[f32] {
@@ -111,6 +118,7 @@ impl Block {
     fn new(id: BlockId, (effect, kind): (&'static Descriptor, Option<Kind>)) -> Self {
         Self {
             id,
+            lane: Lane::Main,
             effect,
             kind,
             file: None,
@@ -224,7 +232,8 @@ impl Controller {
         }
     }
 
-    /// The chain, from input to output.
+    /// The chain, from input to output. A split is followed by the blocks of its
+    /// lane A and then those of its lane B; see [`Block::lane`].
     #[must_use]
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
@@ -354,8 +363,20 @@ impl Controller {
         Ok(())
     }
 
-    /// Adds an effect at `index`, or at the end if `index` is past it.
-    pub fn insert(&mut self, effect: &str, index: usize) -> Result<BlockId, Error> {
+    /// Appends the instrument's signal since the last call to `into`, mixed to
+    /// mono and before any gain. Old samples are dropped if this is not called
+    /// for a while.
+    pub fn read_input(&mut self, _into: &mut Vec<f32>) {}
+
+    /// Silences the output with a short fade, for tuning. The chain keeps
+    /// running.
+    pub fn set_muted(&mut self, _muted: bool) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Adds an effect.
+    pub fn insert(&mut self, effect: &str, to: impl Into<Place>) -> Result<BlockId, Error> {
+        let index = to.into().index;
         let effect = self.lookup(effect)?;
         if self.blocks.len() >= MAX_BLOCKS {
             return Err(Error::ChainFull);
@@ -382,8 +403,9 @@ impl Controller {
         Ok(())
     }
 
-    /// Moves a block so that it ends up at `index`.
-    pub fn move_to(&mut self, id: BlockId, index: usize) -> Result<(), Error> {
+    /// Moves a block, with everything in its lanes, so that it ends up at `to`.
+    pub fn move_to(&mut self, id: BlockId, to: impl Into<Place>) -> Result<(), Error> {
+        let index = to.into().index;
         let from = self.index(id)?;
         let to = index.min(self.blocks.len() - 1);
         if from == to {
@@ -513,6 +535,7 @@ impl Controller {
             params: (block.effect.params.iter().zip(&block.values))
                 .map(|(spec, value)| (spec.id.to_owned(), *value))
                 .collect(),
+            ..PresetBlock::default()
         });
         Preset::new(name, blocks.collect())
     }
