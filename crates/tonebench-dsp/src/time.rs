@@ -1,7 +1,7 @@
 //! Delays and reverbs.
 
 mod delay;
-mod memory;
+pub(crate) mod memory;
 mod reverb;
 #[cfg(test)]
 mod tests;

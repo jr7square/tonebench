@@ -43,6 +43,7 @@ pictures!(
     "overdrive",
     "phaser",
     "reverb",
+    "ridgeline",
     "sandstone",
     "split",
     "summit",
