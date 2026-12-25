@@ -91,7 +91,8 @@ impl<const P: usize, const C: usize> Controls<P, C> {
         }
     }
 
-    fn values(&self) -> [f32; P] {
+    /// The parameters now in use.
+    pub(crate) fn values(&self) -> [f32; P] {
         std::array::from_fn(|i| match self.specs[i].taper {
             Taper::Linear => self.params[i].value(),
             Taper::Log => self.params[i].value().exp(),

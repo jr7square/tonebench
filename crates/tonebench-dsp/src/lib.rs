@@ -4,6 +4,9 @@
 //! [`Effect::reset`] run on the audio thread, so implementations must not
 //! allocate, lock or panic in them.
 
+#[cfg(test)]
+mod circuit;
+pub mod classic;
 mod control;
 mod diode;
 mod drive;
@@ -22,6 +25,7 @@ mod smooth;
 mod svf;
 mod table;
 mod time;
+mod wide;
 
 pub use eq::Eq;
 pub use gain::Gain;
@@ -129,6 +133,7 @@ pub fn effects() -> impl Iterator<Item = &'static Descriptor> {
         &BASIC[..],
         dynamics::EFFECTS,
         drive::EFFECTS,
+        classic::EFFECTS,
         modulation::EFFECTS,
         time::EFFECTS,
     ]

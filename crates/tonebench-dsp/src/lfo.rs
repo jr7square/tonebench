@@ -16,6 +16,12 @@ impl Lfo {
         self.phase = self.phase.wrapping_add(step as u32);
     }
 
+    /// Position in the cycle, in `0.0..1.0`.
+    #[inline]
+    pub(crate) fn position(&self) -> f64 {
+        f64::from(self.phase) / 4_294_967_296.0
+    }
+
     /// Sine at the current phase plus `offset` cycles, with `offset` in `0.0..1.0`.
     #[inline]
     pub(crate) fn sine(&self, offset: f32) -> f32 {

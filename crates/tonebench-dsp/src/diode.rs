@@ -15,6 +15,7 @@
 use std::array::from_fn;
 
 use crate::table::{END, INTERVALS, limit, split};
+use crate::wide::Wide;
 
 /// Saturation current of a small-signal silicon diode, in amps.
 const SATURATION: f64 = 2.52e-9;
@@ -50,6 +51,19 @@ impl Omega {
     /// Both channels are calculated together so that the compiler can use SIMD.
     #[inline(always)]
     pub(crate) fn get(&self, x: [f64; 2]) -> [f64; 2] {
+        let mut w = self.up_to_max(x);
+        for (w, x) in w.iter_mut().zip(x) {
+            if x > Self::MAX {
+                *w = asymptote(x);
+            }
+        }
+        w
+    }
+
+    /// The same for circuits that cannot exceed [`Self::MAX`], where it stops
+    /// rising.
+    #[inline(always)]
+    pub(crate) fn up_to_max(&self, x: [f64; 2]) -> [f64; 2] {
         let [(l, tl), (r, tr)] =
             x.map(|x| split(limit((x - Self::MIN) * Self::PER_UNIT, 0.0, END)));
         let (l, r, t) = (&self.table[l], &self.table[r], [tl, tr]);
@@ -58,13 +72,39 @@ impl Omega {
             let c = [l[k], r[k]];
             sum = from_fn(|i| sum[i] * t[i] + c[i]);
         }
-        for (w, x) in sum.iter_mut().zip(x) {
-            if x > Self::MAX {
-                *w = asymptote(x);
-            }
-        }
         sum
     }
+}
+
+impl Omega {
+    /// The same as [`Self::get`], for long formulas in [`Wide`].
+    #[inline(always)]
+    pub(crate) fn wide(&self, x: Wide) -> Wide {
+        let [l, r] = ((x - Self::MIN) * Self::PER_UNIT).limit(0.0, END).get();
+        let ((l, tl), (r, tr)) = (split(l), split(r));
+        let (l, r, t) = (&self.table[l], &self.table[r], Wide::new([tl, tr]));
+        let c = |k: usize| Wide::new([l[k], r[k]]);
+        let w = ((c(3) * t + c(2)) * t + c(1)) * t + c(0);
+        let [l, r] = x.get();
+        if (l > Self::MAX) | (r > Self::MAX) {
+            return beyond(w, x);
+        }
+        w
+    }
+}
+
+/// Replaces values of `w` past the end of the table.
+#[cold]
+#[inline(never)]
+fn beyond(w: Wide, x: Wide) -> Wide {
+    let (w, x) = (w.get(), x.get());
+    Wide::new(from_fn(|i| {
+        if x[i] > Omega::MAX {
+            asymptote(x[i])
+        } else {
+            w[i]
+        }
+    }))
 }
 
 /// Series for large arguments; the next term is below 1e-4 where it is used.
@@ -114,6 +154,15 @@ impl DiodePair {
         }
     }
 
+    /// Voltages with `current` flowing in, for a pair without a capacitor whose
+    /// circuit keeps the argument of omega below its limit.
+    #[inline(always)]
+    pub(crate) fn settle(&self, omega: &Omega, current: [f64; 2]) -> [f64; 2] {
+        let p = current.map(|i| i.abs() * self.scale + self.leak);
+        let w = omega.up_to_max(p.map(|p| self.offset + p));
+        from_fn(|i| THERMAL * (p[i] - w[i]).copysign(current[i]))
+    }
+
     /// Advances left and right `voltage` one step with `current` flowing in.
     #[inline(always)]
     pub(crate) fn tick(&self, omega: &Omega, voltage: &mut [f64; 2], current: [f64; 2]) {
@@ -149,6 +198,8 @@ mod tests {
             let [w, _] = omega.get([x, 0.0]);
             assert!((w + w.ln() - x).abs() < 1e-3, "{x}");
             assert!((w - solve(x)).abs() < 5e-5, "{x}");
+            let [_, same] = omega.wide(Wide::new([0.0, x])).get();
+            assert!((w - same).abs() < 1e-12, "{x}");
         }
     }
 

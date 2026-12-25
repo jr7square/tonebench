@@ -58,6 +58,14 @@ so it runs twice, once per side, while the sides differ. The second one pauses a
 two seconds of identical sides and warms up unheard before it returns. Its Stereo
 switch averages the sides into one amp instead, which halves the processor time.
 
+## Classic circuits
+
+Eight pedals in `tonebench-dsp/src/classic` follow the circuits of well-known
+ones. Each solves its published schematic, cited in its module. Tests compare it
+with a simulation of that whole schematic, `circuit.rs`, which is slow and simple:
+response within 1 dB from 80 Hz to 6 kHz, strong harmonics within 2 dB, aliases
+below -60 dB. None has been compared with a real pedal. Names and looks are ours.
+
 ## Tempo and tuner
 
 Presets store a tempo and the note length of every control that follows it. A

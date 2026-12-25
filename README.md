@@ -10,7 +10,8 @@ captures and cabinet impulse responses.
 or voiced by ear yet, nothing has been released, and presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
-- Fourteen effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
+- Twenty-two effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
+- Eight of them follow the circuits of well-known pedals, checked against simulated schematics; the names and looks are ours
 - Stereo throughout: stereo chorus, echo and reverb stay wide even through an amp
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
 - Six ready-made rigs with amp captures and cabinets to start from

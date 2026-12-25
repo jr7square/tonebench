@@ -32,8 +32,9 @@ macro_rules! designs {
 }
 
 designs!(
-    chorus, compressor, delay, distortion, eq, flanger, fuzz, gain, gate, overdrive, phaser,
-    reverb, tremolo, wah,
+    chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain, gate, halcyon,
+    honeycomb, keystone, mammoth, monolith, orrery, overdrive, phaser, reverb, summit, tremolo,
+    wah,
 );
 
 /// Puts a knob at every place. Returns nothing unless the effect has exactly

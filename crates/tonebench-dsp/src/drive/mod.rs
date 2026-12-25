@@ -16,13 +16,13 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
 
 /// Volts at the pedal's input for a full-scale sample. A hot pickup peaks near
 /// 1 V, and players set their interface so that this reads about -10 dB.
-const VOLTS: f32 = 3.0;
+pub(crate) const VOLTS: f32 = 3.0;
 
 /// Blocks DC and rumble below the guitar's range at the output.
 const DC_BLOCK_HZ: f32 = 12.0;
 
 /// An unmarked 0 to 10 knob.
-const fn knob(id: &'static str, name: &'static str, default: f32) -> ParamSpec {
+pub(crate) const fn knob(id: &'static str, name: &'static str, default: f32) -> ParamSpec {
     ParamSpec {
         id,
         name,

@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
     Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use tonebench_dsp::Descriptor;
+use tonebench_dsp::{Descriptor, classic};
 use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
@@ -342,7 +342,17 @@ impl Shell {
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
+                let mut in_classics = false;
                 for effect in matches {
+                    if classic::about(effect.id).is_some() && !in_classics {
+                        in_classics = true;
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.0);
+                            ui.weak("Classic circuits");
+                        });
+                        ui.add_space(2.0);
+                    }
                     let row = gear_row(ui, effect, adding);
                     if row.clicked() {
                         chosen = Some(effect);
@@ -382,18 +392,22 @@ impl Shell {
     }
 }
 
-/// Effects that are `wanted` and whose names contain every word of `search`, by
-/// name.
+/// Effects that are `wanted` and whose names or kinds contain every word of
+/// `search`, by name, with the classics last.
 fn matching(search: &str, wanted: impl Fn(&Descriptor) -> bool) -> Vec<&'static Descriptor> {
     let search = search.to_lowercase();
     let mut found: Vec<_> = effects::all()
         .filter(|effect| wanted(effect))
         .filter(|effect| {
-            let name = effect.name.to_lowercase();
-            search.split_whitespace().all(|word| name.contains(word))
+            let about = classic::about(effect.id).unwrap_or_default();
+            let text = format!("{} {about}", effect.name).to_lowercase();
+            search.split_whitespace().all(|word| text.contains(word))
         })
         .collect();
-    found.sort_by_key(|effect| effect.name.to_lowercase());
+    found.sort_by_key(|effect| {
+        let is_classic = classic::about(effect.id).is_some();
+        (is_classic, effect.name.to_lowercase())
+    });
     found
 }
 
@@ -448,12 +462,13 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     super::pictures::paint(ui.painter(), picture, effect);
     let left = rect.left() + 106.0;
     let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
-    let controls = match (effects::file_need(effect), effect.params.len()) {
+    let count = match (effects::file_need(effect), effect.params.len()) {
         _ if effect.id == SPLIT.id => "Two paths side by side".to_owned(),
         (Some(need), _) => format!("Plays a .{} file", need.extension),
         (None, 1) => "1 control".to_owned(),
         (None, count) => format!("{count} controls"),
     };
+    let about = classic::about(effect.id).map_or(count, str::to_owned);
     let middle = rect.center().y;
     painter.text(
         pos2(left, middle - 1.0),
@@ -465,7 +480,7 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     painter.text(
         pos2(left, middle + 2.0),
         Align2::LEFT_TOP,
-        controls,
+        about,
         style::regular(11.5),
         style::MUTED,
     );
@@ -489,6 +504,8 @@ mod tests {
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
+        // Classics are found by what they are, after the plain effect.
+        assert_eq!(names("fuzz"), ["fuzz", "honeycomb", "mammoth"]);
         assert_eq!(names("").len(), effects::all().count());
         assert!(names("split").contains(&SPLIT.id));
         assert!(matching("parametric", |effect| effect.id != "eq").is_empty());
