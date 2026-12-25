@@ -255,7 +255,6 @@ fn it_rests_when_nothing_can_be_heard() {
 
 /// Through the engine, as with live audio.
 #[test]
-#[ignore = "the engine cannot mute or pass on its input yet"]
 fn the_engine_is_heard_by_the_tuner_and_not_by_the_player() {
     let mut harness = tuner();
     let (controller, mut processor) = effects::engine(48_000.0, 64);
