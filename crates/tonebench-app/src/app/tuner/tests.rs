@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::app::{
     audio::State,
     chrome::BAR_HEIGHT,
-    document::Popup,
+    document::{Leave, Popup},
     effects,
     offscreen::{Harness, Tone},
     tests::{click, command, drag, find, harness, key, press, release},
@@ -297,6 +297,24 @@ fn the_tempo_can_be_typed_while_tuning() {
 }
 
 #[test]
+fn presets_and_tapping_work_while_tuning() {
+    let mut harness = tuner();
+    for _ in 0..3 {
+        harness.press(Modifiers::NONE, Key::B);
+        for _ in 0..72 {
+            harness.frame();
+        }
+    }
+    assert!(harness.shell.tempo.is_tapping());
+    key(&mut harness, Key::P);
+    // Without a library, it asks what to do with the changed preset first.
+    let popup = &harness.shell.popup;
+    assert!(matches!(popup, Some(Popup::Unsaved(Leave::Open))));
+    assert!(harness.shell.tuner.is_some());
+    assert!(harness.shell.session.is_muted());
+}
+
+#[test]
 fn asking_for_gear_leads_back_to_the_board() {
     let mut harness = tuner();
     click(&mut harness, "Add gear");
@@ -305,8 +323,8 @@ fn asking_for_gear_leads_back_to_the_board() {
 }
 
 #[test]
-fn nothing_in_the_top_bar_covers_the_tuner_button() {
-    for width in [760, 899, 900, 1100, 1360] {
+fn everything_in_the_top_bar_has_room() {
+    for width in (760..1400).step_by(20) {
         for live in [false, true] {
             let mut harness = Harness::new([width, 700], 1.0);
             harness.settle().unwrap();
@@ -319,19 +337,21 @@ fn nothing_in_the_top_bar_covers_the_tuner_button() {
                 .filter(|(_, place)| place.y1 <= f64::from(BAR_HEIGHT))
                 .collect();
             places.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
-            println!("BAR {width} {live}");
             for pair in places.windows(2) {
-                let gap = pair[1].1.x0 - pair[0].1.x1;
-                if gap < 0.0 {
-                    println!("  {:?} covers {:?} by {gap}", pair[0].0, pair[1].0);
-                }
+                let [(left, a), (right, b)] = pair else {
+                    unreachable!()
+                };
+                assert!(a.x1 <= b.x0, "{left} covers {right} at {width}, {live}");
             }
-            let button = places
-                .iter()
-                .find(|(label, _)| *label == "Tuner")
-                .unwrap()
-                .1;
-            assert!(button.x1 <= f64::from(width));
+            let place = |label| places.iter().find(|place| place.0 == label).unwrap().1;
+            assert!(
+                place("Untitled").width() > 90.0,
+                "{:?} at {width}, {live}",
+                place("Untitled")
+            );
+            assert!(place("Keyboard shortcuts").x1 <= f64::from(width));
+            click(&mut harness, "Tuner");
+            assert!(harness.shell.tuner.is_some());
         }
     }
 }

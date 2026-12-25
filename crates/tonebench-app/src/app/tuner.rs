@@ -463,7 +463,7 @@ impl Shell {
         let pixels = ctx.pixels_per_point();
         tuner.compose(clear.center() - area.center(), scale, pixels);
         let size = [area.width(), area.height()].map(|side| (side * pixels).round() as u32);
-        let shape = stage::paint(area, &tuner.scene, size);
+        let shape = stage::paint(&ctx, area, &tuner.scene, size);
         ui.painter().set(picture, shape);
         let (status, power) = (tuner.status(&self.audio.state, now), tuner.power);
 

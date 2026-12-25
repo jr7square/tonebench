@@ -97,7 +97,7 @@ impl Pedal {
     /// A pedal that is not in the chain, with its knobs in the middle.
     pub fn sample(face: &'static Face) -> Self {
         let params = face.parts.iter().map(|part| match part.kind {
-            PartKind::Knob { param, .. } => param + 1,
+            PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => param + 1,
             _ => 0,
         });
         let mut pedal = Self::new(&BlockView {

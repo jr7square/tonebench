@@ -1,8 +1,9 @@
 use glam::{Vec2, Vec3};
 use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper, effects, find_effect};
+use tonebench_engine::{SPLIT, Side};
 
 use super::builder::text_width;
-use super::{build, face};
+use super::{build, face, lane_color, merge_face};
 use crate::scene::{Face, Finish, Part, PartKind};
 
 const IDS: [&str; 18] = [
@@ -74,7 +75,7 @@ fn check_all(check: impl Fn(&Face, &Descriptor, &str)) {
         "High Cut",
     ];
     let short = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
-    for effect in effects() {
+    for effect in effects().chain(&tonebench_captures::EFFECTS) {
         check(face(effect), effect, effect.id);
     }
     for id in IDS {
@@ -88,11 +89,19 @@ fn check_all(check: impl Fn(&Face, &Descriptor, &str)) {
     }
 }
 
+/// All of [`check_all`] and the two boxes of a split.
+fn check_everything(check: impl Fn(&Face, &str)) {
+    check(face(&SPLIT), "splitter");
+    check(merge_face(), "merger");
+    check_all(|face, _, context| check(face, context));
+}
+
 /// Half the size of the area a control or label occupies, and whether it is
 /// round. Panels have none.
 fn footprint(part: &Part) -> Option<(Vec2, bool)> {
     match &part.kind {
         PartKind::Knob { radius, .. } => Some((Vec2::splat(*radius), true)),
+        PartKind::Toggle { radius, .. } => Some((Vec2::splat(*radius), true)),
         // Including the nut and the bezel.
         PartKind::Footswitch { radius } => Some((Vec2::splat(radius * 1.45), true)),
         PartKind::Led { radius, .. } => Some((Vec2::splat(radius + 0.8), true)),
@@ -105,7 +114,8 @@ fn footprint(part: &Part) -> Option<(Vec2, bool)> {
         )),
         // Printing and inlays are flush; panels are not.
         PartKind::Plate { size, height, .. } if *height == 0.0 => Some((*size / 2.0, false)),
-        PartKind::Plate { .. } | PartKind::Jack { .. } => None,
+        // Traces run below the controls they lead to.
+        PartKind::Plate { .. } | PartKind::Trace { .. } | PartKind::Jack { .. } => None,
     }
 }
 
@@ -157,7 +167,7 @@ fn has_every_control_exactly_once() {
             .parts
             .iter()
             .filter_map(|part| match part.kind {
-                PartKind::Knob { param, .. } => Some(param),
+                PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => Some(param),
                 _ => None,
             })
             .collect();
@@ -184,7 +194,7 @@ fn jacks_line_up_across_the_board() {
 
 #[test]
 fn nothing_overlaps_or_leaves_the_enclosure() {
-    check_all(|face, _, context| {
+    check_everything(|face, context| {
         for (i, part) in face.parts.iter().enumerate() {
             if let PartKind::Plate { size, .. } = part.kind {
                 let reach = part.center.abs() + size / 2.0;
@@ -209,11 +219,11 @@ fn nothing_overlaps_or_leaves_the_enclosure() {
 
 #[test]
 fn fingers_fit_between_knobs() {
-    check_all(|face, _, context| {
+    check_everything(|face, context| {
         let knobs: Vec<_> = face
             .parts
             .iter()
-            .filter(|part| matches!(part.kind, PartKind::Knob { .. }))
+            .filter(|part| matches!(part.kind, PartKind::Knob { .. } | PartKind::Toggle { .. }))
             .collect();
         for (i, a) in knobs.iter().enumerate() {
             for b in &knobs[i + 1..] {
@@ -227,7 +237,7 @@ fn fingers_fit_between_knobs() {
 
 #[test]
 fn labels_are_readable() {
-    check_all(|face, _, context| {
+    check_everything(|face, context| {
         for (i, part) in face.parts.iter().enumerate() {
             let PartKind::Label { ink, text, .. } = &part.kind else {
                 continue;
@@ -287,4 +297,108 @@ fn designs_are_stable_and_distinct() {
             assert_ne!(finish(a), finish(b), "{a} and {b}");
         }
     }
+}
+
+/// Jacks on one side, top to bottom.
+fn jacks(face: &Face, wanted: bool) -> Vec<Vec2> {
+    let mut found: Vec<_> = face
+        .parts
+        .iter()
+        .filter(|part| matches!(part.kind, PartKind::Jack { output } if output == wanted))
+        .map(|part| part.center)
+        .collect();
+    found.sort_by(|a, b| a.y.total_cmp(&b.y));
+    found
+}
+
+#[test]
+fn split_boxes_mirror_each_other() {
+    let (splitter, merger) = (face(&SPLIT), merge_face());
+    let edge = |face: &Face| face.size.x / 2.0;
+    assert_eq!(jacks(splitter, false), [Vec2::new(-edge(splitter), 0.0)]);
+    assert_eq!(jacks(merger, true), [Vec2::new(edge(merger), 0.0)]);
+    let [outputs, inputs] = [jacks(splitter, true), jacks(merger, false)];
+    assert_eq!((outputs.len(), inputs.len()), (2, 2));
+    for (output, input) in outputs.iter().zip(&inputs) {
+        assert_eq!((output.x, input.x), (edge(splitter), -edge(merger)));
+        assert_eq!(output.y, input.y);
+    }
+    // Plugs and fingers need room between the lanes.
+    assert!(inputs[1].y - inputs[0].y >= 40.0);
+}
+
+#[test]
+fn only_the_merger_has_the_controls_of_a_split() {
+    let controls = |face: &Face| {
+        let mut knobs = Vec::new();
+        let mut toggles = Vec::new();
+        let (mut switches, mut lamps) = (0, 0);
+        for part in &face.parts {
+            match part.kind {
+                PartKind::Knob { param, .. } => knobs.push(SPLIT.params[param].id),
+                PartKind::Toggle { param, .. } => toggles.push(SPLIT.params[param].id),
+                PartKind::Footswitch { .. } => switches += 1,
+                PartKind::Led { .. } => lamps += 1,
+                _ => {}
+            }
+        }
+        knobs.sort_unstable();
+        (knobs, toggles, switches, lamps)
+    };
+    assert_eq!(controls(face(&SPLIT)), (vec![], vec![], 0, 0));
+    let knobs = vec!["level_a", "level_b", "pan_a", "pan_b"];
+    assert_eq!(controls(merge_face()), (knobs, vec!["invert_b"], 1, 1));
+}
+
+#[test]
+fn each_lane_is_drawn_from_its_jack_through_its_controls() {
+    let merger = merge_face();
+    let lanes = |face: &'static Face, output| {
+        let jacks = jacks(face, output);
+        [Side::A, Side::B].map(|side| {
+            let trace = face.parts.iter().find_map(|part| match &part.kind {
+                PartKind::Trace { points, color, .. } if *color == lane_color(side) => {
+                    Some(points.iter().map(|p| part.center + *p).collect::<Vec<_>>())
+                }
+                _ => None,
+            });
+            let trace = trace.expect("a line in the lane's colour");
+            assert_eq!(trace[0], jacks[side as usize]);
+            trace
+        })
+    };
+    for [a, b] in [lanes(face(&SPLIT), true), lanes(merger, false)] {
+        assert_eq!(a.last(), b.last());
+    }
+    let through = lanes(merger, false);
+    for part in &merger.parts {
+        let (PartKind::Knob { param, .. } | PartKind::Toggle { param, .. }) = part.kind else {
+            continue;
+        };
+        let lane = usize::from(SPLIT.params[param].id.ends_with("_b"));
+        // The first piece of the line is the straight one.
+        let [from, to, ..] = through[lane][..] else {
+            panic!("too short");
+        };
+        assert!(from.x < part.center.x && part.center.x < to.x, "{part:?}");
+        assert_eq!(part.center.y, from.y);
+    }
+}
+
+#[test]
+fn only_real_switches_are_toggles() {
+    let toggles = |face: &Face| -> Vec<usize> {
+        let param = |part: &Part| match part.kind {
+            PartKind::Toggle { param, .. } => Some(param),
+            _ => None,
+        };
+        face.parts.iter().filter_map(param).collect()
+    };
+    let nam = &tonebench_captures::EFFECTS[0];
+    let names: Vec<_> = toggles(face(nam))
+        .iter()
+        .map(|i| nam.params[*i].id)
+        .collect();
+    assert_eq!(names, ["normalize"]);
+    assert!(effects().all(|effect| toggles(face(effect)).is_empty()));
 }

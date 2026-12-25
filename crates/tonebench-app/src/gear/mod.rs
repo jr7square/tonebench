@@ -11,6 +11,7 @@ mod eq;
 mod glyph;
 mod large;
 mod pedal;
+mod split;
 #[cfg(test)]
 mod tests;
 pub mod tuner;
@@ -18,7 +19,9 @@ pub mod tuner;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
-use tonebench_dsp::Descriptor;
+use glam::Vec3;
+use tonebench_dsp::{Descriptor, ParamSpec};
+use tonebench_engine::Side;
 
 use crate::scene::Face;
 
@@ -40,6 +43,7 @@ fn build(effect: &Descriptor) -> Face {
         "eq" => eq::face(effect).unwrap_or_else(|| pedal::face(effect)),
         "nam" => large::amp(effect),
         "cab" => large::cabinet(effect),
+        "split" => split::splitter(),
         _ => pedal::face(effect),
     }
 }
@@ -49,5 +53,20 @@ fn build(effect: &Descriptor) -> Face {
 /// jacks on one side, the upper one is lane A.
 #[must_use]
 pub fn merge_face() -> &'static Face {
-    face(&tonebench_engine::SPLIT)
+    static FACE: LazyLock<Face> = LazyLock::new(|| split::merger(&tonebench_engine::SPLIT));
+    &FACE
+}
+
+/// Colour that stands for a lane of a split.
+#[must_use]
+pub fn lane_color(side: Side) -> Vec3 {
+    design::rgb(match side {
+        Side::A => 0x00A8_3C0A,
+        Side::B => 0x001B_5FA6,
+    })
+}
+
+/// Whether a parameter only knows off and on, which a range cannot tell.
+fn is_switch(spec: &ParamSpec) -> bool {
+    matches!(spec.id, "invert_b" | "normalize")
 }

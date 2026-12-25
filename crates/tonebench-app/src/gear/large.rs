@@ -7,7 +7,7 @@ use tonebench_dsp::Descriptor;
 
 use super::builder::{Builder, LABEL_OFFSET, Name, cell_width, text_width};
 use super::design::rgb;
-use super::glyph;
+use super::{glyph, is_switch};
 use crate::scene::{Face, Finish, KnobStyle};
 
 const TEAL: u32 = 0x1C4347;
@@ -93,7 +93,11 @@ fn face(effect: &Descriptor, smallest: Vec2, speakers: bool) -> Face {
     for (param, text) in labels.iter().enumerate() {
         let x = (param as f32 - (labels.len() - 1) as f32 / 2.0) * pitch;
         let name = Name { param, text };
-        builder.knob(x, knob_y, radius, KnobStyle::Bakelite, name, ink);
+        if is_switch(&effect.params[param]) {
+            builder.toggle(x, knob_y, name, ink);
+        } else {
+            builder.knob(x, knob_y, radius, KnobStyle::Bakelite, name, ink);
+        }
     }
     let end_x = (panel.x - PANEL_END) / 2.0;
     builder.led(-end_x, panel_y, 3.2, rgb(0xFF7A1F));

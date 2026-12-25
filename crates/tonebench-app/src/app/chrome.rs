@@ -8,7 +8,9 @@ use tonebench_dsp::Descriptor;
 use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
-    Shell, effects,
+    Shell,
+    audio::State,
+    effects,
     keys::{Command, shortcut},
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
@@ -19,6 +21,10 @@ use crate::{
 
 /// Below this width, the top bar leaves out what can be reached otherwise.
 const NARROW: f32 = 900.0;
+/// Below this width, it also leaves out what has a key.
+const TIGHT: f32 = 700.0;
+/// Width that the levels of live audio take from the rest.
+const LEVELS: f32 = 190.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 272.0;
@@ -102,7 +108,9 @@ impl Shell {
             };
             let bar = ui.max_rect();
             // The name matters more than a second way to the same thing.
-            let narrow = bar.width() < NARROW;
+            let live = self.audio.state == State::Live;
+            let room = bar.width() - if live { LEVELS } else { 0.0 };
+            let (narrow, tight) = (room < NARROW, room < TIGHT);
             ui.horizontal_centered(|ui| {
                 let plain = |key| shortcut(Modifiers::NONE, key);
                 let main = |key| shortcut(Modifiers::COMMAND, key);
@@ -115,29 +123,29 @@ impl Shell {
                     Command::Gear,
                 );
                 divider(ui);
-                button(
-                    ui,
-                    Icon::Page,
-                    "New preset",
-                    main(Key::N),
-                    true,
-                    Command::New,
-                );
+                if !tight {
+                    let keys = main(Key::N);
+                    button(ui, Icon::Page, "New preset", keys, true, Command::New);
+                }
                 if !narrow {
                     let keys = plain(Key::P);
                     button(ui, Icon::Folder, "Presets", keys, true, Command::Presets);
                 }
-                button(ui, Icon::Save, "Save", main(Key::S), true, Command::Save);
+                if !tight {
+                    button(ui, Icon::Save, "Save", main(Key::S), true, Command::Save);
+                }
                 if !narrow {
                     let keys = shortcut(command_shift, Key::S);
                     button(ui, Icon::SaveAs, "Save as", keys, true, Command::SaveAs);
                 }
-                divider(ui);
-                let (undo, redo) = (self.session.can_undo(), self.session.can_redo());
-                button(ui, Icon::Undo, "Undo", main(Key::Z), undo, Command::Undo);
-                let keys = shortcut(command_shift, Key::Z);
-                button(ui, Icon::Redo, "Redo", keys, redo, Command::Redo);
-                divider(ui);
+                if !tight {
+                    divider(ui);
+                    let (undo, redo) = (self.session.can_undo(), self.session.can_redo());
+                    button(ui, Icon::Undo, "Undo", main(Key::Z), undo, Command::Undo);
+                    let keys = shortcut(command_shift, Key::Z);
+                    button(ui, Icon::Redo, "Redo", keys, redo, Command::Redo);
+                    divider(ui);
+                }
                 self.tempo_controls(ui, &plain(Key::B));
                 let left = ui.cursor().left();
 
@@ -178,10 +186,12 @@ impl Shell {
     }
 
     /// The name, in the middle of the window if there is room, between buttons
-    /// for the neighbouring presets. Opens the library.
+    /// for the neighbouring presets if they fit. Opens the library.
     fn preset_name(&self, ui: &mut Ui, middle: f32, free: Rect) -> Option<Command> {
         const GAP: f32 = 10.0;
         const STEP: f32 = 34.0;
+        let steps = free.width() >= 220.0;
+        let side = if steps { STEP } else { 0.0 };
         let modified = self.session.is_modified();
         let state = match modified {
             true if free.width() < 300.0 => "\u{2022}",
@@ -197,13 +207,13 @@ impl Shell {
             style::strong(15.0),
             style::TEXT,
         );
-        let room = free.width() - extra - 2.0 * STEP;
+        let room = free.width() - extra - 2.0 * side;
         job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
         let name = painter.layout_job(job);
         let width = name.size().x + extra;
         let left = (middle - width / 2.0)
-            .min(free.right() - STEP - width)
-            .max(free.left() + STEP);
+            .min(free.right() - side - width)
+            .max(free.left() + side);
         let rect =
             Rect::from_center_size(pos2(left + width / 2.0, free.center().y), vec2(width, STEP));
         let response = ui.interact(rect, ui.scope_id().with("name"), Sense::click());
@@ -229,6 +239,9 @@ impl Shell {
         let keys = shortcut(Modifiers::NONE, Key::P);
         let response = response.on_hover_ui(|ui| style::hint(ui, "Presets", &keys));
         let mut command = response.clicked().then_some(Command::Presets);
+        if !steps {
+            return command;
+        }
         for (icon, label, key, step, x) in [
             (
                 Icon::Left,
@@ -492,6 +505,20 @@ pub fn thumbnail(painter: &egui::Painter, rect: Rect, face: &Face) {
                 painter.circle_filled(center, radius, cap);
                 let line = [center, center - vec2(0.0, radius * 0.9)];
                 painter.line_segment(line, Stroke::new(1.0, mark));
+            }
+            PartKind::Toggle { radius, .. } => {
+                painter.circle_filled(center, radius * 0.6 * scale, Color32::from_gray(120));
+                let tip = center - vec2(0.0, radius * 0.7 * scale);
+                painter.circle_filled(tip, radius * 0.3 * scale, Color32::from_gray(225));
+            }
+            PartKind::Trace {
+                points,
+                width,
+                color,
+            } => {
+                let line = points.iter().map(|point| at(part.center + *point));
+                let stroke = Stroke::new((width * scale).max(1.0), linear(*color));
+                painter.line(line.collect(), stroke);
             }
             PartKind::Footswitch { radius } => {
                 painter.circle_filled(center, radius * scale, Color32::from_gray(184));

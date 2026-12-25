@@ -1,9 +1,10 @@
 //! Finds which part of the picture changed since the last frame.
 //!
-//! Turning a knob then costs a few percent of redrawing the whole board, which
-//! is what keeps integrated graphics fast enough.
+//! Turning a knob then costs a few percent of redrawing the whole board, and
+//! scrolling only what comes into view, which is what keeps integrated graphics
+//! fast enough.
 
-use glam::{Vec2, Vec3};
+use glam::{IVec2, Vec2, Vec3};
 
 use super::build::{JACK_REACH, cable_bounds, item_bounds};
 use crate::scene::{Cable, Item, PartKind, Scene};
@@ -11,16 +12,46 @@ use crate::scene::{Cable, Item, PartKind, Scene};
 /// What to redraw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Change {
-    Nothing,
     Everything,
-    /// Low and high corners on the board.
-    Area([Vec2; 2]),
+    /// The picture moved by whole pixels, and something may have changed between
+    /// the given low and high corners on the board.
+    Part {
+        shift: IVec2,
+        area: Option<[Vec2; 2]>,
+    },
+}
+
+/// How the board is mapped to the pixels of a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Mapping {
+    /// Position on the board in the middle of the picture.
+    pub center: Vec2,
+    /// Pixels per millimetre.
+    pub scale: f32,
+    pub size: [u32; 2],
+}
+
+impl Mapping {
+    pub fn middle(&self) -> Vec2 {
+        Vec2::new(self.size[0] as f32, self.size[1] as f32) / 2.0
+    }
+
+    /// Moves the board by less than a pixel so that its origin is on the corner
+    /// of one. Any two such mappings of the same scale are whole pixels apart.
+    fn snapped(self) -> Self {
+        let origin = (self.middle() - self.center * self.scale).round();
+        Self {
+            center: (self.middle() - origin) / self.scale,
+            ..self
+        }
+    }
 }
 
 /// The last frame.
 #[derive(Default)]
 pub(super) struct History {
     scene: Option<Scene>,
+    mapping: Mapping,
 }
 
 impl History {
@@ -29,35 +60,43 @@ impl History {
         self.scene = None;
     }
 
-    /// Compares `scene` with the last one and remembers it.
-    pub fn update(&mut self, scene: &Scene) -> Change {
+    /// Compares `scene` with the last one and remembers it. Returns the mapping
+    /// to draw it with, which differs from `wanted` by a fraction of a pixel
+    /// unless the board is `zooming`, when whole pixels would look unsteady.
+    pub fn update(&mut self, scene: &Scene, wanted: Mapping, zooming: bool) -> (Change, Mapping) {
+        let before = self.mapping;
+        self.mapping = if zooming { wanted } else { wanted.snapped() };
         let Some(last) = &mut self.scene else {
             self.scene = Some(scene.clone());
-            return Change::Everything;
+            return (Change::Everything, self.mapping);
         };
-        let change = if same_view(last, scene) {
-            compare(last, scene)
+        let shift = (before.center - self.mapping.center) * wanted.scale;
+        let same =
+            before.size == wanted.size && before.scale == wanted.scale && same_light(last, scene);
+        let change = if same && shift.distance(shift.round()) < 0.02 {
+            Change::Part {
+                shift: shift.round().as_ivec2(),
+                area: compare(last, scene),
+            }
         } else {
             Change::Everything
         };
         // Reuses the buffers of the last frame.
-        last.camera = scene.camera;
         last.light = scene.light;
         last.items.clone_from(&scene.items);
         last.cables.clone_from(&scene.cables);
-        change
+        (change, self.mapping)
     }
 }
 
-fn same_view(a: &Scene, b: &Scene) -> bool {
-    a.camera.center == b.camera.center
-        && a.camera.pixels_per_mm == b.camera.pixels_per_mm
-        && a.light.direction == b.light.direction
+fn same_light(a: &Scene, b: &Scene) -> bool {
+    a.light.direction == b.light.direction
         && a.light.color == b.light.color
         && a.light.ambient == b.light.ambient
 }
 
-fn compare(old: &Scene, new: &Scene) -> Change {
+/// Board area outside which two scenes look the same.
+fn compare(old: &Scene, new: &Scene) -> Option<[Vec2; 2]> {
     let light = new.light.direction;
     let mut area: Option<[Vec2; 2]> = None;
     let mut add = |[low, high]: [Vec2; 2]| {
@@ -100,7 +139,7 @@ fn compare(old: &Scene, new: &Scene) -> Change {
             }
         }
     }
-    area.map_or(Change::Nothing, Change::Area)
+    area
 }
 
 fn plugged(cable: &Cable, item: &Item) -> bool {

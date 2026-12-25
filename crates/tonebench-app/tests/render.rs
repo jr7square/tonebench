@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use eframe::wgpu;
 use glam::{Vec2, Vec3};
 use tonebench_app::{
+    gear,
     render::{Quality, Renderer},
     scene::{Cable, Controls, Face, Finish, Item, KnobStyle, Part, PartKind, Pose, Scene},
 };
@@ -122,6 +123,13 @@ impl Picture {
     fn difference(&self, other: &Self) -> u8 {
         let pairs = self.0.iter().zip(&other.0);
         pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0)
+    }
+
+    /// How many pixels differ by more than rounding.
+    fn pixels_different(&self, other: &Self) -> usize {
+        let pairs = self.0.chunks(4).zip(other.0.chunks(4));
+        let differ = |(a, b): &(&[u8], &[u8])| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 1);
+        pairs.filter(differ).count()
     }
 }
 
@@ -244,7 +252,7 @@ fn drawing_only_what_changed_looks_like_drawing_everything() {
     let mut renderer = gpu.renderer(LINEAR);
     let mut scene = scene();
     let mut last = gpu.draw(&mut renderer, LINEAR, &scene);
-    let changes: [(&str, Change); 9] = [
+    let changes: [(&str, Change); 12] = [
         ("knob", |s| s.items[0].controls.knobs[0] = 0.9),
         ("switch and lamp", |s| {
             s.items[1].controls.led = 1.0;
@@ -258,6 +266,12 @@ fn drawing_only_what_changed_looks_like_drawing_everything() {
         ("move", |s| s.items[1].pose.center += Vec2::new(-30.0, 12.0)),
         ("fade", |s| s.items[1].pose.opacity = 0.5),
         ("cable", |s| s.cables[0].points[1].y += 20.0),
+        ("scroll", |s| s.camera.center += Vec2::new(3.3, -7.7)),
+        ("scroll far", |s| s.camera.center.y += 100.0),
+        ("scroll while moving", |s| {
+            s.camera.center.y -= 92.4;
+            s.items[1].pose.center.x += 9.0;
+        }),
         ("add", |s| s.items.insert(0, pedal(0.0))),
         ("remove", |s| {
             s.items.truncate(1);
@@ -268,8 +282,15 @@ fn drawing_only_what_changed_looks_like_drawing_everything() {
         change(&mut scene);
         let partial = gpu.draw(&mut renderer, LINEAR, &scene);
         let whole = gpu.draw(&mut gpu.renderer(LINEAR), LINEAR, &scene);
-        let difference = partial.difference(&whole);
-        assert!(difference <= 1, "{name}: off by {difference}");
+        if name.starts_with("scroll") {
+            // A moved picture was rounded for its old place, which can tip a
+            // pixel on a sharp edge the other way.
+            let pixels = partial.pixels_different(&whole);
+            assert!(pixels <= 10, "{name}: {pixels} pixels differ");
+        } else {
+            let difference = partial.difference(&whole);
+            assert!(difference <= 1, "{name}: off by {difference}");
+        }
         assert!(partial.difference(&last) > 20, "{name} changed nothing");
         last = partial;
     }
@@ -289,4 +310,138 @@ fn every_quality_and_an_empty_viewport_work() {
     }
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     renderer.prepare(&gpu.device, &gpu.queue, &mut encoder, &scene(), [0, 100]);
+}
+
+/// Relative luminance in WCAG 2, plus its constant for stray light.
+fn luminance(color: Vec3) -> f32 {
+    let linear = (color / 255.0).to_array().map(|c| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    Vec3::from_array(linear).dot(Vec3::new(0.2126, 0.7152, 0.0722)) + 0.05
+}
+
+/// Contrast between the ink of a label and what surrounds it. `bare` is the
+/// same picture without lettering.
+/// The label is in the middle and at most `reach` letters are looked at.
+fn drawn_contrast(picture: &Picture, bare: &Picture, reach: usize, cap_height: f32) -> f32 {
+    let reach = Vec2::new(0.45 * reach as f32, 0.6) * cap_height * ZOOM;
+    let middle = Vec2::new(SIZE[0] as f32, SIZE[1] as f32) / 2.0;
+    let (low, high) = ((middle - reach).as_ivec2(), (middle + reach).as_ivec2());
+    let pixel = |of: &Picture, x: i32, y: i32| {
+        let i = (y as usize * SIZE[0] as usize + x as usize) * 4;
+        luminance(Vec3::from_array([0, 1, 2].map(|c| f32::from(of.0[i + c]))))
+    };
+    let mut pairs = Vec::new();
+    for y in low.y..=high.y {
+        for x in low.x..=high.x {
+            pairs.push((pixel(picture, x, y), pixel(bare, x, y)));
+        }
+    }
+    // Pixels completely covered by ink changed the most.
+    pairs.sort_by(|a, b| {
+        let change = |p: &(f32, f32)| (p.0 / p.1).ln().abs();
+        change(b).total_cmp(&change(a))
+    });
+    let covered = (pairs.len() / 25).max(4);
+    let ink = pairs[..covered].iter().map(|p| p.0).sum::<f32>() / covered as f32;
+    let around = pairs.iter().map(|p| p.1).sum::<f32>() / pairs.len() as f32;
+    ink.max(around) / ink.min(around)
+}
+
+#[test]
+fn lettering_is_readable_as_drawn() {
+    let Some(gpu) = Gpu::new() else { return };
+    for quality in [Quality::Medium, Quality::High] {
+        let mut renderer = gpu.renderer(LINEAR);
+        renderer.set_quality(quality);
+        check_lettering(&gpu, &mut renderer);
+    }
+}
+
+fn check_lettering(gpu: &Gpu, renderer: &mut Renderer) {
+    let split = [gear::face(&tonebench_engine::SPLIT), gear::merge_face()];
+    let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
+    let faces = split.into_iter().chain(effects.map(gear::face));
+    for face in faces {
+        let mut bare = face.clone();
+        bare.parts
+            .retain(|part| !matches!(part.kind, PartKind::Label { .. }));
+        let bare: &'static Face = Box::leak(Box::new(bare));
+        // Large gear does not fit the picture at once.
+        for part in &face.parts {
+            let PartKind::Label {
+                text, cap_height, ..
+            } = &part.kind
+            else {
+                continue;
+            };
+            let [picture, empty] = [face, bare].map(|face| {
+                let mut item = pedal(0.0);
+                item.face = face;
+                item.controls.knobs = vec![0.5; 16];
+                let mut scene = Scene {
+                    items: vec![item],
+                    ..Scene::default()
+                };
+                scene.camera.pixels_per_mm = ZOOM;
+                scene.camera.center = part.center;
+                gpu.draw(renderer, LINEAR, &scene)
+            });
+            let contrast = drawn_contrast(&picture, &empty, text.len().min(4), *cap_height);
+            assert!(contrast >= 4.5, "{text} on {:?}: {contrast}", face.finish);
+        }
+    }
+}
+
+#[test]
+fn a_zoomed_board_is_finished_once_it_rests() {
+    let Some(gpu) = Gpu::new() else { return };
+    let mut renderer = gpu.renderer(LINEAR);
+    let mut scene = scene();
+    gpu.draw(&mut renderer, LINEAR, &scene);
+    assert!(!renderer.is_draft());
+    scene.camera.pixels_per_mm *= 0.93;
+    scene.camera.center.x += 0.37;
+    gpu.draw(&mut renderer, LINEAR, &scene);
+    assert!(renderer.is_draft());
+    let rested = gpu.draw(&mut renderer, LINEAR, &scene);
+    assert!(!renderer.is_draft());
+    let fresh = gpu.draw(&mut gpu.renderer(LINEAR), LINEAR, &scene);
+    assert!(rested.difference(&fresh) <= 1);
+}
+
+#[test]
+fn a_lever_points_where_its_parameter_is() {
+    let Some(gpu) = Gpu::new() else { return };
+    let mut renderer = gpu.renderer(LINEAR);
+    let face = gear::merge_face();
+    let (center, param, radius) = face
+        .parts
+        .iter()
+        .find_map(|part| match part.kind {
+            PartKind::Toggle { param, radius } => Some((part.center, param, radius)),
+            _ => None,
+        })
+        .expect("a switch");
+    let mut item = pedal(0.0);
+    item.face = face;
+    let mut scene = Scene {
+        items: vec![item],
+        ..Scene::default()
+    };
+    scene.camera.pixels_per_mm = ZOOM;
+    scene.camera.center = center;
+    let [off, on] = [0.0, 1.0].map(|travel| {
+        scene.items[0].controls.knobs = vec![0.5; 5];
+        scene.items[0].controls.knobs[param] = travel;
+        let picture = gpu.draw(&mut renderer, LINEAR, &scene);
+        // The sleeve is black, the metal around the switch bright.
+        [-0.75, 0.6].map(|y| picture.at(Vec2::new(0.0, y * radius)).y)
+    });
+    assert!(off[0] > on[0] + 60.0, "above: off {off:?}, on {on:?}");
+    assert!(on[1] > off[1] + 20.0, "below: off {off:?}, on {on:?}");
 }

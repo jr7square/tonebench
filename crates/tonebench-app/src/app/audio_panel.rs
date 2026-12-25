@@ -178,7 +178,7 @@ impl Shell {
     /// Meters and gains, from right to left.
     fn levels(&mut self, ui: &mut Ui) {
         // Whatever is left after the values, names and a bit of preset name.
-        let width = ((ui.available_width() - 330.0) / 2.0).clamp(24.0, 110.0);
+        let width = ((ui.available_width() - 400.0) / 2.0).clamp(24.0, 110.0);
         let advice = self.meters.advice().text();
         let settings = &mut self.store.settings;
         let output = &self.meters.output;
