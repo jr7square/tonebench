@@ -37,6 +37,7 @@ pictures!(
     "honeycomb",
     "keystone",
     "mammoth",
+    "metropolis",
     "monolith",
     "nam",
     "nautilus",
