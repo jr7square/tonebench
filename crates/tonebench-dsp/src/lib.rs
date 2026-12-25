@@ -10,6 +10,7 @@ mod drive;
 mod dynamics;
 mod eq;
 mod gain;
+mod lfo;
 #[cfg(test)]
 mod measure;
 mod modulation;
