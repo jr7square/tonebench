@@ -1,0 +1,18 @@
+[package]
+name = "tonebench-audio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rtrb = "0.4.1"
+thiserror = "2.0.24"
+tonebench-dsp.workspace = true
+tonebench-engine.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+jack = "0.14.0"

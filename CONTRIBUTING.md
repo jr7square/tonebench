@@ -18,7 +18,7 @@ must behave the same for any buffer size and at 44.1 to 192 kHz; the tests in
 
 ## Adding an effect
 
-Implement `Effect` in its own module in `crates/tonebench-dsp/src`, add its
-`Descriptor` to `EFFECTS`, and test what it is supposed to do to the sound.
+Implement `Effect` in `crates/tonebench-dsp/src`, add its `Descriptor` to the
+`EFFECTS` list of its family (such as `time.rs`), and test what it is supposed to do to the sound.
 Effect and parameter identifiers are saved in presets, so they must never change
 after a release.

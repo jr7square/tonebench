@@ -16,7 +16,7 @@ out of scope.
 | `tonebench-cli` | exists | Offline rendering |
 | `tonebench-app` | planned | Interface |
 | `tonebench-audio` | planned | Devices: JACK on Linux, `cpal` elsewhere |
-| `tonebench-nam` | planned | NAM models, behind our own interface |
+| `tonebench-captures` | planned | NAM models and cabinet impulse responses |
 
 The engine has two halves joined by lock-free queues. The `Controller` holds the
 chain as the player sees it and answers instantly. The `Processor` runs on the

@@ -1,0 +1,18 @@
+[package]
+name = "tonebench-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+bytemuck = "1.25.2"
+eframe = { version = "0.38.1", features = ["wgpu"] }
+glam = "0.34.4"
+pollster = "1.0.3"
+tonebench-dsp.workspace = true
+tonebench-engine.workspace = true

@@ -4,10 +4,14 @@
 //! [`Effect::reset`] run on the audio thread, so implementations must not
 //! allocate, lock or panic in them.
 
+mod drive;
+mod dynamics;
 mod eq;
 mod gain;
+mod modulation;
 mod smooth;
 mod svf;
+mod time;
 
 pub use eq::Eq;
 pub use gain::Gain;
@@ -100,13 +104,25 @@ pub struct Descriptor {
     pub create: fn(f32) -> Box<dyn Effect>,
 }
 
-/// Every built-in effect.
-pub static EFFECTS: &[Descriptor] = &[gain::DESCRIPTOR, eq::DESCRIPTOR];
+static BASIC: [Descriptor; 2] = [gain::DESCRIPTOR, eq::DESCRIPTOR];
+
+/// Every built-in effect, grouped by family.
+pub fn effects() -> impl Iterator<Item = &'static Descriptor> {
+    [
+        &BASIC[..],
+        dynamics::EFFECTS,
+        drive::EFFECTS,
+        modulation::EFFECTS,
+        time::EFFECTS,
+    ]
+    .into_iter()
+    .flatten()
+}
 
 /// Finds a built-in effect by identifier.
 #[must_use]
 pub fn find_effect(id: &str) -> Option<&'static Descriptor> {
-    EFFECTS.iter().find(|effect| effect.id == id)
+    effects().find(|effect| effect.id == id)
 }
 
 /// Converts decibels to linear amplitude.
@@ -121,8 +137,8 @@ mod tests {
 
     #[test]
     fn descriptors_are_consistent() {
-        for (i, effect) in EFFECTS.iter().enumerate() {
-            assert!(EFFECTS[i + 1..].iter().all(|other| other.id != effect.id));
+        for (i, effect) in effects().enumerate() {
+            assert!(effects().skip(i + 1).all(|other| other.id != effect.id));
             for (j, p) in effect.params.iter().enumerate() {
                 assert!(effect.params[j + 1..].iter().all(|other| other.id != p.id));
                 assert!(p.min < p.max && p.default >= p.min && p.default <= p.max);
@@ -138,7 +154,7 @@ mod tests {
     /// result however the host slices its buffers.
     #[test]
     fn effects_are_stable_and_block_size_independent() {
-        for effect in EFFECTS {
+        for effect in effects() {
             for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
                 for travel in [0.0, 0.5, 1.0] {
                     let render = |block: usize| {

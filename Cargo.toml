@@ -11,6 +11,8 @@ license = "MIT"
 [workspace.dependencies]
 tonebench-dsp = { path = "crates/tonebench-dsp" }
 tonebench-engine = { path = "crates/tonebench-engine" }
+tonebench-audio = { path = "crates/tonebench-audio" }
+tonebench-captures = { path = "crates/tonebench-captures" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use tonebench_dsp::EFFECTS;
+use tonebench_dsp::effects;
 use tonebench_engine::{Preset, engine};
 
 const BLOCK: usize = 256;
@@ -58,7 +58,7 @@ fn parse_tail(text: &str) -> Result<f32, String> {
 }
 
 fn list() {
-    for effect in EFFECTS {
+    for effect in effects() {
         println!("{} ({})", effect.id, effect.name);
         for p in effect.params {
             println!(

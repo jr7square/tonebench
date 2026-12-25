@@ -1,0 +1,17 @@
+[package]
+name = "tonebench-captures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hound = "3.5.1"
+nam-rs = "0.5.1"
+realfft = "3.5.1"
+rubato = "5.1.1"
+thiserror = "2.0.24"
+tonebench-dsp.workspace = true
