@@ -166,13 +166,14 @@ fn distance_to(kind: i32, p: vec3f, state: f32) -> f32 {
     }
 }
 
+// Average normal within `size`. It is shorter than one where the surface bends.
 fn normal_at(kind: i32, p: vec3f, state: f32, size: f32) -> vec3f {
     let k = vec2f(1.0, -1.0);
-    return normalize(
-        k.xyy * distance_to(kind, p + k.xyy * size, state)
+    let sum = (k.xyy * distance_to(kind, p + k.xyy * size, state)
         + k.yyx * distance_to(kind, p + k.yyx * size, state)
         + k.yxy * distance_to(kind, p + k.yxy * size, state)
-        + k.xxx * distance_to(kind, p + k.xxx * size, state));
+        + k.xxx * distance_to(kind, p + k.xxx * size, state)) / (4.0 * size);
+    return sum / max(length(sum), 0.92);
 }
 
 // Whether a cylinder of the given radius and height hides the light from `p`.
@@ -192,7 +193,10 @@ fn chrome() -> Surface {
     return surface(vec3f(0.80, 0.81, 0.83), 1.0, 0.09);
 }
 
-fn shade_part(in: PartIn, kind: i32, p: vec3f, normal: vec3f, dir: vec3f, pixel: f32) -> vec3f {
+fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel: f32) -> vec3f {
+    let normal = normalize(average);
+    // An edge thinner than a pixel reflects as widely as a rough surface.
+    let bend = 1.0 - min(length(average), 1.0);
     let axes = mat3x3f(in.x_axis, in.y_axis, in.z_axis);
     let light = transpose(axes) * frame.light;
     let view = -(axes * dir);
@@ -301,6 +305,8 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, normal: vec3f, dir: vec3f, pixel:
             open = select(1.0, 0.15, r < 0.5);
         }
     }
+    s.rough = min(sqrt(s.rough * s.rough + 1.2 * bend), 1.0);
+    s.coat_rough = min(sqrt(s.coat_rough * s.coat_rough + 1.2 * bend), 1.0);
     let wn = axes * n;
     return shade(s, wn, wn, view, lit, open);
 }
@@ -368,7 +374,7 @@ fn fs_part(in: PartIn) -> @location(0) vec4f {
             offset = turn[k & 3];
         }
         let dir = normalize(in.ray + dx * offset.x + dy * offset.y);
-        if first_whole && dot(dir, n[0]) < -0.3 {
+        if first_whole && dot(dir, n[0]) < -0.3 * length(n[0]) {
             let t = dot(p[0] - origin, n[0]) / dot(dir, n[0]);
             if abs(distance_to(kind, origin + dir * t, in.state.x)) < 0.1 * pixel {
                 weight.x += 1.0;
@@ -383,7 +389,7 @@ fn fs_part(in: PartIn) -> @location(0) vec4f {
             }
             continue;
         }
-        let normal = normal_at(kind, hit.p, in.state.x, max(0.004, 0.5 * pixel));
+        let normal = normal_at(kind, hit.p, in.state.x, max(0.004, 0.9 * pixel));
         if weight.x == 0.0 {
             p[0] = hit.p;
             n[0] = normal;
@@ -404,7 +410,7 @@ fn fs_part(in: PartIn) -> @location(0) vec4f {
         let w = weight[k];
         if w > 0.0 {
             let at = select(p[k], p[k] / w, k == 1);
-            let light = shade_part(in, kind, at, normalize(n[k]), dir, pixel);
+            let light = shade_part(in, kind, at, select(n[k], n[k] / w, k == 1), dir, pixel);
             // Limit sparks that would crawl along thin edges.
             sum += vec4f(min(light, vec3f(3.0)), 1.0) * w;
         }
