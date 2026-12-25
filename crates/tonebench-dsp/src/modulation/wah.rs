@@ -1,11 +1,15 @@
 //! Wah played by a position control, by picking dynamics, or both.
 //!
-//! The voice is a resonant low-pass, which is close to what the inductor and
-//! capacitor of the classic circuit do, swept evenly in octaves. As in
-//! measurements of that circuit (J. O. Smith, "Physical Audio Signal
-//! Processing", section on the wah pedal) resonance narrows towards the heel,
-//! giving the "oo" to "ah" change of vowel. The filter is the trapezoidal one
-//! in `svf.rs`, which stays stable while its cutoff moves.
+//! The voice is a band-pass swept evenly in octaves, because that is what the
+//! inductor circuit does. J. O. Smith measured a real pedal and fitted a resonance
+//! with a zero at 0 Hz: 480 Hz at the heel, 860 Hz in the middle and 2.2 kHz at the
+//! toe, narrower towards the heel, which gives the "oo" to "ah" change of vowel
+//! ("Making Virtual Electric Guitars and Associated Effects Using Faust", section
+//! "Digitizing the CryBaby"). M. Holters and U. Zölzer measured the same shape, with
+//! 100 Hz about 30 dB below the peak ("Physical Modelling of a Wah-wah Effect Pedal",
+//! DAFx-11). By choice, more bass is left here, about 20 dB below the peak, so that a
+//! guitar on its own does not get thin. The filter is the trapezoidal one in `svf.rs`,
+//! which stays stable while its cutoff moves.
 //!
 //! The envelope is the smooth decoupled peak detector of D. Giannoulis, M.
 //! Massberg and J. Reiss, "Digital Dynamic Range Compressor Design", J. Audio
@@ -35,9 +39,16 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 
 const HEEL_HZ: f32 = 380.0;
 const TOE_HZ: f32 = 2300.0;
-/// Peak levels that leave the filter alone and move it all the way.
-const FLOOR_DB: f32 = -45.0;
-const CEILING_DB: f32 = -9.0;
+/// What is left far below the resonance, relative to its peak.
+const BASS: f32 = 0.1;
+/// How much more the toe gets, in octaves of level. A guitar has less to give up
+/// there, and a loud note should not come out quieter than a soft one.
+const TOE_LIFT: f32 = 0.8;
+/// Peak levels that leave the filter alone and move it all the way. Softly picked
+/// notes of real guitars peak near -40 to -27 dB and hard ones at -15 to -1 dB,
+/// depending on the pickups.
+const FLOOR_DB: f32 = -34.0;
+const CEILING_DB: f32 = -10.0;
 
 #[derive(Debug)]
 struct Wah {
@@ -45,7 +56,8 @@ struct Wah {
     controls: Controls<{ PARAMS.len() }>,
     held: f32,
     envelope: f32,
-    filters: [Svf; 2],
+    /// Low-pass and high-pass of each channel.
+    filters: [[Svf; 2]; 2],
     position: f32,
     amount: f32,
     resonance: f32,
@@ -109,11 +121,15 @@ impl Effect for Wah {
             let position = (self.position + self.amount * opening).clamp(0.0, 1.0);
             let hz = HEEL_HZ * (TOE_HZ / HEEL_HZ).powf(position);
             let q = 2.0 * (self.resonance * 2.0 + 1.0 - position).exp2();
-            let coefficients = Coefficients::low_pass(hz, q, self.sample_rate);
-            // A resonance this narrow would otherwise leap out of the mix.
-            let level = 1.25 / q.sqrt();
-            for (x, filter) in [l, r].into_iter().zip(&mut self.filters) {
-                *x = level * filter.tick(&coefficients, *x);
+            let low_pass = Coefficients::low_pass(hz, q, self.sample_rate);
+            let high_pass = Coefficients::high_pass(hz, q, self.sample_rate);
+            // A resonance this narrow would otherwise disappear in the mix.
+            let level = 0.9 * q.sqrt() * (TOE_LIFT * position).exp2();
+            for (x, [first, second]) in [l, r].into_iter().zip(&mut self.filters) {
+                let low = first.tick(&low_pass, *x);
+                let high = second.tick(&high_pass, *x);
+                // What neither of the two lets through is the band between them.
+                *x = level * (*x - high - (1.0 - BASS) * low);
             }
         }
     }
@@ -122,7 +138,7 @@ impl Effect for Wah {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modulation::testing::{RATE, amplitude, build, gain_db, run, sine};
+    use crate::modulation::testing::{RATE, amplitude, build, gain_db, guitar, rms_db, run, sine};
 
     /// Gain at `hz` with the pedal at `position` and no envelope.
     fn manual(position: f32, hz: f32) -> f32 {
@@ -153,6 +169,46 @@ mod tests {
         let quiet_again = brightness(0.003);
         assert!(loud > quiet + 25.0, "{quiet} {loud}");
         assert!((quiet_again - quiet).abs() < 1.0);
+    }
+
+    /// The pedal is a band-pass: bass far below the resonance steps back at every
+    /// position, but some of it stays.
+    #[test]
+    fn bass_steps_back_but_does_not_vanish() {
+        for (position, center) in [(0.0, HEEL_HZ), (50.0, 935.0), (100.0, TOE_HZ)] {
+            let bass = manual(position, 90.0);
+            let below_peak = manual(position, center) - bass;
+            assert!((16.5..24.0).contains(&below_peak), "{below_peak} dB");
+            assert!((-14.0..-4.0).contains(&bass), "{bass} dB");
+        }
+    }
+
+    /// At the defaults the same notes move the sound clearly between soft and hard
+    /// picking, for weak and hot pickups, and stay about as loud as they are.
+    #[test]
+    fn defaults_answer_to_how_hard_a_guitar_is_picked() {
+        let strings = guitar();
+        let top = strings.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+        // Mean frequency of the partials of the first string, whose period is 582
+        // samples, and gain over all of them.
+        let play = |peak: f32| {
+            let input: Vec<f32> = strings.iter().map(|x| x * peak / top).collect();
+            let (output, _) = run(&mut *build("wah", &[]), &input);
+            let partials = (1..60).map(|i| i as f32 * RATE / 582.0);
+            let (sum, all) = partials.fold((0.0, 0.0), |(sum, all), hz| {
+                let power = amplitude(&output[..82 * 582], hz).powi(2);
+                (sum + hz * power, all + power)
+            });
+            (sum / all, rms_db(&output) - rms_db(&input))
+        };
+        for (pickup, hard, sweep) in [("weak", -15.0, 250.0), ("hot", -4.0, 600.0)] {
+            let level = |db: f32| 10.0_f32.powf(db / 20.0);
+            let (dark, quiet) = play(level(hard - 24.0));
+            let (bright, loud) = play(level(hard));
+            println!("{pickup}: {dark} to {bright} Hz, {quiet} to {loud} dB");
+            assert!(bright - dark > sweep, "{pickup}: {dark} {bright} Hz");
+            assert!((loud - quiet).abs() < 5.0, "{pickup}: {quiet} {loud} dB");
+        }
     }
 
     #[test]
