@@ -7,8 +7,10 @@ use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
 pub enum Command {
     /// Start an empty preset.
     New,
-    /// Open a preset.
-    Open,
+    /// Show the presets.
+    Presets,
+    /// Go to a preset this many places on.
+    StepPreset(isize),
     /// Save the preset.
     Save,
     /// Save the preset under another name.
@@ -60,7 +62,7 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
     if modifiers.command {
         return match (key, shift, alt) {
             (Key::N, false, false) => Some(Command::New),
-            (Key::O, false, false) => Some(Command::Open),
+            (Key::O, false, false) => Some(Command::Presets),
             (Key::S, false, false) => Some(Command::Save),
             (Key::S, true, false) => Some(Command::SaveAs),
             (Key::Z, false, false) => Some(Command::Undo),
@@ -87,6 +89,9 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::Enter => Some(Command::Type),
         Key::G => Some(Command::Gear),
         Key::A => Some(Command::Audio),
+        Key::P => Some(Command::Presets),
+        Key::PageUp => Some(Command::StepPreset(-1)),
+        Key::PageDown => Some(Command::StepPreset(1)),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
         Key::F => Some(Command::File),
@@ -110,7 +115,7 @@ impl Command {
     /// text is being typed.
     #[must_use]
     pub fn is_global(self) -> bool {
-        matches!(self, Self::New | Self::Open | Self::Save | Self::SaveAs)
+        matches!(self, Self::New | Self::Presets | Self::Save | Self::SaveAs)
     }
 
     /// Whether a focused button or list uses the same key.
@@ -170,7 +175,9 @@ pub const HELP: [(&str, &[Shortcut]); 4] = [
             (&["CMD+Shift+Z"], "Redo"),
             (&["CMD+S"], "Save"),
             (&["CMD+Shift+S"], "Save as"),
-            (&["CMD+N", "CMD+O"], "New or open"),
+            (&["CMD+N"], "New"),
+            (&["P"], "All presets"),
+            (&["PgUp", "PgDn"], "Previous or next preset"),
             (&["A"], "Audio settings"),
         ],
     ),

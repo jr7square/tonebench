@@ -51,10 +51,16 @@ impl Harness {
     /// point.
     #[must_use]
     pub fn new(size: [u32; 2], scale: f32) -> Self {
+        Self::with_store(size, scale, Store::default())
+    }
+
+    /// Creates one with settings and a preset library.
+    #[must_use]
+    pub fn with_store(size: [u32; 2], scale: f32, store: Store) -> Self {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         Self {
-            shell: Shell::new(&ctx, Store::default()),
+            shell: Shell::new(&ctx, store),
             ctx,
             size,
             scale,
@@ -163,15 +169,17 @@ impl Drop for Harness {
     }
 }
 
-/// Draws a [`Harness`] into a texture.
-struct Gpu {
+/// Draws a [`Harness`] into a texture. Needs to see all of its pictures, so
+/// each one needs its own.
+pub struct Gpu {
     state: RenderState,
     target: wgpu::Texture,
     screen: ScreenDescriptor,
 }
 
 impl Gpu {
-    fn new(size: [u32; 2], scale: f32) -> Result<Self> {
+    /// Prepares pictures of `size` pixels at `scale` pixels per point.
+    pub fn new(size: [u32; 2], scale: f32) -> Result<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let config = WgpuConfiguration::default();
         let options = RendererOptions::default();
@@ -332,7 +340,8 @@ pub fn screenshot(
     save(&gpu, &mut harness, file)
 }
 
-fn save(gpu: &Gpu, harness: &mut Harness, file: &Path) -> Result<()> {
+/// Writes the last frame into a PNG file.
+pub fn save(gpu: &Gpu, harness: &mut Harness, file: &Path) -> Result<()> {
     gpu.draw(harness);
     let pixels = gpu.read()?;
     let output =

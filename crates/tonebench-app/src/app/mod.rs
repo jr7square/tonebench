@@ -13,6 +13,7 @@ pub mod effects;
 pub mod files;
 pub mod keys;
 pub mod latency;
+pub mod library;
 pub mod meters;
 pub mod offscreen;
 mod overlay;
@@ -48,6 +49,7 @@ use self::{
     effects::engine,
     files::{Dialog, Files},
     keys::Command,
+    library::{Library, NoticeAction},
     meters::Meters,
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
@@ -84,6 +86,7 @@ pub struct Shell {
     /// Where the tapes of the last frame are, which are not part of the board.
     tapes: Vec<Rect>,
     files: Files,
+    library: Library,
     document: Document,
     drawer: Option<Drawer>,
     popup: Option<Popup>,
@@ -109,6 +112,7 @@ pub struct Shell {
 struct Notice {
     text: String,
     until: f64,
+    action: Option<NoticeAction>,
 }
 
 /// What has the keyboard: a block, or one of its controls.
@@ -144,11 +148,12 @@ impl Shell {
             audio: Audio::default(),
             meters: Meters::default(),
             silent: Some(Silent::start(processor)),
+            files: Files::start(ctx, store.folder.clone()),
+            library: Library::default(),
             store,
             stage,
             pointer: Pointer::default(),
             tapes: Vec::new(),
-            files: Files::default(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
             popup: None,
@@ -168,7 +173,12 @@ impl Shell {
     /// Opens a preset file in the background.
     pub fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.drawer = None;
-        self.files.read(ctx, path);
+        self.library.opened = true;
+        if files::has_extension(&path, library::bundle::EXTENSION) {
+            self.import(ctx, path);
+        } else {
+            self.files.read(path);
+        }
     }
 
     /// Takes a request to show a native file dialog.
@@ -206,6 +216,7 @@ impl Shell {
         self.stage.show(self.session.chain());
         self.apply_gains();
         self.sync_engine(&ctx, now);
+        self.guard(&ctx, now);
 
         let elapsed = match self.last_frame {
             Some(last) => (now - last).min(LONGEST_STEP),
@@ -482,7 +493,8 @@ impl Shell {
         let knob = self.focused_knob(ctx);
         match command {
             Command::New => self.leave(ctx, document::Leave::New),
-            Command::Open => self.leave(ctx, document::Leave::Open),
+            Command::Presets => self.toggle_library(ctx),
+            Command::StepPreset(step) => self.step_preset(ctx, step),
             Command::Save => self.save(ctx),
             Command::SaveAs => self.save_as(ctx),
             Command::Undo => self.session.undo(),
@@ -615,8 +627,21 @@ impl Shell {
     }
 
     fn notify(&mut self, ctx: &egui::Context, text: String) {
+        self.show(ctx, text, None);
+    }
+
+    /// Shows a message with a button.
+    fn notify_with(&mut self, ctx: &egui::Context, text: String, action: NoticeAction) {
+        self.show(ctx, text, Some(action));
+    }
+
+    fn show(&mut self, ctx: &egui::Context, text: String, action: Option<NoticeAction>) {
         let until = ctx.input(|i| i.time) + NOTICE_SECONDS;
-        self.notice = Some(Notice { text, until });
+        self.notice = Some(Notice {
+            text,
+            until,
+            action,
+        });
         ctx.request_repaint();
     }
 

@@ -1,8 +1,8 @@
 //! The top bar and the gear drawer.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
-    Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
+    Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use tonebench_dsp::Descriptor;
 use tonebench_engine::BlockId;
@@ -17,7 +17,8 @@ use crate::{
     scene::{Face, Finish, KnobStyle, PartKind},
 };
 
-const BAR_HEIGHT: f32 = 50.0;
+/// Height of the top bar.
+pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 272.0;
 const ROW_HEIGHT: f32 = 58.0;
 
@@ -45,6 +46,7 @@ impl Shell {
 
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
         let mut command = None;
+        let mut from_name = None;
         let frame = Frame::new()
             .fill(style::CHROME)
             .inner_margin(Margin::symmetric(10, 0));
@@ -84,10 +86,10 @@ impl Shell {
                 button(
                     ui,
                     Icon::Folder,
-                    "Open preset",
-                    main(Key::O),
+                    "Presets",
+                    plain(Key::P),
                     true,
-                    Command::Open,
+                    Command::Presets,
                 );
                 button(ui, Icon::Save, "Save", main(Key::S), true, Command::Save);
                 let keys = shortcut(command_shift, Key::S);
@@ -115,56 +117,83 @@ impl Shell {
                         pos2(left + 16.0, bar.top()),
                         pos2(ui.cursor().right() - 16.0, bar.bottom()),
                     );
-                    self.preset_name(ui, bar.center().x, free);
+                    from_name = self.preset_name(ui, bar.center().x, free);
                 });
             });
         });
         let line = Stroke::new(1.0, style::LINE);
         let rect = response.response.rect;
         ui.painter().hline(rect.x_range(), rect.bottom(), line);
-        if let Some(command) = command {
+        if let Some(command) = command.or(from_name) {
             self.run(ui.ctx(), command);
         }
     }
 
-    /// The name, in the middle of the window if there is room.
-    fn preset_name(&self, ui: &Ui, middle: f32, free: Rect) {
-        const STATE_GAP: f32 = 10.0;
+    /// The name, in the middle of the window if there is room, between buttons
+    /// for the neighbouring presets. Opens the library.
+    fn preset_name(&self, ui: &mut Ui, middle: f32, free: Rect) -> Option<Command> {
+        const GAP: f32 = 10.0;
+        const STEP: f32 = 34.0;
         let modified = self.session.is_modified();
         let state = if modified { "Edited" } else { "" };
         let painter = ui.painter();
         let state = painter.layout_no_wrap(state.to_owned(), style::regular(12.0), style::ACCENT);
-        let state_width = if modified {
-            state.size().x + STATE_GAP
-        } else {
-            0.0
-        };
+        // Around and after the name.
+        let extra = 2.0 * GAP + 18.0 + if modified { state.size().x + GAP } else { 0.0 };
         let mut job = egui::text::LayoutJob::simple_singleline(
             self.document.name.clone(),
             style::strong(15.0),
             style::TEXT,
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(free.width() - state_width);
+        let room = free.width() - extra - 2.0 * STEP;
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
         let name = painter.layout_job(job);
-        let width = name.size().x + state_width;
+        let width = name.size().x + extra;
         let left = (middle - width / 2.0)
-            .min(free.right() - width)
-            .max(free.left());
-        let rect = Rect::from_min_size(
-            pos2(left, free.center().y - name.size().y / 2.0),
-            vec2(width, name.size().y),
-        );
-        let state_at = pos2(
-            left + name.size().x + STATE_GAP,
-            free.center().y - state.size().y / 2.0,
-        );
-        painter.galley(rect.min, name, style::TEXT);
-        painter.galley(state_at, state, style::ACCENT);
-        let response = ui.interact(rect, ui.scope_id().with("name"), Sense::hover());
+            .min(free.right() - STEP - width)
+            .max(free.left() + STEP);
+        let rect =
+            Rect::from_center_size(pos2(left + width / 2.0, free.center().y), vec2(width, STEP));
+        let response = ui.interact(rect, ui.scope_id().with("name"), Sense::click());
         response.widget_info(|| {
             let edited = if modified { ", edited" } else { "" };
-            WidgetInfo::labeled(Role::Label, true, format!("{}{edited}", self.document.name))
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                format!("{}{edited}", self.document.name),
+            )
         });
+        paint_button(ui, rect, &response);
+        let painter = ui.painter();
+        let centered = |x: f32, height: f32| pos2(x, rect.center().y - height / 2.0);
+        let state_left = left + GAP + name.size().x + GAP;
+        painter.galley(centered(state_left, state.size().y), state, style::ACCENT);
+        painter.galley(centered(left + GAP, name.size().y), name, style::TEXT);
+        let arrow = Rect::from_center_size(
+            pos2(rect.right() - GAP - 5.0, rect.center().y + 0.5),
+            Vec2::splat(18.0),
+        );
+        paint_icon(painter, arrow, Icon::Down, style::MUTED);
+        let keys = shortcut(Modifiers::NONE, Key::P);
+        let response = response.on_hover_ui(|ui| style::hint(ui, "Presets", &keys));
+        let mut command = response.clicked().then_some(Command::Presets);
+        for (icon, label, key, step, x) in [
+            (
+                Icon::Left,
+                "Previous preset",
+                "PgUp",
+                -1,
+                rect.left() - STEP,
+            ),
+            (Icon::Right, "Next preset", "PgDn", 1, rect.right()),
+        ] {
+            let place = Rect::from_min_size(pos2(x, rect.top()), Vec2::splat(STEP));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            if icon_button(&mut ui, icon, label, key, true).clicked() {
+                command = Some(Command::StepPreset(step));
+            }
+        }
+        command
     }
 
     pub(super) fn drawer(&mut self, ui: &mut Ui) {
@@ -212,7 +241,12 @@ impl Shell {
                 });
             });
             ui.add_space(6.0);
-            let search = search_field(ui, &mut drawer.search);
+            let search = search_field(
+                ui,
+                &mut drawer.search,
+                "Search gear",
+                Id::unique("search gear"),
+            );
             if std::mem::take(&mut drawer.grab_focus) {
                 search.request_focus();
             }
@@ -287,7 +321,8 @@ fn divider(ui: &mut Ui) {
     ui.painter().vline(rect.center().x, rect.y_range(), line);
 }
 
-fn search_field(ui: &mut Ui, text: &mut String) -> egui::Response {
+/// A field to search with.
+pub fn search_field(ui: &mut Ui, text: &mut String, label: &str, id: Id) -> egui::Response {
     let frame = Frame::new()
         .fill(Color32::from_rgb(10, 10, 11))
         .corner_radius(8)
@@ -297,11 +332,12 @@ fn search_field(ui: &mut Ui, text: &mut String) -> egui::Response {
             let (icon, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
             paint_icon(ui.painter(), icon, Icon::Search, style::MUTED);
             let edit = TextEdit::singleline(text)
+                .id(id)
                 .hint_text("Search")
                 .frame(Frame::NONE)
                 .desired_width(f32::INFINITY);
             let response = ui.add(edit);
-            response.accessible_name("Search gear")
+            response.accessible_name(label)
         })
         .inner
     });

@@ -162,6 +162,24 @@ pub enum Icon {
     Search,
     /// Close.
     Close,
+    /// Previous.
+    Left,
+    /// Next, or closed.
+    Right,
+    /// Opens a list, or open.
+    Down,
+    /// Not in the set list.
+    Star,
+    /// In the set list.
+    Starred,
+    /// Rename.
+    Pencil,
+    /// Duplicate.
+    Copy,
+    /// Send elsewhere.
+    Export,
+    /// Take in from elsewhere.
+    Import,
 }
 
 /// Paints an icon in the middle of `rect`.
@@ -259,6 +277,65 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
         Icon::Close => {
             line(&[(6.0, 6.0), (18.0, 18.0)]);
             line(&[(18.0, 6.0), (6.0, 18.0)]);
+        }
+        Icon::Left => line(&[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
+        Icon::Right => line(&[(9.5, 6.0), (15.5, 12.0), (9.5, 18.0)]),
+        Icon::Down => line(&[(7.0, 10.0), (12.0, 15.0), (17.0, 10.0)]),
+        Icon::Star | Icon::Starred => {
+            let tip = |index: u8| {
+                let radius = if index.is_multiple_of(2) { 9.5 } else { 4.2 };
+                let (sin, cos) = (f32::from(index) * std::f32::consts::PI / 5.0).sin_cos();
+                (12.0 + radius * sin, 12.6 - radius * cos)
+            };
+            let tips: [_; 10] = std::array::from_fn(|index| tip(index as u8));
+            if icon == Icon::Starred {
+                // Filled in convex pieces: the middle, then each tip.
+                let fill = |points: &[(f32, f32)]| {
+                    let points = points.iter().map(|(x, y)| at(*x, *y)).collect();
+                    painter.add(Shape::convex_polygon(points, ACCENT, Stroke::NONE));
+                };
+                fill(&[tips[1], tips[3], tips[5], tips[7], tips[9]]);
+                for tip in (0..10).step_by(2) {
+                    fill(&[tips[(tip + 9) % 10], tips[tip], tips[tip + 1]]);
+                }
+                let points = tips.iter().map(|(x, y)| at(*x, *y)).collect();
+                painter.add(Shape::closed_line(points, Stroke::new(1.5, ACCENT)));
+            } else {
+                outline(&tips);
+            }
+        }
+        Icon::Pencil => {
+            outline(&[
+                (4.0, 20.0),
+                (5.0, 15.5),
+                (16.5, 4.0),
+                (20.0, 7.5),
+                (8.5, 19.0),
+            ]);
+            line(&[(14.0, 6.5), (17.5, 10.0)]);
+        }
+        Icon::Copy => {
+            outline(&[(8.0, 8.0), (20.0, 8.0), (20.0, 20.5), (8.0, 20.5)]);
+            line(&[
+                (16.0, 8.0),
+                (16.0, 3.5),
+                (4.0, 3.5),
+                (4.0, 16.0),
+                (8.0, 16.0),
+            ]);
+        }
+        Icon::Export | Icon::Import => {
+            let turn = |y: f32| if icon == Icon::Export { y } else { 19.0 - y };
+            line(&[(12.0, 3.0), (12.0, 16.0)]);
+            line(&[(7.5, turn(7.5)), (12.0, turn(3.0)), (16.5, turn(7.5))]);
+            line(&[
+                (8.0, 10.5),
+                (5.0, 10.5),
+                (5.0, 20.5),
+                (19.0, 20.5),
+                (19.0, 10.5),
+                (16.0, 10.5),
+            ]);
         }
     }
 }
