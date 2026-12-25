@@ -1,4 +1,4 @@
-//! Bucket-brigade delay for the modulation pedals.
+//! Bucket-brigade delay for the choruses and flangers, tick by tick.
 //!
 //! A bucket brigade is a row of capacitors that hand their charge on at every
 //! tick of a clock. It takes samples, but the clock that takes them is far from
@@ -8,6 +8,12 @@
 //! That is the approach of M. Holters and J. D. Parker, "A Combined Model for a
 //! Bucket Brigade Device and its Input and Output Filters", DAFx-18. Aliasing
 //! around the clock then happens as in the original, and none is added.
+//!
+//! The echoes have another model, without a clock: `medium.rs` moves the signal
+//! and `compander.rs` bends it. Their clocks are so slow that they would fold the
+//! chips' own distortion down between the notes, 37 dB below them, which the
+//! echoes leave out on purpose. Here the clock is fast enough to be clean, and
+//! where it is not, that is part of the sound.
 //!
 //! Left out are the clock's own whine, noise, and the slight loss of treble
 //! from charge left behind in every bucket.

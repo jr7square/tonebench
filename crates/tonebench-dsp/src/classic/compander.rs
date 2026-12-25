@@ -1,10 +1,11 @@
-//! What surrounds a bucket-brigade chip: the compander and the chip's own
+//! What surrounds the chip of an analog echo: the compander and the chip's own
 //! distortion.
 //!
 //! After C. Raffel and J. Smith, "Practical Modeling of Bucket-Brigade Device
 //! Circuits", DAFx-10 (colinraffel.com/publications/dafx2010practical.pdf, read
 //! in December 2026). Left out, as they suggest for clean versions: the chip's
-//! noise, and aliases of its clock, which the filters of a pedal keep low.
+//! noise, and aliases of its clock, which the filters of a pedal keep low. The
+//! choruses and flangers need the clock, and have it in `bucket.rs`.
 
 use crate::one_pole::OnePole;
 use crate::oversample::{Frame, Oversampler};
