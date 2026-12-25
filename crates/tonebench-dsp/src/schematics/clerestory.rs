@@ -1,17 +1,21 @@
 //! Overdrive after the Paul Cochrane Timmy of 2004.
 //!
 //! One op-amp with diodes in its feedback, a bass control before the clipping and a
-//! treble control behind it, and a second op-amp that doubles the level.
+//! treble control behind it, and a second op-amp that doubles the level. That one runs
+//! into the supply when played hard: the first adds the clean input to what the diodes
+//! let through, and its designer warns how little room is left.
 //!
 //! Sources, read in December 2026: the schematic redrawn by Celadine with
 //! information from Paul Cochrane, and his own remarks on it
 //! (<https://revolutiondeux.blogspot.com/2008/05/wanna-build-timmy-overdrive.html>).
 //! The documentation of Aion FX's Termina, which follows a later revision, has the
-//! same circuit and gives the taper of the bass pot
-//! (<https://aionfx.com/app/files/docs/termina_documentation.pdf>). The volume pot is
-//! assumed to be logarithmic, as it is there. The switches inside the pedal, which add
-//! further diodes, are off. As in the original, both tone controls take away when
-//! turned up. The bias is a fixed voltage here.
+//! same circuit and gives the tapers of the bass and volume pots
+//! (<https://aionfx.com/app/files/docs/termina_documentation.pdf>). Its treble pot is
+//! linear, but the pedal drawn here had a logarithmic one: Cochrane changed that years
+//! later "to cut back on the dead spot between 7-10 with the audio taper"
+//! (<https://manticorefx.wordpress.com/2017/10/26/timmy-versions/>). The switches inside
+//! the pedal, which add further diodes, are off. As in the original, both tone controls
+//! take away when turned up. The bias is a fixed voltage here.
 
 use super::{JRC4559, SILICON};
 use crate::drive::knob;
@@ -53,7 +57,7 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
             output: 3,
         },
     ],
-    gain: 0.574,
+    gain: 0.48,
 };
 
 /// The supply divided by 8.2 and 10 kilohms.
@@ -72,7 +76,7 @@ fn clipper(knobs: &[f64], parts: &mut Vec<Part>) {
 
 fn treble(knobs: &[f64], parts: &mut Vec<Part>) {
     parts.extend([Input(1), Supply(2, BIAS)]);
-    parts.push(R(1, 3, 1.5e3 + 50e3 * knobs[2] / 10.0));
+    parts.push(R(1, 3, 1.5e3 + 50e3 * audio(knobs[2])));
     parts.extend([C(3, 0, 10e-9), JRC4559.part(3, 4, 5)]);
     parts.extend([R(4, 5, 3.3e3), R(4, 2, 3.3e3)]);
 }
@@ -106,5 +110,18 @@ mod tests {
         assert!(bass(0.0) - bass(10.0) > 12.0);
         let treble = |cut| gain_within(&SCHEMATIC, 1, &[7.0, 0.0, cut, 5.0], 3000.0);
         assert!(treble(0.0) - treble(10.0) > 12.0);
+    }
+
+    /// Known for leaving the guitar as it is: before the diodes set in, that is.
+    #[test]
+    fn it_is_open_by_default() {
+        let values: Vec<f64> = PARAMS.iter().map(|p| f64::from(p.default)).collect();
+        let at = |hz| [0, 1].map(|stage| gain_within(&SCHEMATIC, stage, &values, hz));
+        let level = |hz| at(hz).iter().sum::<f32>();
+        let middle = level(850.0);
+        for hz in [100.0, 200.0, 400.0, 2000.0, 4300.0, 6000.0] {
+            let change = level(hz) - middle;
+            assert!(change.abs() < 2.5, "{change} dB at {hz} Hz");
+        }
     }
 }
