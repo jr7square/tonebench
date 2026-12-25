@@ -32,9 +32,9 @@ macro_rules! designs {
 }
 
 designs!(
-    beacon, branchline, breaker, breakwater, candela, capstan, cascade, chorus, cicada, clerestory,
-    clipper, comet, compressor, delay, distortion, emerald, eq, escapement, evergreen, express,
-    flanger, fuzz, gain, gate, governor, halcyon, honeycomb, humpback, keystone, luna, mammoth,
+    beacon, branchline, breaker, candela, capstan, cascade, chorus, cicada, clerestory, clipper,
+    comet, compressor, delay, distortion, emerald, eq, escapement, evergreen, express, flanger,
+    fuzz, gain, gate, governor, grotto, halcyon, honeycomb, humpback, keystone, luna, mammoth,
     monolith, narrows, nautilus, odeon, orrery, overdrive, parabola, phaser, reef, reverb,
     ridgeline, rotunda, sandstone, skylark, stillwater, summit, tarn, tremolo, updraft, wah,
 );
