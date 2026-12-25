@@ -22,6 +22,7 @@ macro_rules! pictures {
 }
 
 pictures!(
+    "beacon",
     "cab",
     "chorus",
     "compressor",

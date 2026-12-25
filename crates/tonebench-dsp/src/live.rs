@@ -27,7 +27,7 @@ const SHORT: f64 = 1e3;
 /// are usual.
 const MAX_ROUNDS: usize = 24;
 /// Frames between looking at the knobs while they move.
-const INTERVAL: u32 = 4;
+const INTERVAL: u32 = 2;
 const GLIDE_SECONDS: f32 = 0.03;
 
 /// A pedal as lists of parts.
