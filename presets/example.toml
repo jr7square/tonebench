@@ -1,0 +1,15 @@
+version = 1
+name = "Example"
+
+[[blocks]]
+effect = "eq"
+[blocks.params]
+low_cut = 90.0
+mid_freq = 800.0
+mid_gain = 3.0
+high_cut = 9000.0
+
+[[blocks]]
+effect = "gain"
+[blocks.params]
+gain = -3.0
