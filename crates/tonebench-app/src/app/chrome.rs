@@ -1,11 +1,11 @@
 //! The top bar and the gear drawer.
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
-    Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
+    Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use tonebench_dsp::Descriptor;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
     Shell, effects,
@@ -17,7 +17,10 @@ use crate::{
     scene::{Face, Finish, KnobStyle, PartKind},
 };
 
-const BAR_HEIGHT: f32 = 50.0;
+/// Below this width, the top bar leaves out what can be reached otherwise.
+const NARROW: f32 = 900.0;
+/// Height of the top bar.
+pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 272.0;
 const ROW_HEIGHT: f32 = 58.0;
 
@@ -25,19 +28,51 @@ const ROW_HEIGHT: f32 = 58.0;
 #[derive(Default)]
 pub struct Drawer {
     search: String,
-    /// The block to replace, instead of adding another.
-    swap: Option<BlockId>,
+    goal: Goal,
     /// Whether the search field has yet to be given the keyboard.
     grab_focus: bool,
 }
 
+/// What is chosen in the drawer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Goal {
+    /// More gear.
+    #[default]
+    Add,
+    /// A replacement for this block.
+    Swap(BlockId),
+    /// Something to play alongside this block.
+    Parallel {
+        /// The block.
+        with: BlockId,
+        /// Whether to pan one left and the other right.
+        spread: bool,
+    },
+}
+
+impl Goal {
+    /// The block it is about.
+    fn block(self) -> Option<BlockId> {
+        match self {
+            Self::Add => None,
+            Self::Swap(id) | Self::Parallel { with: id, .. } => Some(id),
+        }
+    }
+
+    /// Whether it is the same but for its options.
+    fn is_like(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+            && self.block() == other.block()
+    }
+}
+
 impl Shell {
-    pub(super) fn toggle_drawer(&mut self, swap: Option<BlockId>) {
+    pub(super) fn toggle_drawer(&mut self, goal: Goal) {
         self.drawer = match &self.drawer {
-            Some(drawer) if drawer.swap == swap => None,
+            Some(drawer) if drawer.goal.is_like(goal) => None,
             _ => Some(Drawer {
                 search: String::new(),
-                swap,
+                goal,
                 grab_focus: true,
             }),
         };
@@ -45,6 +80,7 @@ impl Shell {
 
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
         let mut command = None;
+        let mut from_name = None;
         let frame = Frame::new()
             .fill(style::CHROME)
             .inner_margin(Margin::symmetric(10, 0));
@@ -61,6 +97,8 @@ impl Shell {
                 }
             };
             let bar = ui.max_rect();
+            // The name matters more than a second way to the same thing.
+            let narrow = bar.width() < NARROW;
             ui.horizontal_centered(|ui| {
                 let plain = |key| shortcut(Modifiers::NONE, key);
                 let main = |key| shortcut(Modifiers::COMMAND, key);
@@ -81,22 +119,22 @@ impl Shell {
                     true,
                     Command::New,
                 );
-                button(
-                    ui,
-                    Icon::Folder,
-                    "Open preset",
-                    main(Key::O),
-                    true,
-                    Command::Open,
-                );
+                if !narrow {
+                    let keys = plain(Key::P);
+                    button(ui, Icon::Folder, "Presets", keys, true, Command::Presets);
+                }
                 button(ui, Icon::Save, "Save", main(Key::S), true, Command::Save);
-                let keys = shortcut(command_shift, Key::S);
-                button(ui, Icon::SaveAs, "Save as", keys, true, Command::SaveAs);
+                if !narrow {
+                    let keys = shortcut(command_shift, Key::S);
+                    button(ui, Icon::SaveAs, "Save as", keys, true, Command::SaveAs);
+                }
                 divider(ui);
                 let (undo, redo) = (self.session.can_undo(), self.session.can_redo());
                 button(ui, Icon::Undo, "Undo", main(Key::Z), undo, Command::Undo);
                 let keys = shortcut(command_shift, Key::Z);
                 button(ui, Icon::Redo, "Redo", keys, redo, Command::Redo);
+                divider(ui);
+                self.tempo_controls(ui, &plain(Key::B));
                 let left = ui.cursor().left();
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -115,70 +153,101 @@ impl Shell {
                         pos2(left + 16.0, bar.top()),
                         pos2(ui.cursor().right() - 16.0, bar.bottom()),
                     );
-                    self.preset_name(ui, bar.center().x, free);
+                    from_name = self.preset_name(ui, bar.center().x, free);
                 });
             });
         });
         let line = Stroke::new(1.0, style::LINE);
         let rect = response.response.rect;
         ui.painter().hline(rect.x_range(), rect.bottom(), line);
-        if let Some(command) = command {
+        if let Some(command) = command.or(from_name) {
             self.run(ui.ctx(), command);
         }
     }
 
-    /// The name, in the middle of the window if there is room.
-    fn preset_name(&self, ui: &Ui, middle: f32, free: Rect) {
-        const STATE_GAP: f32 = 10.0;
+    /// The name, in the middle of the window if there is room, between buttons
+    /// for the neighbouring presets. Opens the library.
+    fn preset_name(&self, ui: &mut Ui, middle: f32, free: Rect) -> Option<Command> {
+        const GAP: f32 = 10.0;
+        const STEP: f32 = 34.0;
         let modified = self.session.is_modified();
-        let state = if modified { "Edited" } else { "" };
+        let state = match modified {
+            true if free.width() < 300.0 => "\u{2022}",
+            true => "Edited",
+            false => "",
+        };
         let painter = ui.painter();
         let state = painter.layout_no_wrap(state.to_owned(), style::regular(12.0), style::ACCENT);
-        let state_width = if modified {
-            state.size().x + STATE_GAP
-        } else {
-            0.0
-        };
+        // Around and after the name.
+        let extra = 2.0 * GAP + 18.0 + if modified { state.size().x + GAP } else { 0.0 };
         let mut job = egui::text::LayoutJob::simple_singleline(
             self.document.name.clone(),
             style::strong(15.0),
             style::TEXT,
         );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(free.width() - state_width);
+        let room = free.width() - extra - 2.0 * STEP;
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
         let name = painter.layout_job(job);
-        let width = name.size().x + state_width;
+        let width = name.size().x + extra;
         let left = (middle - width / 2.0)
-            .min(free.right() - width)
-            .max(free.left());
-        let rect = Rect::from_min_size(
-            pos2(left, free.center().y - name.size().y / 2.0),
-            vec2(width, name.size().y),
-        );
-        let state_at = pos2(
-            left + name.size().x + STATE_GAP,
-            free.center().y - state.size().y / 2.0,
-        );
-        painter.galley(rect.min, name, style::TEXT);
-        painter.galley(state_at, state, style::ACCENT);
-        let response = ui.interact(rect, ui.scope_id().with("name"), Sense::hover());
+            .min(free.right() - STEP - width)
+            .max(free.left() + STEP);
+        let rect =
+            Rect::from_center_size(pos2(left + width / 2.0, free.center().y), vec2(width, STEP));
+        let response = ui.interact(rect, ui.scope_id().with("name"), Sense::click());
         response.widget_info(|| {
             let edited = if modified { ", edited" } else { "" };
-            WidgetInfo::labeled(Role::Label, true, format!("{}{edited}", self.document.name))
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                format!("{}{edited}", self.document.name),
+            )
         });
+        paint_button(ui, rect, &response);
+        let painter = ui.painter();
+        let centered = |x: f32, height: f32| pos2(x, rect.center().y - height / 2.0);
+        let state_left = left + GAP + name.size().x + GAP;
+        painter.galley(centered(state_left, state.size().y), state, style::ACCENT);
+        painter.galley(centered(left + GAP, name.size().y), name, style::TEXT);
+        let arrow = Rect::from_center_size(
+            pos2(rect.right() - GAP - 5.0, rect.center().y + 0.5),
+            Vec2::splat(18.0),
+        );
+        paint_icon(painter, arrow, Icon::Down, style::MUTED);
+        let keys = shortcut(Modifiers::NONE, Key::P);
+        let response = response.on_hover_ui(|ui| style::hint(ui, "Presets", &keys));
+        let mut command = response.clicked().then_some(Command::Presets);
+        for (icon, label, key, step, x) in [
+            (
+                Icon::Left,
+                "Previous preset",
+                "PgUp",
+                -1,
+                rect.left() - STEP,
+            ),
+            (Icon::Right, "Next preset", "PgDn", 1, rect.right()),
+        ] {
+            let place = Rect::from_min_size(pos2(x, rect.top()), Vec2::splat(STEP));
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
+            if icon_button(&mut ui, icon, label, key, true).clicked() {
+                command = Some(Command::StepPreset(step));
+            }
+        }
+        command
     }
 
     pub(super) fn drawer(&mut self, ui: &mut Ui) {
-        let swapped = (self.drawer.as_ref())
-            .and_then(|drawer| drawer.swap)
+        let about = (self.drawer.as_ref())
+            .and_then(|drawer| drawer.goal.block())
             .map(|id| self.session.block(id).map(|block| block.effect));
-        if matches!(swapped, Some(None)) {
-            // The block to replace is gone.
+        if matches!(about, Some(None)) {
+            // The block it is about is gone.
             self.drawer = None;
         }
         let Some(drawer) = &mut self.drawer else {
             return;
         };
-        let swapped = swapped.flatten();
+        let (about_id, about) = about.flatten().map_or(("", ""), |e| (e.id, e.name));
         let mut close = false;
         let mut chosen = None;
         let mut picked_up = None;
@@ -196,12 +265,16 @@ impl Shell {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(2.0);
-                    match swapped {
-                        Some(effect) => {
+                    match drawer.goal {
+                        Goal::Swap(_) => {
                             ui.heading("Swap");
-                            ui.weak(format!("Replaces {}", effect.name));
+                            ui.weak(format!("Replaces {about}"));
                         }
-                        None => {
+                        Goal::Parallel { .. } => {
+                            ui.heading("In parallel");
+                            ui.weak(format!("Plays alongside {about}"));
+                        }
+                        Goal::Add => {
                             ui.heading("Gear");
                             ui.weak("Click, or drag onto the board");
                         }
@@ -212,7 +285,19 @@ impl Shell {
                 });
             });
             ui.add_space(6.0);
-            let search = search_field(ui, &mut drawer.search);
+            if let Goal::Parallel { spread, .. } = &mut drawer.goal {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.checkbox(spread, "Pan one left, one right");
+                });
+                ui.add_space(4.0);
+            }
+            let search = search_field(
+                ui,
+                &mut drawer.search,
+                "Search gear",
+                Id::unique("search gear"),
+            );
             if std::mem::take(&mut drawer.grab_focus) {
                 search.request_focus();
             }
@@ -221,7 +306,12 @@ impl Shell {
                 close = true;
             }
             ui.add_space(4.0);
-            let matches = matching(&drawer.search, swapped);
+            let matches = matching(&drawer.search, |effect| match drawer.goal {
+                Goal::Add => true,
+                Goal::Swap(_) => effect.id != about_id && effect.id != SPLIT.id,
+                Goal::Parallel { .. } => effect.id != SPLIT.id,
+            });
+            let adding = drawer.goal == Goal::Add;
             if entered {
                 chosen = matches.first().copied();
             }
@@ -232,11 +322,11 @@ impl Shell {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for effect in matches {
-                    let row = gear_row(ui, effect, swapped.is_none());
+                    let row = gear_row(ui, effect, adding);
                     if row.clicked() {
                         chosen = Some(effect);
                     }
-                    if row.drag_started() && swapped.is_none() {
+                    if row.drag_started() && adding {
                         picked_up = Some(effect);
                     }
                 }
@@ -246,32 +336,37 @@ impl Shell {
         let line = Stroke::new(1.0, style::LINE);
         ui.painter().vline(rect.right(), rect.y_range(), line);
 
-        let swap = drawer.swap;
+        let goal = drawer.goal;
         if close {
             self.drawer = None;
         }
         if let Some(effect) = picked_up {
             self.pick_up(ui.ctx(), effect);
         }
-        match (chosen, swap) {
-            (Some(effect), Some(id)) => {
+        match (chosen, goal) {
+            (Some(effect), Goal::Swap(id)) => {
                 self.session.commit();
                 self.session.replace(id, effect);
                 self.session.commit();
                 self.drawer = None;
                 self.choose_file(ui.ctx(), id);
             }
-            (Some(effect), None) => self.add_after_selection(ui.ctx(), effect, None),
+            (Some(effect), Goal::Parallel { with, spread }) => {
+                self.drawer = None;
+                self.add_in_parallel(ui.ctx(), with, effect, spread);
+            }
+            (Some(effect), Goal::Add) => self.add_after_selection(ui.ctx(), effect, None),
             (None, _) => {}
         }
     }
 }
 
-/// Effects whose names contain every word of `search`, by name.
-fn matching(search: &str, except: Option<&Descriptor>) -> Vec<&'static Descriptor> {
+/// Effects that are `wanted` and whose names contain every word of `search`, by
+/// name.
+fn matching(search: &str, wanted: impl Fn(&Descriptor) -> bool) -> Vec<&'static Descriptor> {
     let search = search.to_lowercase();
     let mut found: Vec<_> = effects::all()
-        .filter(|effect| except.is_none_or(|except| except.id != effect.id))
+        .filter(|effect| wanted(effect))
         .filter(|effect| {
             let name = effect.name.to_lowercase();
             search.split_whitespace().all(|word| name.contains(word))
@@ -287,7 +382,8 @@ fn divider(ui: &mut Ui) {
     ui.painter().vline(rect.center().x, rect.y_range(), line);
 }
 
-fn search_field(ui: &mut Ui, text: &mut String) -> egui::Response {
+/// A field to search with.
+pub fn search_field(ui: &mut Ui, text: &mut String, label: &str, id: Id) -> egui::Response {
     let frame = Frame::new()
         .fill(Color32::from_rgb(10, 10, 11))
         .corner_radius(8)
@@ -297,11 +393,12 @@ fn search_field(ui: &mut Ui, text: &mut String) -> egui::Response {
             let (icon, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
             paint_icon(ui.painter(), icon, Icon::Search, style::MUTED);
             let edit = TextEdit::singleline(text)
+                .id(id)
                 .hint_text("Search")
                 .frame(Frame::NONE)
                 .desired_width(f32::INFINITY);
             let response = ui.add(edit);
-            response.accessible_name("Search gear")
+            response.accessible_name(label)
         })
         .inner
     });
@@ -331,6 +428,7 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     let left = rect.left() + 66.0;
     let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
     let controls = match (effects::file_need(effect), effect.params.len()) {
+        _ if effect.id == SPLIT.id => "Two paths side by side".to_owned(),
         (Some(need), _) => format!("Plays a .{} file", need.extension),
         (None, 1) => "1 control".to_owned(),
         (None, count) => format!("{count} controls"),
@@ -439,18 +537,14 @@ mod tests {
     #[test]
     fn search_matches_words_in_any_order() {
         let names = |search| -> Vec<_> {
-            let found = matching(search, None);
+            let found = matching(search, |_| true);
             found.iter().map(|effect| effect.id).collect()
         };
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
         assert_eq!(names("").len(), effects::all().count());
-        let eq = tonebench_dsp::find_effect("eq");
-        assert!(
-            matching("parametric", eq)
-                .iter()
-                .all(|effect| effect.id != "eq")
-        );
+        assert!(names("split").contains(&SPLIT.id));
+        assert!(matching("parametric", |effect| effect.id != "eq").is_empty());
     }
 }

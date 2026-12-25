@@ -13,7 +13,7 @@ use glam::Vec2;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::BlockId;
 
-use super::{pointer::BoardEvent, session::Block, view::View};
+use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, view::View};
 use crate::{
     gear,
     motion::{BlockView, Board, Hover, Input, Intent},
@@ -29,16 +29,37 @@ use crate::{
 #[derive(Default)]
 struct Faces {
     copies: Vec<(&'static str, &'static Face)>,
-    used: HashMap<BlockId, (&'static str, &'static Face)>,
+    used: HashMap<(BlockId, Part), (&'static str, &'static Face)>,
+}
+
+/// The two boxes of a split.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    /// Where its lanes begin. Other gear has only this.
+    First,
+    /// Where they join.
+    Merge,
 }
 
 impl Faces {
     fn get(&mut self, id: BlockId, effect: &'static Descriptor) -> &'static Face {
-        if let Some((_, face)) = self.used.get(&id).filter(|(of, _)| *of == effect.id) {
+        self.unique((id, Part::First), effect.id, gear::face(effect))
+    }
+
+    fn merge(&mut self, id: BlockId) -> &'static Face {
+        self.unique((id, Part::Merge), "merge", gear::merge_face())
+    }
+
+    fn unique(
+        &mut self,
+        owner: (BlockId, Part),
+        kind: &'static str,
+        original: &'static Face,
+    ) -> &'static Face {
+        if let Some((_, face)) = self.used.get(&owner).filter(|(of, _)| *of == kind) {
             return face;
         }
-        let original = gear::face(effect);
-        let copies = self.copies.iter().filter(|(of, _)| *of == effect.id);
+        let copies = self.copies.iter().filter(|(of, _)| *of == kind);
         let free = std::iter::once(original)
             .chain(copies.map(|(_, face)| *face))
             .find(|face| {
@@ -49,10 +70,10 @@ impl Faces {
             });
         let face = free.unwrap_or_else(|| {
             let copy: &'static Face = Box::leak(Box::new(original.clone()));
-            self.copies.push((effect.id, copy));
+            self.copies.push((kind, copy));
             copy
         });
-        self.used.insert(id, (effect.id, face));
+        self.used.insert(owner, (kind, face));
         face
     }
 }
@@ -76,6 +97,8 @@ pub struct Stage {
     faces: Faces,
     /// What the board was last told about.
     chain: Vec<Block>,
+    /// Whether the board may show something else than it was told.
+    stale: bool,
     blocks: Vec<BlockView>,
     carry: Option<Carry>,
     /// Gear that was let go over the board and waits for [`Intent::Insert`].
@@ -91,6 +114,7 @@ impl Default for Stage {
             scene: Arc::default(),
             faces: Faces::default(),
             chain: Vec::new(),
+            stale: false,
             blocks: Vec::new(),
             carry: None,
             dropped: None,
@@ -121,10 +145,16 @@ impl Stage {
 
     /// Shows a chain. Does nothing if it is already shown.
     pub fn show(&mut self, chain: &[Block]) {
-        if self.chain != chain {
+        if std::mem::take(&mut self.stale) || self.chain != chain {
             self.chain = chain.to_vec();
             self.sync();
         }
+    }
+
+    /// Makes the next [`Self::show`] correct controls that the player left
+    /// between two steps.
+    pub fn straighten(&mut self) {
+        self.stale = true;
     }
 
     fn sync(&mut self) {
@@ -132,7 +162,7 @@ impl Stage {
         let carried = self.carry.as_ref().map(|carry| carry.id);
         self.faces
             .used
-            .retain(|id, _| carried == Some(*id) || chain.iter().any(|block| block.id == *id));
+            .retain(|(id, _), _| carried == Some(*id) || chain.iter().any(|block| block.id == *id));
         let blocks = chain
             .iter()
             .map(|block| {
@@ -148,15 +178,16 @@ impl Stage {
                         .map(|spec| spec.to_travel(spec.default))
                         .collect(),
                     bypassed: block.bypassed,
-                    lane: tonebench_engine::Lane::Main,
-                    merge: None,
+                    lane: block.lane,
+                    merge: block.is_split().then(|| self.faces.merge(block.id)),
                 }
             })
             .collect();
         let before = std::mem::replace(&mut self.blocks, blocks);
         self.board.sync(&self.blocks);
         let same_gear = before.len() == self.blocks.len()
-            && (before.iter().zip(&self.blocks)).all(|(a, b)| std::ptr::eq(a.face, b.face));
+            && (before.iter().zip(&self.blocks))
+                .all(|(a, b)| std::ptr::eq(a.face, b.face) && a.lane == b.lane);
         if !same_gear {
             self.fit();
         }
@@ -208,8 +239,8 @@ impl Stage {
     /// The part under the pointer.
     #[must_use]
     pub fn part(&self, hover: Hover) -> Option<&'static PartKind> {
-        let block = self.blocks.iter().find(|block| block.id == hover.id)?;
-        Some(&block.face.parts.get(hover.part?)?.kind)
+        let face = controls_of(self.view_of(hover.id)?);
+        Some(&face.parts.get(hover.part?)?.kind)
     }
 
     /// Whether a pedal is being dragged.
@@ -279,8 +310,8 @@ impl Stage {
     /// Marks the control that has the keyboard.
     pub fn set_focus(&mut self, focus: Option<(BlockId, usize)>) {
         self.board.set_focus(focus.and_then(|(id, param)| {
-            let block = self.blocks.iter().find(|block| block.id == id)?;
-            Some((id, Some(knob_part(block.face, param)?)))
+            let face = controls_of(self.view_of(id)?);
+            Some((id, Some(knob_part(face, param)?)))
         }));
     }
 
@@ -316,19 +347,31 @@ impl Stage {
         scene.camera = self.view.camera();
     }
 
-    /// Outline of a block in the window, as of the last [`Self::compose`].
+    /// Outline of a block in the window, as of the last [`Self::compose`]. For a
+    /// split, that is the box where its lanes begin.
     #[must_use]
     pub fn block_rect(&self, id: BlockId) -> Option<Rect> {
+        self.face_rect(self.view_of(id)?.face)
+    }
+
+    /// Outline of the box where the lanes of a split join.
+    #[must_use]
+    pub fn merge_rect(&self, id: BlockId) -> Option<Rect> {
+        self.face_rect(self.view_of(id)?.merge?)
+    }
+
+    fn face_rect(&self, face: &'static Face) -> Option<Rect> {
         let scene = self.scene();
-        let item = &scene.items[self.find(&scene, id)?];
+        let item = &scene.items[find(&scene, face)?];
         Some(self.window_rect(item.pose.center, item.face.size))
     }
 
     /// Outline of a control in the window, as of the last [`Self::compose`].
     #[must_use]
     pub fn knob_rect(&self, id: BlockId, param: usize) -> Option<Rect> {
+        let face = controls_of(self.view_of(id)?);
         let scene = self.scene();
-        let item = &scene.items[self.find(&scene, id)?];
+        let item = &scene.items[find(&scene, face)?];
         let part = &item.face.parts[knob_part(item.face, param)?];
         let PartKind::Knob { radius, .. } = part.kind else {
             return None;
@@ -342,7 +385,8 @@ impl Stage {
         const MARGIN: f32 = 12.0;
         let range = {
             let scene = self.scene();
-            self.find(&scene, id).map(|index| {
+            let face = self.view_of(id).map(|block| block.face);
+            face.and_then(|face| find(&scene, face)).map(|index| {
                 let Item { pose, face, .. } = &scene.items[index];
                 let half = face.size.y / 2.0 + MARGIN;
                 (pose.center.y - half, pose.center.y + half)
@@ -378,11 +422,19 @@ impl Stage {
         self.scene.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn find(&self, scene: &Scene, id: BlockId) -> Option<usize> {
-        let block = self.blocks.iter().find(|block| block.id == id)?;
-        let mut items = scene.items.iter();
-        items.position(|item| std::ptr::eq(item.face, block.face))
+    fn view_of(&self, id: BlockId) -> Option<&BlockView> {
+        self.blocks.iter().find(|block| block.id == id)
     }
+}
+
+fn find(scene: &Scene, face: &Face) -> Option<usize> {
+    let mut items = scene.items.iter();
+    items.position(|item| std::ptr::eq(item.face, face))
+}
+
+/// The face that has the block's controls.
+fn controls_of(block: &BlockView) -> &'static Face {
+    block.merge.unwrap_or(block.face)
 }
 
 /// A board with nothing going on, to find out where gear would be.
@@ -462,16 +514,17 @@ mod tests {
 
     #[test]
     fn twins_have_faces_of_their_own_and_copies_are_reused() {
-        let (mut controller, _processor) = tonebench_engine::engine(48_000.0, 64);
-        let mut ids = (0..3).map(|_| controller.insert("gain", 0).unwrap());
-        let ids = [ids.next(), ids.next(), ids.next()].map(Option::unwrap);
+        let ids = [1, 2, 3].map(BlockId::new);
         let gain = tonebench_dsp::find_effect("gain").unwrap();
         let mut faces = Faces::default();
         let first = faces.get(ids[0], gain);
         let second = faces.get(ids[1], gain);
         assert!(!std::ptr::eq(first, second));
         assert!(std::ptr::eq(first, faces.get(ids[0], gain)));
-        faces.used.remove(&ids[1]);
+        faces.used.remove(&(ids[1], Part::First));
         assert!(std::ptr::eq(second, faces.get(ids[2], gain)));
+        // The boxes of a split must differ too, even if they look the same.
+        let split = faces.get(ids[1], &tonebench_engine::SPLIT);
+        assert!(!std::ptr::eq(split, faces.merge(ids[1])));
     }
 }

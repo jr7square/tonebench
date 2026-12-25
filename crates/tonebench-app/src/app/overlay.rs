@@ -11,16 +11,21 @@ use eframe::egui::{
     vec2,
 };
 use tonebench_dsp::ParamSpec;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, Lane, Side};
 
 use super::{
-    Shell, block_widget, chrome,
+    Shell, block_widget,
+    chrome::{self, Goal},
     document::Popup,
     focus_on,
-    keys::{self, Command, HELP},
+    keys::{self, Command, HELP, Shortcut},
     knob_widget,
+    lanes::{self, Routed as _},
+    notes::{self, Note},
+    session::Block,
     style::{self, Icon, icon_button, key_cap},
-    value,
+    tempo::{self, Pick},
+    value::{self, Entry},
 };
 use crate::{gear, scene::PartKind};
 
@@ -39,11 +44,17 @@ pub struct Editing {
 
 impl Editing {
     /// Starts from the current value, ready to be typed over.
-    pub fn new(id: BlockId, param: usize, spec: &ParamSpec, value: f32) -> Self {
+    pub fn new(
+        id: BlockId,
+        param: usize,
+        spec: &ParamSpec,
+        value: f32,
+        note: Option<Note>,
+    ) -> Self {
         Self {
             id,
             param,
-            text: value::format(spec, value),
+            text: note.map_or_else(|| value::format(spec, value), |note| note.to_string()),
             opening: Some(true),
             wrong: false,
         }
@@ -91,20 +102,21 @@ impl Shell {
             tab: false,
         };
         let chain = self.session.chain().to_vec();
-        for (index, block) in chain.iter().enumerate() {
+        let focused = ctx.memory(|memory| memory.focused());
+        for block in &chain {
             let Some(rect) = self.stage.block_rect(block.id) else {
                 continue;
             };
             let id = block_widget(block.id);
             ui.interact(rect, id, Sense::focusable_noninteractive());
             ctx.accesskit_node_builder(id, |node| {
+                node.set_label(spoken_place(&chain, block));
+                if block.is_split() {
+                    // It has controls, but cannot be switched off.
+                    node.set_role(Role::Group);
+                    return;
+                }
                 node.set_role(Role::Switch);
-                node.set_label(format!(
-                    "{}, {} of {}",
-                    block.effect.name,
-                    index + 1,
-                    chain.len()
-                ));
                 node.set_toggled(if block.bypassed {
                     Toggled::False
                 } else {
@@ -131,8 +143,20 @@ impl Shell {
                 };
                 let id = knob_widget(block.id, param);
                 ui.interact(rect, id, Sense::focusable_noninteractive());
-                self.describe_knob(&ctx, id, block.id, param, spec, block.values[param]);
+                self.describe_knob(&ctx, id, block, param, spec);
             }
+        }
+        let clicked = ctx.input(|i| {
+            i.pointer
+                .interact_pos()
+                .filter(|_| i.pointer.any_released())
+        });
+        if let (Some(focused), Some(at), Some(readout)) = (focused, clicked, self.readout)
+            && readout.contains(at)
+        {
+            // A click outside a widget takes the keyboard from it, but the
+            // readout is part of its control.
+            ctx.memory_mut(|memory| memory.request_focus(focused));
         }
         if let Some(focused) = ctx.memory(|memory| memory.focused())
             && self.focus(&ctx).is_some()
@@ -145,15 +169,19 @@ impl Shell {
         &mut self,
         ctx: &egui::Context,
         widget: Id,
-        id: BlockId,
+        block: &Block,
         param: usize,
         spec: &ParamSpec,
-        value: f32,
     ) {
+        let (id, value) = (block.id, block.values[param]);
+        let text = match self.session.note(id, param) {
+            Some((note, synced)) => tempo::describe(spec, note, synced),
+            None => value::format(spec, value),
+        };
         ctx.accesskit_node_builder(widget, |node| {
             node.set_role(Role::Slider);
             node.set_label(spec.name);
-            node.set_value(value::format(spec, value));
+            node.set_value(text);
             node.set_numeric_value(f64::from(value));
             node.set_min_numeric_value(f64::from(spec.min));
             node.set_max_numeric_value(f64::from(spec.max));
@@ -161,28 +189,44 @@ impl Shell {
             node.add_action(Action::Decrement);
             node.add_action(Action::SetValue);
         });
+        let mut turned = None;
         let mut new = None;
         ctx.input_mut(|i| {
             i.consume_accesskit_action_requests(widget, |request| {
-                let turned = |by| Some(spec.from_travel(spec.to_travel(value) + by));
-                new = match (&request.action, &request.data) {
-                    (Action::Increment, _) => turned(0.05),
-                    (Action::Decrement, _) => turned(-0.05),
+                match (&request.action, &request.data) {
+                    (Action::Increment, _) => turned = Some(0.05),
+                    (Action::Decrement, _) => turned = Some(-0.05),
                     (Action::SetValue, Some(ActionData::NumericValue(value))) => {
-                        Some(*value as f32)
+                        new = Some(Entry::Value(*value as f32));
                     }
-                    (Action::SetValue, Some(ActionData::Value(text))) => value::parse(spec, text),
+                    (Action::SetValue, Some(ActionData::Value(text))) => {
+                        new = value::parse_entry(spec, text);
+                    }
                     _ => return false,
-                };
+                }
                 true
             });
         });
-        if let Some(value) = new {
+        if let Some(by) = turned {
             self.session.commit();
-            self.session.set_value(id, param, value);
+            self.session.turn(id, param, by);
             self.session.commit();
             ctx.request_repaint();
         }
+        if let Some(entry) = new {
+            self.enter(id, param, entry);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Applies something the player typed, in one undo step.
+    fn enter(&mut self, id: BlockId, param: usize, entry: Entry) {
+        self.session.commit();
+        match entry {
+            Entry::Value(value) => self.session.set_value(id, param, value),
+            Entry::Note(note) => self.session.set_note(id, param, Some(note)),
+        }
+        self.session.commit();
     }
 
     pub(super) fn overlays(&mut self, ui: &Ui, clear: Rect) {
@@ -208,7 +252,12 @@ impl Shell {
             let focused_block = self.by_keyboard && self.focused_knob(&ctx).is_none();
             let strength = if focused_block { 1.0 } else { 0.5 };
             let ring = Stroke::new(2.0, style::ACCENT.gamma_multiply(strength));
-            painter.rect_stroke(rect.expand(7.0), 14, ring, StrokeKind::Middle);
+            for rect in [Some(rect), self.stage.merge_rect(id)]
+                .into_iter()
+                .flatten()
+            {
+                painter.rect_stroke(rect.expand(7.0), 14, ring, StrokeKind::Middle);
+            }
             self.tools(&ctx, id, rect, clear);
         }
         self.readout(ui, &ctx, clear);
@@ -233,7 +282,7 @@ impl Shell {
                 if self.drawer.is_none() {
                     ui.add_space(12.0);
                     if style::primary_button(ui, "Add gear").clicked() {
-                        self.toggle_drawer(None);
+                        self.toggle_drawer(Goal::Add);
                     }
                 }
             });
@@ -246,7 +295,39 @@ impl Shell {
         let Some(block) = self.session.block(id) else {
             return;
         };
-        let bypassed = block.bypassed;
+        let power = if block.bypassed {
+            "Switch on"
+        } else {
+            "Bypass"
+        };
+        let tools: &[_] = if block.is_split() {
+            let (icon, label) = if self.session.is_spread(id) {
+                (Icon::Gather, "Pan lanes to the middle")
+            } else {
+                (Icon::Spread, "Pan lanes left and right")
+            };
+            &[
+                (icon, label, "W", Command::Spread),
+                (Icon::SwapLanes, "Swap lanes", "S", Command::Swap),
+                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
+                (Icon::Copy, "Duplicate", "D", Command::Duplicate),
+                (
+                    Icon::Bin,
+                    "Remove split, keep pedals",
+                    "Del",
+                    Command::Remove,
+                ),
+            ]
+        } else {
+            &[
+                (Icon::Power, power, "Space", Command::Bypass),
+                (Icon::Swap, "Swap", "S", Command::Swap),
+                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
+                (Icon::Split, "Split here", "Y", Command::Split),
+                (Icon::Copy, "Duplicate", "D", Command::Duplicate),
+                (Icon::Bin, "Remove", "Del", Command::Remove),
+            ]
+        };
         let middle = rect.center().x;
         let below = rect.bottom() + GAP + 7.0;
         let lowest = clear.bottom() - HEIGHT - GAP;
@@ -269,14 +350,9 @@ impl Shell {
             style::pill().inner_margin(Margin::same(4)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    let power = if bypassed { "Switch on" } else { "Bypass" };
-                    for (icon, label, keys, wanted) in [
-                        (Icon::Power, power, "Space", Command::Bypass),
-                        (Icon::Swap, "Swap", "S", Command::Swap),
-                        (Icon::Bin, "Remove", "Del", Command::Remove),
-                    ] {
-                        if icon_button(ui, icon, label, keys, true).clicked() {
-                            command = Some(wanted);
+                    for (icon, label, keys, wanted) in tools {
+                        if icon_button(ui, *icon, label, keys, true).clicked() {
+                            command = Some(*wanted);
                         }
                     }
                 });
@@ -289,6 +365,7 @@ impl Shell {
 
     /// The value of the control under the pointer, or else of the focused one.
     fn readout(&mut self, ui: &Ui, ctx: &egui::Context, clear: Rect) {
+        let last = self.readout.take();
         let focused = self.focused_knob(ctx);
         let edited = (self.editing.as_ref()).map(|editing| (editing.id, editing.param));
         let hovered = self.stage.hovered_knob();
@@ -316,11 +393,28 @@ impl Shell {
         // It can only be clicked once the control has been, so that it does not
         // get in the way of the controls it covers.
         let clickable = edited.is_some() || focused == Some((id, param));
-        let above = knob.top() - GAP - 48.0 >= clear.top();
-        let (position, pivot) = if above {
+        // Choosing a note takes room, so that waits until the knob is let go
+        // and makes way when the pointer goes elsewhere.
+        let note = self.session.note(id, param);
+        let near = last.map_or(knob, |last| last.union(knob)).expand(24.0);
+        let attended =
+            self.by_keyboard || self.pointer.position().is_some_and(|at| near.contains(at));
+        let can_pick = notes::can_follow(spec)
+            && clickable
+            && attended
+            && self.editing.is_none()
+            && !self.pointer.held();
+        let fits = |height| knob.top() - GAP - height >= clear.top();
+        let gear = self.stage.block_rect(id).unwrap_or(knob);
+        let (position, pivot) = if fits(if can_pick { 172.0 } else { 48.0 }) {
             (knob.center_top() - vec2(0.0, GAP), Align2::CENTER_BOTTOM)
-        } else {
+        } else if !can_pick {
             (knob.center_bottom() + vec2(0.0, GAP), Align2::CENTER_TOP)
+        } else if gear.right() + 260.0 < clear.right() {
+            // Beside the gear, to leave its other controls free.
+            (pos2(gear.right() + GAP + 7.0, knob.top()), Align2::LEFT_TOP)
+        } else {
+            (pos2(gear.left() - GAP - 7.0, knob.top()), Align2::RIGHT_TOP)
         };
         let area = Area::new(Id::unique("readout"))
             .fixed_pos(position)
@@ -331,39 +425,61 @@ impl Shell {
             .order(Order::Foreground);
         let mut start = false;
         let mut finished = None;
-        area.show(ctx, |ui| {
+        let mut pick = None;
+        let shown = area.show(ctx, |ui| {
             let frame = style::pill().inner_margin(Margin::symmetric(12, 7));
-            let response = frame.show(ui, |ui| {
+            frame.show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.set_width(84.0);
+                    ui.set_width(match (can_pick, note) {
+                        (true, _) => tempo::PICKER_WIDTH,
+                        (false, Some((_, synced))) if synced.octaves != 0 => 180.0,
+                        (false, Some(_)) => 120.0,
+                        (false, None) => 84.0,
+                    });
                     ui.spacing_mut().item_spacing.y = 1.0;
                     let name = RichText::new(spec.name).font(style::regular(11.0));
                     ui.label(name.color(style::MUTED));
-                    match &mut self.editing {
-                        Some(editing) => finished = value_field(ui, spec, editing),
-                        None => {
-                            let text = value::format(spec, value);
-                            ui.label(RichText::new(text).font(style::strong(16.0)));
-                        }
+                    if let Some(editing) = &mut self.editing {
+                        finished = value_field(ui, spec, editing);
+                        return;
+                    }
+                    let text = match note {
+                        Some((note, _)) => tempo::name(note),
+                        None => value::format(spec, value),
+                    };
+                    let mut label = ui.label(RichText::new(text).font(style::strong(16.0)));
+                    if let Some((note, synced)) = note {
+                        label |= tempo::sounding(ui, spec, note, synced);
+                    }
+                    if clickable {
+                        let label = label.interact(Sense::CLICK);
+                        start = label.clicked();
+                        label.on_hover_cursor(CursorIcon::Text);
+                    }
+                    if can_pick {
+                        pick = tempo::note_picker(ui, note.map(|(note, _)| note));
                     }
                 });
             });
-            if clickable && self.editing.is_none() {
-                let response = response.response.interact(Sense::CLICK);
-                start = response.clicked();
-                response.on_hover_cursor(CursorIcon::Text);
-            }
         });
+        self.readout = clickable.then_some(shown.response.rect);
         if start {
-            self.editing = Some(Editing::new(id, param, spec, value));
+            let note = note.map(|(note, _)| note);
+            self.editing = Some(Editing::new(id, param, spec, value, note));
+            ctx.request_repaint();
+        }
+        if let Some(pick) = pick {
+            match pick {
+                Pick::Toggle => self.toggle_follow(id, param),
+                Pick::Note(note) => self.choose_note(id, param, Some(note)),
+            }
+            focus_on(ctx, knob_widget(id, param));
             ctx.request_repaint();
         }
         if let Some(entered) = finished {
             self.editing = None;
-            if let Some(value) = entered {
-                self.session.commit();
-                self.session.set_value(id, param, value);
-                self.session.commit();
+            if let Some(entry) = entered {
+                self.enter(id, param, entry);
             }
             // Back to the control, to go on with the keyboard.
             focus_on(ctx, knob_widget(id, param));
@@ -384,6 +500,11 @@ impl Shell {
                     self.popup = Some(Popup::Audio(panel));
                 }
             }
+            Some(Popup::Library(panel)) => {
+                if let Some(panel) = self.library_view(ctx, panel) {
+                    self.popup = Some(Popup::Library(panel));
+                }
+            }
             Some(Popup::Unsaved(leave)) => {
                 if !self.session.is_modified() {
                     // Saved or undone in the meantime.
@@ -392,7 +513,11 @@ impl Shell {
                 }
                 let question = Question {
                     title: format!("Save changes to {}?", self.document.name),
-                    text: "They will be lost otherwise.",
+                    text: if self.files.library().is_some() {
+                        "Otherwise they are kept with your presets, under Unsaved edits."
+                    } else {
+                        "They will be lost otherwise."
+                    },
                     yes: "Save",
                     no: Some("Don't save"),
                 };
@@ -403,16 +528,16 @@ impl Shell {
                     Some(Answer::Cancel) => self.stay(),
                 }
             }
-            Some(Popup::Overwrite(save)) => {
+            Some(Popup::Overwrite(replacing)) => {
                 let question = Question {
-                    title: format!("Replace {}?", save.file_name()),
+                    title: format!("Replace {}?", replacing.file_name()),
                     text: "A different file with this name is already there.",
                     yes: "Replace",
                     no: None,
                 };
                 match question.ask(ctx) {
-                    None => self.popup = Some(Popup::Overwrite(save)),
-                    Some(Answer::Yes) => self.overwrite(ctx, save),
+                    None => self.popup = Some(Popup::Overwrite(replacing)),
+                    Some(Answer::Yes) => self.overwrite(ctx, replacing),
                     Some(Answer::No | Answer::Cancel) => self.stay(),
                 }
             }
@@ -423,7 +548,9 @@ impl Shell {
     fn help(&mut self, ctx: &egui::Context) -> bool {
         let modal = Modal::new(Id::unique("help")).frame(popup_frame(26));
         let response = modal.show(ctx, |ui| {
-            ui.set_width(660.0);
+            let screen = ctx.content_rect().size();
+            let count = if screen.x > 1100.0 { 3 } else { 2 };
+            ui.set_width(340.0 * count as f32);
             let mut close = false;
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Keyboard shortcuts").font(style::strong(18.0)));
@@ -432,35 +559,13 @@ impl Shell {
                 });
             });
             ui.add_space(10.0);
-            ui.columns(2, |columns| {
-                for (index, (heading, rows)) in HELP.iter().enumerate() {
-                    let ui = &mut columns[index % 2];
-                    ui.label(RichText::new(*heading).color(style::ACCENT));
-                    ui.add_space(2.0);
-                    for (keys, action) in *rows {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 4.0;
-                            let left = ui.cursor().left();
-                            for (index, key) in keys.iter().enumerate() {
-                                if index > 0 {
-                                    ui.add_space(3.0);
-                                }
-                                for cap in key.split('+') {
-                                    let cap = if cap == "CMD" {
-                                        keys::command_name()
-                                    } else {
-                                        cap
-                                    };
-                                    key_cap(ui, cap);
-                                }
-                            }
-                            let used = ui.cursor().left() - left;
-                            ui.add_space((150.0 - used).max(8.0));
-                            ui.label(*action);
-                        });
+            let list = egui::ScrollArea::vertical().max_height(screen.y - 220.0);
+            list.show(ui, |ui| {
+                ui.columns(count, |columns| {
+                    for (index, (heading, rows)) in HELP.iter().enumerate() {
+                        shortcuts(&mut columns[index % count], heading, rows);
                     }
-                    ui.add_space(14.0);
-                }
+                });
             });
             ui.separator();
             ui.add_space(4.0);
@@ -497,20 +602,29 @@ impl Shell {
             .pivot(Align2::CENTER_BOTTOM)
             .order(Order::Tooltip);
         let mut dismissed = false;
+        let mut followed = false;
         area.show(ctx, |ui| {
             let frame = style::pill().inner_margin(Margin::symmetric(14, 6));
             frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_min_height(34.0);
                     let label = ui.label(&notice.text);
                     ctx.accesskit_node_builder(label.id, |node| {
                         node.set_live(egui::accesskit::Live::Polite);
                     });
+                    if let Some(action) = &notice.action {
+                        let text = RichText::new(action.label()).font(style::strong(13.5));
+                        followed = ui.button(text.color(style::ACCENT)).clicked();
+                    }
                     dismissed = icon_button(ui, Icon::Close, "Dismiss", "", true).clicked();
                 });
             });
         });
-        if dismissed {
-            self.notice = None;
+        if followed || dismissed {
+            let action = self.notice.take().and_then(|notice| notice.action);
+            if let Some(action) = action.filter(|_| followed) {
+                self.follow(ctx, action);
+            }
         }
     }
 
@@ -534,9 +648,25 @@ impl Shell {
     }
 }
 
+/// What a screen reader says about a block.
+fn spoken_place(chain: &[Block], block: &Block) -> String {
+    let place = lanes::place(chain, block.id).unwrap_or_default();
+    let count = lanes::children(chain, place.lane).count();
+    let lane = match place.lane {
+        Lane::Main => "",
+        Lane::Branch(_, Side::A) => " in the upper lane",
+        Lane::Branch(_, Side::B) => " in the lower lane",
+    };
+    format!(
+        "{}, {} of {count}{lane}",
+        block.effect.name,
+        place.index + 1
+    )
+}
+
 /// Edits a value. Returns the result once finished, which is `None` inside if
 /// it was abandoned.
-fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<Option<f32>> {
+fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<Option<Entry>> {
     let id = Id::unique("value");
     let opening = editing.opening.take();
     if let Some(select) = opening {
@@ -575,8 +705,8 @@ fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<O
     if opening.is_some() || !(enter || response.lost_focus()) {
         return None;
     }
-    match value::parse(spec, &editing.text) {
-        Some(value) => Some(Some(value)),
+    match value::parse_entry(spec, &editing.text) {
+        Some(entry) => Some(Some(entry)),
         None if enter => {
             editing.wrong = true;
             response.request_focus();
@@ -645,6 +775,34 @@ impl Question {
         let cancelled = response.should_close().then_some(Answer::Cancel);
         response.inner.or(cancelled)
     }
+}
+
+fn shortcuts(ui: &mut Ui, heading: &str, rows: &[Shortcut]) {
+    ui.label(RichText::new(heading).color(style::ACCENT));
+    ui.add_space(2.0);
+    for (keys, action) in rows {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let left = ui.cursor().left();
+            for (index, key) in keys.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(3.0);
+                }
+                for cap in key.split('+') {
+                    let cap = if cap == "CMD" {
+                        keys::command_name()
+                    } else {
+                        cap
+                    };
+                    key_cap(ui, cap);
+                }
+            }
+            let used = ui.cursor().left() - left;
+            ui.add_space((150.0 - used).max(8.0));
+            ui.label(*action);
+        });
+    }
+    ui.add_space(14.0);
 }
 
 pub(super) fn popup_frame(margin: i8) -> Frame {

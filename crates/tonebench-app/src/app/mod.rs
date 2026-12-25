@@ -12,8 +12,11 @@ mod document;
 pub mod effects;
 pub mod files;
 pub mod keys;
+pub mod lanes;
 pub mod latency;
+pub mod library;
 pub mod meters;
+pub mod notes;
 pub mod offscreen;
 mod overlay;
 pub mod pointer;
@@ -23,6 +26,7 @@ pub mod silent;
 pub mod stage;
 pub mod style;
 mod tape;
+pub mod tempo;
 #[cfg(test)]
 mod tests;
 pub mod value;
@@ -39,15 +43,17 @@ use eframe::{
     egui_wgpu,
 };
 use tonebench_dsp::Descriptor;
-use tonebench_engine::{BlockId, Error, MAX_BLOCKS};
+use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 
 use self::{
     audio::Audio,
-    chrome::Drawer,
+    chrome::{Drawer, Goal},
     document::{Document, Popup},
     effects::engine,
     files::{Dialog, Files},
     keys::Command,
+    lanes::Routed as _,
+    library::{Library, NoticeAction},
     meters::Meters,
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
@@ -55,6 +61,7 @@ use self::{
     settings::Store,
     silent::Silent,
     stage::Stage,
+    tempo::Tempo,
 };
 use crate::motion::{Input, Intent};
 
@@ -84,14 +91,18 @@ pub struct Shell {
     /// Where the tapes of the last frame are, which are not part of the board.
     tapes: Vec<Rect>,
     files: Files,
+    library: Library,
     document: Document,
     drawer: Option<Drawer>,
     popup: Option<Popup>,
+    tempo: Tempo,
     selected: Option<BlockId>,
     /// Whether the player is getting around by keyboard, which needs clearer
     /// marks than the pointer does.
     by_keyboard: bool,
     editing: Option<Editing>,
+    /// Where the readout was in the last frame, if it can be clicked.
+    readout: Option<Rect>,
     notice: Option<Notice>,
     /// A native dialog that is waiting to be shown by the window.
     dialog: Option<Dialog>,
@@ -109,6 +120,7 @@ pub struct Shell {
 struct Notice {
     text: String,
     until: f64,
+    action: Option<NoticeAction>,
 }
 
 /// What has the keyboard: a block, or one of its controls.
@@ -144,17 +156,20 @@ impl Shell {
             audio: Audio::default(),
             meters: Meters::default(),
             silent: Some(Silent::start(processor)),
+            files: Files::start(ctx, store.folder.clone()),
+            library: Library::default(),
             store,
             stage,
             pointer: Pointer::default(),
             tapes: Vec::new(),
-            files: Files::default(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
             popup: None,
+            tempo: Tempo::default(),
             selected: None,
             by_keyboard: false,
             editing: None,
+            readout: None,
             notice: None,
             dialog: None,
             reveal: None,
@@ -168,7 +183,12 @@ impl Shell {
     /// Opens a preset file in the background.
     pub fn open(&mut self, ctx: &egui::Context, path: PathBuf) {
         self.drawer = None;
-        self.files.read(ctx, path);
+        self.library.opened = true;
+        if files::has_extension(&path, library::bundle::EXTENSION) {
+            self.import(ctx, path);
+        } else {
+            self.files.read(path);
+        }
     }
 
     /// Takes a request to show a native file dialog.
@@ -189,6 +209,7 @@ impl Shell {
         self.guard_closing(&ctx);
         self.take_dropped_files(&ctx);
         self.watch_levels(&ctx, now);
+        self.poll_tapping(&ctx, now);
 
         // The board goes behind the chrome, but is drawn once this frame's
         // input has been handled.
@@ -206,6 +227,7 @@ impl Shell {
         self.stage.show(self.session.chain());
         self.apply_gains();
         self.sync_engine(&ctx, now);
+        self.guard(&ctx, now);
 
         let elapsed = match self.last_frame {
             Some(last) => (now - last).min(LONGEST_STEP),
@@ -294,6 +316,7 @@ impl Shell {
             );
             if pressed {
                 self.by_keyboard = false;
+                self.finish_tapping();
                 self.session.commit();
                 self.editing = None;
                 let widget = match (self.stage.hovered_knob(), self.stage.hover()) {
@@ -315,18 +338,20 @@ impl Shell {
         for intent in self.stage.intents() {
             match intent {
                 Intent::Insert { to } => {
-                    let index = to.index;
                     if let Some((id, effect)) = self.stage.take_dropped() {
-                        self.add(ctx, id, effect, index, None);
+                        self.add(ctx, id, effect, to, None);
                     }
                 }
-                Intent::Move { id, to } => self.session.move_to(id, to.index),
+                Intent::Move { id, to } => self.session.move_to(id, to),
                 Intent::SetKnob { id, param, travel } => {
                     self.session.set_travel(id, param, travel);
                 }
                 Intent::SetBypassed { id, bypassed } => self.session.set_bypassed(id, bypassed),
                 Intent::Select(id) => self.selected = id,
-                Intent::GestureEnded => self.session.commit(),
+                Intent::GestureEnded => {
+                    self.session.commit();
+                    self.stage.straighten();
+                }
             }
         }
     }
@@ -345,16 +370,18 @@ impl Shell {
         }
     }
 
+    /// Adds gear to the board. If it needs a file and none is given, asks for
+    /// one.
     fn add(
         &mut self,
         ctx: &egui::Context,
         id: BlockId,
         effect: &'static Descriptor,
-        index: usize,
+        to: Place,
         file: Option<&Path>,
     ) {
         self.session.commit();
-        if let Err(error) = self.session.insert(id, effect, index) {
+        if let Err(error) = self.session.insert(id, effect, to) {
             self.notify(ctx, sentence(&error));
             return;
         }
@@ -366,36 +393,73 @@ impl Shell {
             None => self.choose_file(ctx, id),
         }
         self.session.commit();
+        self.select(ctx, id);
+    }
+
+    /// Selects a block and scrolls to it.
+    fn select(&mut self, ctx: &egui::Context, id: BlockId) {
         self.selected = Some(id);
         self.reveal = Some(id);
         ctx.request_repaint();
     }
 
-    /// Adds an effect after the selected block, or at the end. If it needs a
-    /// file and none is given, asks for one.
+    /// Adds an effect after the selected block, or at the end. A selected split
+    /// is filled first if one of its lanes is empty.
     fn add_after_selection(
         &mut self,
         ctx: &egui::Context,
         effect: &'static Descriptor,
         file: Option<&Path>,
     ) {
-        let index = (self.selected)
-            .and_then(|id| self.session.index(id))
-            .map_or(MAX_BLOCKS, |index| index + 1);
-        match self.session.new_id() {
-            Ok(id) => self.add(ctx, id, effect, index, file),
-            Err(error) => self.notify(ctx, sentence(&error)),
-        }
+        let chain = self.session.chain();
+        let selected = self.selected.and_then(|id| self.session.block(id));
+        let empty_lane = selected.filter(|block| block.is_split()).and_then(|split| {
+            let lanes = [Side::A, Side::B].map(|side| Lane::Branch(split.id, side));
+            (lanes.into_iter()).find(|lane| lanes::children(chain, *lane).next().is_none())
+        });
+        let to = match (empty_lane, selected) {
+            (Some(lane), _) => Place { lane, index: 0 },
+            (None, Some(block)) => {
+                let place = lanes::place(chain, block.id).unwrap_or_default();
+                Place {
+                    index: place.index + 1,
+                    ..place
+                }
+            }
+            (None, None) => Place::from(usize::MAX),
+        };
+        let id = self.session.new_id();
+        self.add(ctx, id, effect, to, file);
+    }
+
+    /// Adds an effect that plays alongside a block, in one undo step. With
+    /// `spread`, one is heard on the left and the other on the right.
+    fn add_in_parallel(
+        &mut self,
+        ctx: &egui::Context,
+        with: BlockId,
+        effect: &'static Descriptor,
+        spread: bool,
+    ) {
+        self.session.commit();
+        let id = match self.session.insert_beside(with, effect, spread) {
+            Ok(id) => id,
+            Err(error) => {
+                self.notify(ctx, sentence(&error));
+                return;
+            }
+        };
+        self.choose_file(ctx, id);
+        self.session.commit();
+        self.select(ctx, id);
     }
 
     fn pick_up(&mut self, ctx: &egui::Context, effect: &'static Descriptor) {
-        if !self.session.has_room() {
+        if self.session.has_room() {
+            let id = self.session.new_id();
+            self.stage.pick_up(id, effect);
+        } else {
             self.notify(ctx, sentence(&Error::ChainFull));
-            return;
-        }
-        match self.session.new_id() {
-            Ok(id) => self.stage.pick_up(id, effect),
-            Err(error) => self.notify(ctx, sentence(&error)),
         }
     }
 
@@ -460,10 +524,13 @@ impl Shell {
         }
         let turning =
             ctx.input(|i| i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::ArrowDown));
-        if !turning && !self.pointer.held() && self.by_keyboard {
+        let idle = !turning && !self.pointer.held() && !self.tempo.is_tapping();
+        if idle && self.by_keyboard {
             // Holding an arrow key is one gesture.
             self.session.commit();
         }
+        // A command may have moved it.
+        let focus = self.focus(ctx);
         if focus.is_some_and(|(id, _)| self.selected != Some(id)) {
             // Moved here with Tab or by a screen reader.
             self.selected = focus.map(|(id, _)| id);
@@ -476,28 +543,69 @@ impl Shell {
 
     /// Carries out a command from the keyboard or a button.
     fn run(&mut self, ctx: &egui::Context, command: Command) {
-        if !matches!(command, Command::Turn(_)) {
+        if command != Command::Tap {
+            self.finish_tapping();
+        }
+        if !command.continues() {
             self.session.commit();
         }
         let block = self.selected.filter(|id| self.session.index(*id).is_some());
         let knob = self.focused_knob(ctx);
         match command {
             Command::New => self.leave(ctx, document::Leave::New),
-            Command::Open => self.leave(ctx, document::Leave::Open),
+            Command::Presets => self.toggle_library(ctx),
+            Command::StepPreset(step) => self.step_preset(ctx, step),
             Command::Save => self.save(ctx),
             Command::SaveAs => self.save_as(ctx),
             Command::Undo => self.session.undo(),
             Command::Redo => self.session.redo(),
-            Command::Gear => self.toggle_drawer(None),
-            Command::Swap => {
+            Command::Gear => self.toggle_drawer(Goal::Add),
+            Command::Swap => match block {
+                Some(id) if self.is_split(id) => self.session.swap_lanes(id),
+                Some(id) => self.toggle_drawer(Goal::Swap(id)),
+                None => {}
+            },
+            Command::Parallel => {
                 if let Some(id) = block {
-                    self.toggle_drawer(Some(id));
+                    self.toggle_drawer(Goal::Parallel {
+                        with: id,
+                        spread: self.suits_spread(id),
+                    });
+                }
+            }
+            Command::Split => {
+                let place = block.and_then(|id| lanes::place(self.session.chain(), id));
+                let to = place.map_or(Place::from(usize::MAX), |place| Place {
+                    index: place.index + 1,
+                    ..place
+                });
+                let id = self.session.new_id();
+                self.add(ctx, id, &SPLIT, to, None);
+            }
+            Command::Spread => {
+                if let Some(id) = block.filter(|id| self.is_split(*id)) {
+                    self.session.set_spread(id, !self.session.is_spread(id));
+                }
+            }
+            Command::Duplicate => {
+                if let Some(id) = block {
+                    match self.session.duplicate(id) {
+                        Ok(copy) => self.select(ctx, copy),
+                        Err(error) => self.notify(ctx, sentence(&error)),
+                    }
+                }
+            }
+            Command::Tap => self.tap(ctx),
+            Command::Follow => {
+                if let Some((id, param)) = knob {
+                    self.toggle_follow(id, param);
                 }
             }
             Command::Audio => self.open_audio_panel(ctx),
             Command::Help => self.popup = Some(Popup::Help),
-            Command::Previous => self.select_neighbour(ctx, -1),
-            Command::Next => self.select_neighbour(ctx, 1),
+            Command::Previous | Command::Next | Command::Across(_) => {
+                self.select_neighbour(ctx, command);
+            }
             Command::Turn(_) | Command::TurnTo(_) | Command::Reset | Command::Type => {
                 self.by_keyboard = true;
                 match (knob, block) {
@@ -508,12 +616,15 @@ impl Shell {
                     (None, None) => {}
                 }
             }
-            Command::Shift(places) => {
-                if let Some(id) = block
-                    && let Some(index) = self.session.index(id)
-                {
-                    self.session
-                        .move_to(id, index.saturating_add_signed(places));
+            Command::Shift(_) | Command::ShiftAcross(_) => {
+                let chain = self.session.chain();
+                let to = block.and_then(|id| match command {
+                    Command::ShiftAcross(side) => lanes::step_across(chain, id, side),
+                    Command::Shift(places) => lanes::step(chain, id, places > 0),
+                    _ => None,
+                });
+                if let Some((id, to)) = block.zip(to) {
+                    self.session.move_to(id, to);
                     self.reveal = Some(id);
                 }
             }
@@ -523,7 +634,9 @@ impl Shell {
                 }
             }
             Command::Bypass => {
-                if let Some(block) = block.and_then(|id| self.session.block(id)) {
+                let block = block.and_then(|id| self.session.block(id));
+                // A split has no footswitch.
+                if let Some(block) = block.filter(|block| !block.is_split()) {
                     let (id, bypassed) = (block.id, !block.bypassed);
                     self.session.set_bypassed(id, bypassed);
                 }
@@ -535,7 +648,7 @@ impl Shell {
             }
             Command::Deselect => self.let_go(ctx),
         }
-        if !matches!(command, Command::Turn(_)) {
+        if !command.continues() {
             self.session.commit();
         }
         if self
@@ -547,19 +660,41 @@ impl Shell {
         ctx.request_repaint();
     }
 
+    fn is_split(&self, id: BlockId) -> bool {
+        self.session.block(id).is_some_and(|block| block.is_split())
+    }
+
+    /// Whether to suggest panning a block and what is added alongside it. That
+    /// suits two amps, unless one of them is already part of a panned pair:
+    /// panning it again could silence it.
+    fn suits_spread(&self, id: BlockId) -> bool {
+        let chain = self.session.chain();
+        let Some(index) = self.session.index(id) else {
+            return false;
+        };
+        let inside = &chain[lanes::span(chain, index)];
+        let outer = |id: &BlockId| match self.session.block(*id)?.lane {
+            Lane::Main => None,
+            Lane::Branch(split, _) => Some(split),
+        };
+        let mut around = std::iter::successors(outer(&id), outer);
+        inside.iter().any(|block| block.effect.id == "nam")
+            && !inside.iter().any(|block| self.session.is_spread(block.id))
+            && !around.any(|split| self.session.is_spread(split))
+    }
+
     fn adjust(&mut self, id: BlockId, param: usize, command: Command) {
         let Some(block) = self.session.block(id) else {
             return;
         };
         let (spec, value) = (block.effect.params[param], block.values[param]);
         match command {
-            Command::Turn(by) => {
-                let travel = (spec.to_travel(value) + by).clamp(0.0, 1.0);
-                self.session.set_travel(id, param, travel);
-            }
+            Command::Turn(by) => self.session.turn(id, param, by),
             Command::TurnTo(travel) => self.session.set_travel(id, param, travel),
-            Command::Reset => self.session.set_value(id, param, spec.default),
-            Command::Type => self.editing = Some(Editing::new(id, param, &spec, value)),
+            Command::Reset => self.session.reset(id, param),
+            Command::Type => {
+                self.editing = Some(Editing::new(id, param, &spec, value, block.notes[param]));
+            }
             _ => {}
         }
     }
@@ -576,18 +711,20 @@ impl Shell {
         }
     }
 
-    fn select_neighbour(&mut self, ctx: &egui::Context, step: isize) {
+    /// Selects the block that is one step away in the direction of `command`.
+    fn select_neighbour(&mut self, ctx: &egui::Context, command: Command) {
         self.by_keyboard = true;
         let chain = self.session.chain();
-        let Some(last) = chain.len().checked_sub(1) else {
+        let from = self.selected.filter(|id| self.session.index(*id).is_some());
+        let to = match (from, command) {
+            (Some(id), Command::Across(side)) => lanes::across(chain, id, side).or(from),
+            (Some(id), _) => lanes::along(chain, id, command == Command::Next).or(from),
+            (None, Command::Previous) => chain.last().map(|block| block.id),
+            (None, _) => chain.first().map(|block| block.id),
+        };
+        let Some(block) = to.and_then(|id| self.session.block(id)) else {
             return;
         };
-        let index = match self.selected.and_then(|id| self.session.index(id)) {
-            Some(index) => index.saturating_add_signed(step).min(last),
-            None if step > 0 => 0,
-            None => last,
-        };
-        let block = &chain[index];
         // Stay on the same control if there is one.
         let widget = match self.focused_knob(ctx) {
             Some((_, param)) if !block.effect.params.is_empty() => {
@@ -616,8 +753,21 @@ impl Shell {
     }
 
     fn notify(&mut self, ctx: &egui::Context, text: String) {
+        self.show(ctx, text, None);
+    }
+
+    /// Shows a message with a button.
+    fn notify_with(&mut self, ctx: &egui::Context, text: String, action: NoticeAction) {
+        self.show(ctx, text, Some(action));
+    }
+
+    fn show(&mut self, ctx: &egui::Context, text: String, action: Option<NoticeAction>) {
         let until = ctx.input(|i| i.time) + NOTICE_SECONDS;
-        self.notice = Some(Notice { text, until });
+        self.notice = Some(Notice {
+            text,
+            until,
+            action,
+        });
         ctx.request_repaint();
     }
 

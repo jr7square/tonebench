@@ -1,17 +1,26 @@
-//! Presets: opening, saving, and not losing work.
+//! The preset being edited: opening, saving, and not losing work.
+//!
+//! Switching presets never asks a question, because it happens on stage. A
+//! saved preset always sounds as it was saved, and edits that were not saved
+//! are set aside in the library, from where they can be brought back.
 
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ViewportCommand};
-use tonebench_engine::{BlockId, Preset};
+use tonebench_engine::{BlockId, Error, Preset};
 
 use super::{
     Shell,
     audio_panel::AudioPanel,
     effects,
-    files::{Dialog, Done, Overwrite, SaveError},
+    files::{self, Dialog, Done, Overwrite, SaveError},
+    library::{
+        NoticeAction, bundle,
+        folder::{Draft, display_name, safe_name, stem},
+        panel::Panel,
+    },
     sentence,
-    session::Block,
+    session::Snapshot,
 };
 
 /// The preset being edited.
@@ -22,14 +31,24 @@ pub struct Document {
     file: Option<SavedFile>,
     /// A write in progress.
     saving: Option<Save>,
+    /// Whether to save once more after that, or after renaming.
+    save_again: bool,
+    /// Whether its file is being given another name.
+    renaming: bool,
     /// What to do once saved.
     after_saving: Option<Leave>,
+    /// The draft in the library that holds an older state of these edits.
+    pub(super) draft: Option<u64>,
     /// Work the player agreed to lose, while choosing what to open instead.
-    given_up: Option<Vec<Block>>,
+    given_up: Option<Mark>,
     /// Whether closing the window has been cleared.
     closing: bool,
 }
 
+/// The state of the session, to tell later whether it is still the same.
+type Mark = Snapshot;
+
+#[derive(Clone)]
 struct SavedFile {
     path: PathBuf,
     /// What the file held then, to notice changes by someone else.
@@ -38,16 +57,12 @@ struct SavedFile {
 
 /// A preset to write.
 pub struct Save {
-    path: PathBuf,
+    /// Tells the answer from those to earlier saves.
+    ticket: u64,
+    /// The file, or nothing to have the library find a name for a new one.
+    path: Option<PathBuf>,
     preset: Preset,
-    chain: Vec<Block>,
-}
-
-impl Save {
-    /// Name of the file.
-    pub fn file_name(&self) -> String {
-        stem(&self.path)
-    }
+    mark: Mark,
 }
 
 /// Something that replaces the current chain.
@@ -66,9 +81,31 @@ pub enum Leave {
 
 /// A preset that has been read from a file.
 pub struct Loaded {
-    path: PathBuf,
-    text: String,
-    preset: Preset,
+    /// The file.
+    pub path: PathBuf,
+    /// What it holds.
+    pub text: String,
+    /// The same, understood.
+    pub preset: Preset,
+}
+
+/// Something whose name is already in use by a file.
+pub enum Replacing {
+    /// Saving the preset being edited.
+    Save(Save),
+    /// Exporting a preset to this file.
+    Export(PathBuf, Preset),
+}
+
+impl Replacing {
+    /// Name of the file.
+    pub fn file_name(&self) -> String {
+        let path = match self {
+            Self::Save(save) => save.path.as_deref(),
+            Self::Export(path, _) => Some(path.as_path()),
+        };
+        path.map(stem).unwrap_or_default()
+    }
 }
 
 /// A dialog in front of everything.
@@ -77,10 +114,12 @@ pub enum Popup {
     Help,
     /// Audio settings.
     Audio(AudioPanel),
+    /// The presets.
+    Library(Panel),
     /// There is unsaved work.
     Unsaved(Leave),
-    /// Saving would replace a file.
-    Overwrite(Save),
+    /// A file would be replaced.
+    Overwrite(Replacing),
 }
 
 impl Default for Document {
@@ -89,17 +128,14 @@ impl Default for Document {
             name: "Untitled".to_owned(),
             file: None,
             saving: None,
+            save_again: false,
+            renaming: false,
             after_saving: None,
+            draft: None,
             given_up: None,
             closing: false,
         }
     }
-}
-
-fn stem(path: &Path) -> String {
-    path.file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 impl Document {
@@ -107,69 +143,102 @@ impl Document {
     pub fn path(&self) -> Option<&Path> {
         self.file.as_ref().map(|file| file.path.as_path())
     }
+
+    /// The file that will be shown next, or else the current one.
+    pub fn next_path(&self) -> Option<&Path> {
+        match &self.after_saving {
+            Some(Leave::Load(loaded)) => Some(&loaded.path),
+            _ => self.path(),
+        }
+    }
+
+    /// Notes that the file is about to get another name.
+    pub fn start_renaming(&mut self) {
+        self.renaming = true;
+    }
+
+    fn saved(name: &str, path: PathBuf, text: String) -> Self {
+        Self {
+            name: display_name(name).unwrap_or_else(|| stem(&path)),
+            file: Some(SavedFile { path, text }),
+            ..Self::default()
+        }
+    }
 }
 
 impl Shell {
-    /// Saves to the current file, or asks for one.
+    fn mark(&self) -> Mark {
+        self.session.snapshot().clone()
+    }
+
+    /// Saves to the current file, or asks for a name.
     pub(super) fn save(&mut self, ctx: &egui::Context) {
+        self.finish_tapping();
+        if self.document.saving.is_some() || self.document.renaming {
+            self.document.save_again = true;
+            return;
+        }
         match &self.document.file {
             Some(file) => {
                 let (path, expected) = (file.path.clone(), file.text.clone());
-                let name = self.document.name.clone();
-                self.write_to(ctx, path, name, Overwrite::IfUnchanged(expected));
+                let preset = self.session.preset(&self.document.name);
+                self.write(Some(path), preset, Overwrite::IfUnchanged(expected));
             }
             None => self.save_as(ctx),
         }
     }
 
-    /// Asks where to save.
+    /// Asks for a name to save under.
     pub(super) fn save_as(&mut self, ctx: &egui::Context) {
-        if self.files_free(ctx) {
-            // Characters that some file systems do not allow.
-            let name = self
-                .document
-                .name
-                .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+        self.finish_tapping();
+        if self.files.library().is_some() {
+            self.popup = Some(Popup::Library(self.naming_panel()));
+        } else if self.dialog_free(ctx) {
+            let name = safe_name(&self.document.name);
             self.dialog = Some(Dialog::Save { name });
         } else {
             self.document.after_saving = None;
         }
     }
 
-    fn write_to(&mut self, ctx: &egui::Context, path: PathBuf, name: String, overwrite: Overwrite) {
-        if !self.files_free(ctx) {
-            self.document.after_saving = None;
-            return;
-        }
-        let save = Save {
-            path,
-            preset: self.session.preset(&name),
-            chain: self.session.chain().to_vec(),
-        };
-        self.start_writing(ctx, save, overwrite);
+    /// Saves as a new preset in the library.
+    pub(super) fn save_new(&mut self, name: &str) {
+        let preset = self.session.preset(name);
+        self.write(None, preset, Overwrite::Never);
     }
 
-    fn start_writing(&mut self, ctx: &egui::Context, save: Save, overwrite: Overwrite) {
-        self.files
-            .write(ctx, save.path.clone(), save.preset.clone(), overwrite);
+    fn write(&mut self, path: Option<PathBuf>, preset: Preset, overwrite: Overwrite) {
+        let save = Save {
+            ticket: self.library.ticket(),
+            path,
+            preset,
+            mark: self.mark(),
+        };
+        self.start_writing(save, overwrite);
+    }
+
+    fn start_writing(&mut self, save: Save, overwrite: Overwrite) {
+        let (ticket, preset) = (save.ticket, save.preset.clone());
+        match save.path.clone() {
+            Some(path) => self.files.write(ticket, path, preset, overwrite),
+            None => self
+                .files
+                .with_library(move |folder| Done::Wrote(ticket, folder.add(&preset))),
+        }
         self.document.saving = Some(save);
     }
 
     /// Replaces the file after the player has agreed to it.
-    pub(super) fn overwrite(&mut self, ctx: &egui::Context, save: Save) {
-        if self.files_free(ctx) {
-            self.start_writing(ctx, save, Overwrite::Always);
+    pub(super) fn overwrite(&mut self, ctx: &egui::Context, replacing: Replacing) {
+        match replacing {
+            Replacing::Save(save) => self.start_writing(save, Overwrite::Always),
+            Replacing::Export(path, preset) => self.export(ctx, path, preset, true),
         }
     }
 
-    fn saving_failed(&mut self, ctx: &egui::Context, error: &dyn std::fmt::Display) {
-        self.document.after_saving = None;
-        self.notify(ctx, format!("Not saved. {}", sentence(error)));
-    }
-
-    /// Whether a file operation can start; tells the player if not.
-    fn files_free(&mut self, ctx: &egui::Context) -> bool {
-        let free = !self.files.is_busy() && self.dialog.is_none();
+    /// Whether a dialog can be shown; tells the player if not.
+    pub(super) fn dialog_free(&mut self, ctx: &egui::Context) -> bool {
+        let free = !self.files.is_asking() && self.dialog.is_none();
         if !free {
             self.notify(ctx, "Finish the open file dialog first".to_owned());
         }
@@ -187,33 +256,48 @@ impl Shell {
         self.save(ctx);
     }
 
-    /// Replaces the chain, asking first if there is unsaved work.
+    /// Replaces the chain. Asks first if unsaved work would be lost, or if the
+    /// window would close.
     pub(super) fn leave(&mut self, ctx: &egui::Context, leave: Leave) {
-        if self.session.is_modified() {
+        // A tapped tempo belongs to the preset it was tapped for.
+        self.finish_tapping();
+        let saving = self.document.saving.as_ref();
+        if saving.is_some_and(|save| save.mark == *self.session.snapshot()) {
+            // Almost saved, so there is nothing to ask or to set aside.
+            self.document.after_saving = Some(leave);
+            return;
+        }
+        let closing = matches!(leave, Leave::Quit | Leave::Restart);
+        if self.session.is_modified() && (closing || self.files.library().is_none()) {
             self.popup = Some(Popup::Unsaved(leave));
         } else {
             self.leave_anyway(ctx, leave);
         }
     }
 
-    /// Replaces the chain and gives up unsaved work.
+    /// Replaces the chain. Unsaved work is set aside if there is a library, and
+    /// given up otherwise.
     pub(super) fn leave_anyway(&mut self, ctx: &egui::Context, leave: Leave) {
         match leave {
             Leave::New => {
-                if self.session.load(&Preset::new("", Vec::new())).is_ok() {
-                    self.document = Document::default();
-                    self.selected = None;
-                    self.editing = None;
-                }
+                // An empty preset can always be loaded.
+                let empty = Preset::new("", Vec::new());
+                let _ = self.replace_chain(ctx, &empty, Document::default());
             }
             Leave::Open => {
-                if self.files_free(ctx) {
-                    self.document.given_up = Some(self.session.chain().to_vec());
+                if self.dialog_free(ctx) {
+                    self.document.given_up = Some(self.mark());
                     self.dialog = Some(Dialog::Open);
                 }
             }
-            Leave::Load(loaded) => self.load(ctx, *loaded),
+            Leave::Load(loaded) => {
+                self.load(ctx, *loaded);
+            }
             Leave::Quit | Leave::Restart => {
+                if let Some(draft) = self.unsaved() {
+                    self.set_aside(draft, self.document.draft);
+                }
+                self.stop_guarding();
                 self.document.closing = true;
                 self.restarting = matches!(leave, Leave::Restart);
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -224,24 +308,80 @@ impl Shell {
 
     fn load(&mut self, ctx: &egui::Context, loaded: Loaded) {
         let Loaded { path, text, preset } = loaded;
-        if let Err(error) = self.session.load(&preset) {
-            let name = stem(&path);
+        let name = stem(&path);
+        let document = Document::saved(&preset.name, path, text);
+        if let Err(error) = self.replace_chain(ctx, &preset, document) {
             self.notify(ctx, format!("Cannot open {name}. {}", sentence(&error)));
             return;
         }
-        let name = if preset.name.trim().is_empty() {
-            stem(&path)
-        } else {
-            preset.name
-        };
-        self.document = Document {
-            name,
-            file: Some(SavedFile { path, text }),
-            ..Document::default()
-        };
+        self.drawer = None;
+    }
+
+    /// Puts another chain on the board and sets unsaved work aside. Nothing
+    /// changes on error.
+    fn replace_chain(
+        &mut self,
+        ctx: &egui::Context,
+        preset: &Preset,
+        document: Document,
+    ) -> Result<(), Error> {
+        let unsaved = self.unsaved();
+        self.session.load(preset)?;
+        let old = std::mem::replace(&mut self.document, document);
+        if let Some(draft) = unsaved {
+            let id = self.set_aside(draft, old.draft);
+            let text = format!("Your edits to {} were kept", old.name);
+            self.notify_with(ctx, text, NoticeAction::BringBack(id));
+        }
         self.selected = None;
         self.editing = None;
+        Ok(())
+    }
+
+    /// The chain, if switching away from it now would lose something.
+    pub(super) fn unsaved(&self) -> Option<Draft> {
+        let worth_keeping = self.files.library().is_some()
+            && self.session.is_modified()
+            && !self.session.chain().is_empty();
+        worth_keeping.then(|| Draft {
+            // The format has no way to write other paths.
+            source: (self.document.path())
+                .filter(|path| path.to_str().is_some())
+                .map(Path::to_owned),
+            text: self.document.file.as_ref().map(|file| file.text.clone()),
+            preset: self.session.preset(&self.document.name),
+        })
+    }
+
+    /// Goes on with edits that were set aside.
+    pub(super) fn resume(&mut self, ctx: &egui::Context, id: u64, draft: &Draft) {
+        let Draft {
+            source,
+            text,
+            preset,
+        } = draft;
+        let document = match (source, text) {
+            (Some(path), Some(text)) => Document::saved(&preset.name, path.clone(), text.clone()),
+            _ => Document {
+                name: preset.name.clone(),
+                ..Document::default()
+            },
+        };
+        if let Err(error) = self.replace_chain(ctx, preset, document) {
+            self.notify(ctx, format!("Cannot bring back the edits. {error}"));
+            return;
+        }
         self.drawer = None;
+        self.document.draft = Some(id);
+        // Compare with what was saved, not with the edits.
+        let saved = text.as_ref().and_then(|text| Preset::from_toml(text).ok());
+        let mark = match saved {
+            Some(saved) if self.session.load(&saved).is_ok() => self.mark(),
+            _ => Mark::default(),
+        };
+        // It has just worked.
+        let _ = self.session.load(preset);
+        self.session.mark_saved(mark);
     }
 
     /// Stops the window from closing while there is unsaved work.
@@ -249,13 +389,19 @@ impl Shell {
         let asked = ctx.input(|i| i.viewport().close_requested());
         if asked && !self.document.closing && self.session.is_modified() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            self.popup = Some(Popup::Unsaved(Leave::Quit));
+            self.leave(ctx, Leave::Quit);
         }
+    }
+
+    /// Whether the window is about to close.
+    pub(super) fn is_closing(&self) -> bool {
+        self.document.closing
     }
 
     pub(super) fn poll_files(&mut self, ctx: &egui::Context) {
         while let Some(done) = self.files.poll() {
             match done {
+                Done::Nothing => {}
                 Done::Cancelled => {
                     self.document.after_saving = None;
                     self.document.given_up = None;
@@ -270,14 +416,15 @@ impl Shell {
                         }
                         _ => Overwrite::Never,
                     };
-                    let name = stem(&path);
-                    self.write_to(ctx, path, name, overwrite);
+                    let preset = self.session.preset(&stem(&path));
+                    self.write(Some(path), preset, overwrite);
                 }
                 Done::Picked(id, path) => self.use_file(ctx, id, &path),
+                Done::OpenFrom(path) => self.files.read(path),
                 Done::Read(path, Ok((preset, text))) => {
                     let loaded = Loaded { path, text, preset };
                     let agreed = self.document.given_up.take();
-                    if agreed.is_some_and(|chain| chain == self.session.chain()) {
+                    if agreed.is_some_and(|mark| mark == *self.session.snapshot()) {
                         self.load(ctx, loaded);
                     } else {
                         // Work went on while the file was being chosen.
@@ -288,7 +435,11 @@ impl Shell {
                     let name = stem(&path);
                     self.notify(ctx, format!("Cannot open {name}. {}", sentence(&error)));
                 }
-                Done::Wrote(result) => self.finish_saving(ctx, result),
+                Done::Wrote(ticket, result) => self.finish_saving(ctx, ticket, result),
+                Done::Renamed { from, name, result } => {
+                    self.finish_renaming(ctx, &from, name, result);
+                }
+                done => self.library_done(ctx, done),
             }
         }
     }
@@ -305,7 +456,7 @@ impl Shell {
             Some(file) => file.path.parent().map(Path::to_owned),
             None => self.store.settings.files.clone(),
         };
-        if self.files_free(ctx) {
+        if self.dialog_free(ctx) {
             self.dialog = Some(Dialog::Pick { id, need, folder });
         }
     }
@@ -320,8 +471,10 @@ impl Shell {
 
     /// The next file is probably near this one.
     pub(super) fn remember_folder(&mut self, path: &Path) {
-        let folder = path.parent().map(Path::to_owned);
-        if folder != self.store.settings.files {
+        // Settings have no way to write other paths.
+        let folder = path.parent().filter(|folder| folder.to_str().is_some());
+        let folder = folder.map(Path::to_owned);
+        if folder.is_some() && folder != self.store.settings.files {
             self.store.settings.files = folder;
             self.store.save();
         }
@@ -341,13 +494,8 @@ impl Shell {
     ) {
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for path in paths {
-            if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
-            {
-                if self.files_free(ctx) {
-                    self.files.read(ctx, path.to_owned());
-                }
+            if files::is_preset(path) {
+                self.open(ctx, path.to_owned());
                 return;
             }
             let Some(effect) = effects::for_file(path) else {
@@ -370,24 +518,83 @@ impl Shell {
         }
     }
 
-    fn finish_saving(&mut self, ctx: &egui::Context, result: Result<String, SaveError>) {
-        let Some(save) = self.document.saving.take() else {
+    fn finish_saving(
+        &mut self,
+        ctx: &egui::Context,
+        ticket: u64,
+        result: Result<(PathBuf, String), SaveError>,
+    ) {
+        let saving = self.document.saving.take_if(|save| save.ticket == ticket);
+        let Some(save) = saving else {
+            // Another chain is on the board by now. The edits were set aside
+            // when that happened, so nothing is lost.
+            if let Err(error) = result {
+                self.notify(ctx, format!("Not saved. {}", sentence(&error)));
+            }
             return;
         };
+        let again = std::mem::take(&mut self.document.save_again);
         match result {
-            Ok(text) => {
-                self.session.mark_saved(save.chain);
+            Ok((path, text)) => {
+                self.session.mark_saved(save.mark);
                 self.document.name = save.preset.name;
-                self.document.file = Some(SavedFile {
-                    path: save.path,
-                    text,
-                });
-                if let Some(leave) = self.document.after_saving.take() {
+                self.document.file = Some(SavedFile { path, text });
+                if let Some(draft) = self.document.draft.take() {
+                    self.forget(draft);
+                }
+                if again && self.session.is_modified() {
+                    self.save(ctx);
+                } else if let Some(leave) = self.document.after_saving.take() {
                     self.leave(ctx, leave);
                 }
             }
-            Err(SaveError::WouldOverwrite) => self.popup = Some(Popup::Overwrite(save)),
-            Err(error) => self.saving_failed(ctx, &error),
+            Err(SaveError::WouldOverwrite) => {
+                self.popup = Some(Popup::Overwrite(Replacing::Save(save)));
+            }
+            Err(error) => {
+                self.document.after_saving = None;
+                self.notify(ctx, format!("Not saved. {}", sentence(&error)));
+            }
         }
+    }
+
+    fn finish_renaming(
+        &mut self,
+        ctx: &egui::Context,
+        from: &Path,
+        name: String,
+        result: Result<(PathBuf, String), SaveError>,
+    ) {
+        let is_current = self.document.path() == Some(from);
+        match result {
+            Ok((path, text)) => {
+                self.library_renamed(from, &path);
+                if is_current {
+                    self.document.name = name;
+                    self.document.file = Some(SavedFile { path, text });
+                }
+            }
+            Err(error) => self.notify(ctx, format!("Not renamed. {}", sentence(&error))),
+        }
+        if is_current {
+            self.document.renaming = false;
+            if std::mem::take(&mut self.document.save_again) {
+                self.save(ctx);
+            }
+        }
+    }
+
+    /// Writes a copy of a preset for use elsewhere.
+    pub(super) fn export(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        preset: Preset,
+        replace: bool,
+    ) {
+        self.files.alongside(ctx, move || {
+            let result = bundle::export(&path, &preset, replace);
+            Done::Exported(path, preset, result)
+        });
     }
 }

@@ -1,14 +1,17 @@
 //! Keyboard commands.
 
 use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
+use tonebench_engine::Side;
 
 /// Something the player can do from the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
     /// Start an empty preset.
     New,
-    /// Open a preset.
-    Open,
+    /// Show the presets.
+    Presets,
+    /// Go to a preset this many places on.
+    StepPreset(isize),
     /// Save the preset.
     Save,
     /// Save the preset under another name.
@@ -47,6 +50,22 @@ pub enum Command {
     Remove,
     /// Clear the selection.
     Deselect,
+    /// Select a block in the lane on this side.
+    Across(Side),
+    /// Move the selected block to the lane on this side.
+    ShiftAcross(Side),
+    /// Add another copy of the selected block.
+    Duplicate,
+    /// Choose gear to play alongside the selected block.
+    Parallel,
+    /// Add an empty split after the selected block.
+    Split,
+    /// Pan the lanes of the selected split apart, or back together.
+    Spread,
+    /// Make the focused control follow the tempo, or stop following it.
+    Follow,
+    /// Tap the tempo.
+    Tap,
 }
 
 /// Travel per press.
@@ -60,13 +79,22 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
     if modifiers.command {
         return match (key, shift, alt) {
             (Key::N, false, false) => Some(Command::New),
-            (Key::O, false, false) => Some(Command::Open),
+            (Key::O, false, false) => Some(Command::Presets),
             (Key::S, false, false) => Some(Command::Save),
             (Key::S, true, false) => Some(Command::SaveAs),
             (Key::Z, false, false) => Some(Command::Undo),
             (Key::Z, true, false) | (Key::Y, false, false) => Some(Command::Redo),
             (Key::ArrowLeft, false, false) => Some(Command::Shift(-1)),
             (Key::ArrowRight, false, false) => Some(Command::Shift(1)),
+            (Key::ArrowUp, false, false) => Some(Command::ShiftAcross(Side::A)),
+            (Key::ArrowDown, false, false) => Some(Command::ShiftAcross(Side::B)),
+            _ => None,
+        };
+    }
+    if alt && !shift && !modifiers.ctrl {
+        return match key {
+            Key::ArrowUp => Some(Command::Across(Side::A)),
+            Key::ArrowDown => Some(Command::Across(Side::B)),
             _ => None,
         };
     }
@@ -87,9 +115,18 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::Enter => Some(Command::Type),
         Key::G => Some(Command::Gear),
         Key::A => Some(Command::Audio),
+        Key::P => Some(Command::Presets),
+        Key::PageUp => Some(Command::StepPreset(-1)),
+        Key::PageDown => Some(Command::StepPreset(1)),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
         Key::F => Some(Command::File),
+        Key::D => Some(Command::Duplicate),
+        Key::L => Some(Command::Parallel),
+        Key::Y => Some(Command::Split),
+        Key::W => Some(Command::Spread),
+        Key::N => Some(Command::Follow),
+        Key::B => Some(Command::Tap),
         Key::Delete | Key::Backspace => Some(Command::Remove),
         Key::Escape => Some(Command::Deselect),
         _ => None,
@@ -110,7 +147,7 @@ impl Command {
     /// text is being typed.
     #[must_use]
     pub fn is_global(self) -> bool {
-        matches!(self, Self::New | Self::Open | Self::Save | Self::SaveAs)
+        matches!(self, Self::New | Self::Presets | Self::Save | Self::SaveAs)
     }
 
     /// Whether a focused button or list uses the same key.
@@ -126,19 +163,26 @@ impl Command {
                 | Self::Bypass
         )
     }
+
+    /// Whether the command goes on with what came before it, instead of being
+    /// an undo step of its own.
+    #[must_use]
+    pub fn continues(self) -> bool {
+        matches!(self, Self::Turn(_) | Self::Tap)
+    }
 }
 
 /// Key combinations and what they do.
-type Shortcut = (&'static [&'static str], &'static str);
+pub type Shortcut = (&'static [&'static str], &'static str);
 
 /// Everything in the shortcut overlay: a heading, then keys and what they do.
-pub const HELP: [(&str, &[Shortcut]); 4] = [
+pub const HELP: [(&str, &[Shortcut]); 6] = [
     (
         "Select",
         &[
             (&["\u{2190}", "\u{2192}"], "Previous or next pedal"),
-            (&["Tab"], "Next control"),
-            (&["Shift+Tab"], "Previous control"),
+            (&["Tab", "Shift+Tab"], "Next or previous control"),
+            (&["Alt+\u{2191}", "Alt+\u{2193}"], "Upper or lower lane"),
             (&["Esc"], "Let go, or deselect"),
         ],
     ),
@@ -159,8 +203,27 @@ pub const HELP: [(&str, &[Shortcut]); 4] = [
             (&["CMD+\u{2190}", "CMD+\u{2192}"], "Move along the chain"),
             (&["G"], "Add gear"),
             (&["S"], "Swap"),
-            (&["F"], "Choose its capture or cabinet"),
+            (&["D"], "Duplicate"),
+            (&["F"], "Choose its file"),
             (&["Del"], "Remove"),
+        ],
+    ),
+    (
+        "Splits",
+        &[
+            (&["L"], "Add in parallel"),
+            (&["Y"], "Split the path after it"),
+            (&["CMD+\u{2191}", "CMD+\u{2193}"], "Move to the other lane"),
+            (&["S"], "Swap the lanes of a split"),
+            (&["W"], "Pan them left and right"),
+            (&["Del"], "Remove split, keep pedals"),
+        ],
+    ),
+    (
+        "Tempo",
+        &[
+            (&["B"], "Tap the tempo"),
+            (&["N"], "Control follows the tempo"),
         ],
     ),
     (
@@ -170,7 +233,9 @@ pub const HELP: [(&str, &[Shortcut]); 4] = [
             (&["CMD+Shift+Z"], "Redo"),
             (&["CMD+S"], "Save"),
             (&["CMD+Shift+S"], "Save as"),
-            (&["CMD+N", "CMD+O"], "New or open"),
+            (&["CMD+N"], "New"),
+            (&["P"], "All presets"),
+            (&["PgUp", "PgDn"], "Previous or next preset"),
             (&["A"], "Audio settings"),
         ],
     ),
