@@ -25,7 +25,7 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(beacon, sandstone, skylark,);
+pedals!(beacon, clipper, sandstone, skylark,);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
@@ -35,6 +35,9 @@ struct Junction(f64, f64);
 /// This has 0.35 V at 3 mA and an assumed ideality, the same as in Halcyon.
 const GERMANIUM: Junction = Junction(90e-9, 1.3);
 
+/// The 1N4148 and its like, the same as in `diode.rs`.
+const SILICON: Junction = Junction(2.52e-9, 1.752);
+
 impl Junction {
     fn part(self, from: Node, to: Node) -> Part {
         Part::Diode {
@@ -43,6 +46,11 @@ impl Junction {
             saturation: self.0,
             ideality: self.1,
         }
+    }
+
+    /// Two in a row, which one with twice the ideality equals.
+    fn twice(self) -> Self {
+        Self(self.0, 2.0 * self.1)
     }
 
     /// Two of them, one in each direction.
@@ -65,6 +73,13 @@ const UA741: Chip = Chip {
     bandwidth: 1e6,
     slew: 0.5e6,
     reach: [1.5, 8.0],
+};
+
+/// The 4558 on 9 V. Bandwidth and slew rate are the same as in Emerald.
+const RC4558: Chip = Chip {
+    bandwidth: 3e6,
+    slew: 1.7e6,
+    reach: [1.5, 7.5],
 };
 
 impl Chip {

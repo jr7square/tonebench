@@ -25,6 +25,7 @@ pictures!(
     "beacon",
     "cab",
     "chorus",
+    "clipper",
     "compressor",
     "delay",
     "distortion",
