@@ -13,7 +13,13 @@ use glam::Vec2;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{BlockId, SPLIT};
 
-use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, view::View};
+use super::{
+    lanes::Routed as _,
+    pointer::BoardEvent,
+    session::{Block, ChosenFile},
+    stereo,
+    view::View,
+};
 use crate::{
     gear,
     motion::{BlockView, Board, Hover, Input, Intent, Placement},
@@ -100,6 +106,8 @@ pub struct Stage {
     /// Whether the board may show something else than it was told.
     stale: bool,
     blocks: Vec<BlockView>,
+    /// Whether impulse responses have two channels.
+    wide_files: Vec<(ChosenFile, bool)>,
     carry: Option<Carry>,
     /// Gear that was let go over the board and waits for [`Intent::Insert`].
     dropped: Option<Carry>,
@@ -110,12 +118,13 @@ impl Default for Stage {
     fn default() -> Self {
         Self {
             view: View::default(),
-            board: Board::new(),
+            board: Board::new().with_ends(gear::end_faces()),
             scene: Arc::default(),
             faces: Faces::default(),
             chain: Vec::new(),
             stale: false,
             blocks: Vec::new(),
+            wide_files: Vec::new(),
             carry: None,
             dropped: None,
             reduced_motion: false,
@@ -163,9 +172,25 @@ impl Stage {
         self.faces
             .used
             .retain(|(id, _), _| carried == Some(*id) || chain.iter().any(|block| block.id == *id));
+        let files = chain.iter().filter_map(|block| block.file.as_ref());
+        self.wide_files
+            .retain(|(file, _)| files.clone().any(|f| f == file));
+        for file in files {
+            if !self.wide_files.iter().any(|(known, _)| known == file) {
+                let is_wide = tonebench_captures::is_stereo(&file.path);
+                self.wide_files.push((file.clone(), is_wide));
+            }
+        }
+        let signals = stereo::signals(chain, |block| {
+            let known = |(file, is_wide): &(ChosenFile, bool)| {
+                *is_wide && Some(file) == block.file.as_ref()
+            };
+            self.wide_files.iter().any(known)
+        });
         let blocks = chain
             .iter()
-            .map(|block| {
+            .zip(signals)
+            .map(|(block, stereo)| {
                 let params = block.effect.params;
                 BlockView {
                     id: block.id,
@@ -180,6 +205,7 @@ impl Stage {
                     bypassed: block.bypassed,
                     lane: block.lane,
                     merge: block.is_split().then(|| self.faces.merge(block.id)),
+                    stereo,
                 }
             })
             .collect();
@@ -420,7 +446,7 @@ impl Stage {
 
 /// A board with nothing going on, to find out where gear would be.
 fn resting_board(blocks: &[BlockView], width: f32) -> Board {
-    let mut board = Board::new();
+    let mut board = Board::new().with_ends(gear::end_faces());
     board.set_reduced_motion(true);
     board.set_width(width);
     board.sync(blocks);

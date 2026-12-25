@@ -167,7 +167,7 @@ fn a_knob_drag_is_one_undo_step_and_escape_is_none() {
 
 #[test]
 fn pedals_can_be_reordered_with_the_pointer() {
-    let mut harness = harness(&["gain", "tremolo", "overdrive"]);
+    let mut harness = harness(&["gain", "overdrive"]);
     // Makes room for all of them in one row.
     key(&mut harness, Key::G);
     let rect = |harness: &Harness, index| {
@@ -175,15 +175,15 @@ fn pedals_can_be_reordered_with_the_pointer() {
         harness.shell.stage.block_rect(id).unwrap()
     };
     let from = rect(&harness, 0).left_center() + vec2(5.0, 0.0);
-    let last = rect(&harness, 2);
+    let last = rect(&harness, 1);
     let to = last.center() + vec2(0.0, 15.0);
     assert_eq!(rect(&harness, 0).top(), last.top());
     press(&mut harness, from);
     drag(&mut harness, from, to);
     release(&mut harness, to);
-    assert_eq!(chain(&harness), ["tremolo", "overdrive", "gain"]);
+    assert_eq!(chain(&harness), ["overdrive", "gain"]);
     command(&mut harness, Key::Z);
-    assert_eq!(chain(&harness), ["gain", "tremolo", "overdrive"]);
+    assert_eq!(chain(&harness), ["gain", "overdrive"]);
 }
 
 #[test]

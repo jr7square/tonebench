@@ -193,6 +193,7 @@ fn pedal(x: f32) -> Item {
             led: 0.0,
         },
         highlighted: None,
+        spread: [[0.0; 2]; 2],
     }
 }
 

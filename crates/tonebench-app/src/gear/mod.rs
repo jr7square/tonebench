@@ -7,6 +7,7 @@
 
 mod builder;
 mod design;
+mod ends;
 mod glyph;
 mod large;
 mod pedal;
@@ -57,6 +58,13 @@ fn build(effect: &Descriptor) -> Face {
 pub fn merge_face() -> &'static Face {
     static FACE: LazyLock<Face> = LazyLock::new(|| split::merger(&tonebench_engine::SPLIT));
     &FACE
+}
+
+/// The boxes where the chain starts and ends.
+#[must_use]
+pub fn end_faces() -> [&'static Face; 2] {
+    static FACES: LazyLock<[Face; 2]> = LazyLock::new(|| [ends::input(), ends::output()]);
+    FACES.each_ref()
 }
 
 /// Colour that stands for a lane of a split.

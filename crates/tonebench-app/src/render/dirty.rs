@@ -7,7 +7,7 @@
 use glam::{IVec2, Vec2, Vec3};
 
 use super::build::{JACK_REACH, cable_bounds, item_bounds};
-use crate::scene::{Cable, Item, PartKind, Scene};
+use crate::scene::{Cable, Item, Scene};
 
 /// What to redraw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,7 +104,9 @@ fn compare(old: &Scene, new: &Scene) -> Option<[Vec2; 2]> {
     };
     let count = old.items.len().max(new.items.len());
     let moved = |i: usize| match (old.items.get(i), new.items.get(i)) {
-        (Some(a), Some(b)) => !std::ptr::eq(a.face, b.face) || a.pose != b.pose,
+        (Some(a), Some(b)) => {
+            !std::ptr::eq(a.face, b.face) || a.pose != b.pose || a.spread != b.spread
+        }
         _ => true,
     };
     for i in 0..count {
@@ -146,10 +148,7 @@ fn plugged(cable: &Cable, item: &Item) -> bool {
     let near = |end: Option<&Vec3>, jack: Vec2| {
         end.is_some_and(|end| end.truncate().distance(jack) <= JACK_REACH)
     };
-    item.face
-        .parts
-        .iter()
-        .filter(|part| matches!(part.kind, PartKind::Jack { .. }))
-        .map(|part| item.pose.center + part.center)
+    item.jacks()
+        .map(|(jack, _)| item.pose.center + jack)
         .any(|jack| near(cable.points.first(), jack) || near(cable.points.last(), jack))
 }

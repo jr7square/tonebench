@@ -68,6 +68,27 @@ pub struct Item {
     pub controls: Controls,
     /// Index into `face.parts` of the part under the pointer or keyboard focus.
     pub highlighted: Option<usize>,
+    /// Half the distance between the left and right sockets, for the inputs and
+    /// the outputs of lane A and lane B. Zero is a single socket.
+    pub spread: [[f32; 2]; 2],
+}
+
+impl Item {
+    /// Sockets relative to the centre, and whether each is an output.
+    pub fn jacks(&self) -> impl Iterator<Item = (Vec2, bool)> + '_ {
+        let sockets = || {
+            self.face.parts.iter().filter_map(|part| match part.kind {
+                PartKind::Jack { output } => Some((part.center, output)),
+                _ => None,
+            })
+        };
+        sockets().flat_map(move |(center, output)| {
+            let is_lower = sockets().any(|(other, o)| o == output && other.y < center.y);
+            let spread = self.spread[usize::from(output)][usize::from(is_lower)];
+            let one = [-spread, spread].map(|y| (center + Vec2::new(0.0, y), output));
+            one.into_iter().take(if spread > 0.0 { 2 } else { 1 })
+        })
+    }
 }
 
 /// Placement of an item.

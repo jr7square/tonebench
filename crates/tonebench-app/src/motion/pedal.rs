@@ -130,6 +130,7 @@ impl Pedal {
             bypassed: false,
             lane: tonebench_engine::Lane::Main,
             merge: None,
+            stereo: [false; 2],
         };
         let mut pedal = Self::new(&view, merge);
         pedal.placed = true;
@@ -193,6 +194,7 @@ impl Pedal {
             self.jacks = [false, true].map(|output| find_jacks(face, output));
         }
         self.view.lane = view.lane;
+        self.view.stereo = view.stereo;
         self.view.defaults.clone_from(&view.defaults);
         self.set_bypassed(view.bypassed);
         self.view.knobs.resize(view.knobs.len(), 0.0);
@@ -322,6 +324,7 @@ impl Pedal {
         *pressed = self.depth.value.clamp(0.0, 1.0);
         *led = self.led.value.clamp(0.0, 1.0);
         item.highlighted = highlighted;
+        item.spread = [[0.0; 2]; 2];
     }
 }
 
@@ -339,7 +342,7 @@ pub(super) fn face_of(view: &BlockView, merge: bool) -> &'static Face {
 }
 
 /// The upper and the lower socket on one side, which may be the same.
-fn find_jacks(face: &Face, output: bool) -> [Vec2; 2] {
+pub(super) fn find_jacks(face: &Face, output: bool) -> [Vec2; 2] {
     let is_wanted = |kind: &PartKind| matches!(kind, PartKind::Jack { output: o } if *o == output);
     let jacks = || {
         let parts = face.parts.iter().filter(|part| is_wanted(&part.kind));

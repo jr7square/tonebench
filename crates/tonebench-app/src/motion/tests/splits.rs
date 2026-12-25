@@ -819,7 +819,7 @@ fn layout_ignores_lanes_that_do_not_exist() {
         .map(|(token, _)| token)
         .collect();
     let mut slots = Vec::new();
-    let size = arrange(&line, 500.0, &mut slots);
+    let size = arrange(&line, None, 500.0, &mut slots).size;
     assert!(size.is_finite() && slots.len() == line.len());
     let opened = line.iter().filter(|token| token.kind == Kind::Open).count();
     let closed = line
@@ -961,6 +961,131 @@ fn random_play_with_nested_splits_never_breaks_the_board() {
                 view.face
             };
             assert!(hover.part.is_none_or(|part| part < face.parts.len()));
+        }
+    }
+}
+
+/// A box at an end of the chain.
+fn end(output: bool) -> &'static Face {
+    let mut face = make_face(Vec2::new(60.0, 70.0));
+    face.parts = vec![jack(if output { 30.0 } else { -30.0 }, 0.0, output)];
+    Box::leak(Box::new(face))
+}
+
+fn rig_with_ends(picture: &str, width: f32) -> Rig {
+    let mut rig = rig(picture, width, 60.0);
+    rig.board = Board::new().with_ends([end(true), end(false)]);
+    rig.board.set_width(width);
+    rig.board.sync(&rig.blocks);
+    rig.settle();
+    rig
+}
+
+#[test]
+fn the_chain_runs_from_one_end_box_to_the_other() {
+    for picture in PICTURES.into_iter().filter(|picture| !picture.is_empty()) {
+        for width in [300.0, 700.0, 1100.0, 4000.0] {
+            let rig = rig_with_ends(picture, width);
+            let scene = rig.scene();
+            let [first, last] = [0, 1].map(|i| &scene.items[i]);
+            let is_plugged = |item: &Item, at: glam::Vec3| {
+                let mut jacks = item.jacks().map(|(jack, _)| item.pose.center + jack);
+                jacks.any(|jack| jack.distance(at.truncate()) < 0.01)
+            };
+            let mut cables = scene.cables.iter();
+            assert!(cables.clone().any(|c| is_plugged(first, c.points[0])));
+            assert!(cables.any(|c| is_plugged(last, *c.points.last().unwrap())));
+            // Nothing overlaps, and everything is on the board.
+            for (i, a) in scene.items.iter().enumerate() {
+                let half = a.face.size / 2.0;
+                let (low, high) = (a.pose.center - half, a.pose.center + half);
+                assert!(low.min_element() > 0.0, "{picture} at {width}");
+                assert!(high.cmple(rig.board.size()).all(), "{picture} at {width}");
+                for b in &scene.items[..i] {
+                    let apart = (a.pose.center - b.pose.center).abs() - half - b.face.size / 2.0;
+                    assert!(apart.max_element() > 0.0, "{picture} at {width}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stereo_takes_two_cables_side_by_side() {
+    for picture in PICTURES.into_iter().filter(|picture| !picture.is_empty()) {
+        for width in [
+            600.0, 700.0, 850.0, 1000.0, 1100.0, 1300.0, 1500.0, 1800.0, 4000.0,
+        ] {
+            let mut rig = rig_with_ends(picture, width);
+            let single = rig.scene().cables.len();
+            for block in &mut rig.blocks {
+                block.stereo = [true; 2];
+            }
+            rig.board.sync(&rig.blocks);
+            rig.settle();
+            let scene = rig.scene();
+            // The guitar is mono.
+            assert_eq!(scene.cables.len(), 2 * single - 1);
+            for cable in &scene.cables {
+                for end in [cable.points[0], *cable.points.last().unwrap()] {
+                    let is_plugged = scene.items.iter().any(|item| {
+                        let mut jacks = item.jacks().map(|(jack, _)| item.pose.center + jack);
+                        jacks.any(|jack| jack.distance(end.truncate()) < 0.01)
+                    });
+                    assert!(is_plugged, "{picture} at {width}: {end}");
+                }
+            }
+            let lines: Vec<Vec<Vec2>> = (scene.cables.iter())
+                .map(|cable| cable.points.iter().map(|p| p.truncate()).collect())
+                .collect();
+            for (index, line) in lines.iter().enumerate() {
+                for other in &lines[..index] {
+                    for a in line.windows(2) {
+                        let mut others = other.windows(2);
+                        let crossing = others.any(|b| cross([a[0], a[1]], [b[0], b[1]]));
+                        // Too many cables for a narrow board: a split of long lanes
+                        // inside another.
+                        let is_packed = width < 1000.0 && picture == "[.....|[..|......].]";
+                        assert!(!crossing || is_packed, "{picture} at {width}: {}", a[0]);
+                    }
+                }
+            }
+            for block in &mut rig.blocks {
+                block.stereo = [false; 2];
+            }
+            rig.board.sync(&rig.blocks);
+            rig.settle();
+            assert_eq!(rig.scene().cables.len(), single);
+        }
+    }
+}
+
+#[test]
+fn an_empty_board_has_no_ends() {
+    let mut rig = rig_with_ends(".", 900.0);
+    assert_eq!(rig.scene().items.len(), 3);
+    rig.blocks.clear();
+    rig.board.sync(&rig.blocks);
+    rig.settle();
+    let scene = rig.scene();
+    assert!(scene.items.is_empty() && scene.cables.is_empty());
+}
+
+#[test]
+fn gear_dropped_on_an_end_box_goes_first_or_last() {
+    // Some of these are so narrow that the box makes way to the next row.
+    for width in (340..1200).step_by(20) {
+        for (end, beyond) in [(0, 0.0), (1, 0.0), (1, 60.0)] {
+            let mut rig = rig_with_ends("...", width as f32);
+            let order = rig.order();
+            let to = rig.scene().items[end].pose.center + Vec2::new(beyond, 0.0);
+            let start = rig.center(1) + BODY;
+            rig.press(start);
+            rig.glide(to + BODY, 0.3);
+            rig.input(Input::Released);
+            rig.settle();
+            let expected = [[1, 0, 2], [0, 2, 1]][end].map(|i| order[i]);
+            assert_eq!(rig.order(), expected, "end {end} at {width}");
         }
     }
 }

@@ -198,6 +198,7 @@ impl Tuner {
             },
             controls: self.controls.clone(),
             highlighted: self.highlighted,
+            spread: [[0.0; 2]; 2],
         });
         if scene.cables.is_empty() {
             scene.cables = leads(face);

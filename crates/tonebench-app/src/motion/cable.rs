@@ -8,7 +8,7 @@
 use glam::{FloatExt, Vec2, Vec3, Vec4};
 use tonebench_engine::{BlockId, Side};
 
-use super::layout::{FORK, GAP};
+use super::layout::{FORK, GAP, WIDE_FORK};
 use super::spring::{Clock, Spring, Tuning};
 use crate::gear::lane_color;
 use crate::scene;
@@ -39,6 +39,12 @@ const TINT: Tuning = Tuning {
     damping: 1.0,
     rest: 0.001,
 };
+/// How much closer than their sockets the cables of a pair get, and the length
+/// that takes.
+const CLOSE: f32 = 0.62;
+const GATHER: f32 = 40.0;
+/// Half the distance between the cables of a pair. Their sockets just fit.
+const PAIR: f32 = 6.9;
 const COLORS: [Vec3; 3] = [
     Vec3::new(0.012, 0.012, 0.014),
     Vec3::new(0.16, 0.018, 0.014),
@@ -106,6 +112,8 @@ pub(super) struct Cable {
     /// Colour outside of any lane.
     plain: Vec3,
     color: Spring<Vec3>,
+    /// From one cable to a pair for left and right.
+    pair: Spring<f32>,
     points: [Vec2; POINTS],
     route: [Vec2; POINTS],
     length: f32,
@@ -126,6 +134,7 @@ impl Cable {
             flight: Spring::default(),
             plain: COLORS[color % COLORS.len()],
             color: Spring::at(COLORS[color % COLORS.len()]),
+            pair: Spring::default(),
             points,
             route: points,
             shape: Vec4::ZERO,
@@ -149,6 +158,20 @@ impl Cable {
         if is_new {
             self.color.snap();
         }
+    }
+
+    /// Becomes a pair of cables, or a single one again, over time unless it is
+    /// new.
+    pub fn pair_up(&mut self, stereo: bool, is_new: bool) {
+        self.pair.target = if stereo { 1.0 } else { 0.0 };
+        if is_new {
+            self.pair.snap();
+        }
+    }
+
+    /// Half the distance between left and right, or zero for a single cable.
+    pub fn spread(&self) -> f32 {
+        self.pair.value.clamp(0.0, 1.0) * PAIR
     }
 
     /// Whether it comes from this block.
@@ -182,6 +205,7 @@ impl Cable {
     pub fn coil_up(&mut self, from: Vec3) {
         self.plug_into(self.source, from);
         self.coiled = true;
+        self.pair.target = 0.0;
     }
 
     /// Applies the plug's flight, which arcs over the board.
@@ -195,6 +219,7 @@ impl Cable {
     pub fn step(&mut self, ends: Ends, clock: Clock) -> bool {
         let mut flying = clock.advance(&mut self.flight, &FLIGHT);
         flying |= clock.advance(&mut self.color, &TINT);
+        flying |= clock.advance(&mut self.pair, &TINT);
         let ends = self.fly(ends);
         if ends != self.ends {
             let apart = (ends.shape() - self.shape).abs().max_element();
@@ -271,6 +296,33 @@ impl Cable {
         }));
         out.points[0] = ends.from;
         out.points[POINTS - 1] = ends.to;
+    }
+}
+
+/// Turns a cable into two that run side by side, each `spread` from where it was.
+/// Both leave and enter gear level, one socket above the other.
+pub(super) fn split(first: &mut scene::Cable, second: &mut scene::Cable, spread: f32) {
+    second.clone_from(first);
+    let count = first.points.len();
+    let line = |i: usize| second.points[i].truncate();
+    // Between the plugs they lie closer together than their sockets.
+    let mut along = [0.0; POINTS];
+    for i in 1..count {
+        along[i] = along[i - 1] + line(i).distance(line(i - 1));
+    }
+    let length = along[count - 1];
+    let offsets: [Vec2; POINTS] = std::array::from_fn(|i| {
+        if i == 0 || i + 1 >= count {
+            return Vec2::Y * spread;
+        }
+        let from_plug = along[i].min(length - along[i]);
+        let t = ((from_plug - PLUG) / GATHER).clamp(0.0, 1.0);
+        let closer = 1.0 - (1.0 - CLOSE) * t * t * (3.0 - 2.0 * t);
+        (line(i + 1) - line(i - 1)).normalize_or(Vec2::X).perp() * spread * closer
+    });
+    for (i, offset) in offsets.iter().enumerate().take(count) {
+        first.points[i] -= offset.extend(0.0);
+        second.points[i] += offset.extend(0.0);
     }
 }
 
@@ -380,7 +432,14 @@ fn spread(a: Vec2, b: Vec2, fan: Fan) -> Path {
     let across = (b.x - a.x).max(0.0);
     match fan {
         Fan::Out { wraps } => {
-            let to = Vec2::new(if wraps { across.min(FORK) } else { b.x - a.x }, b.y - a.y);
+            let to = Vec2::new(
+                if wraps {
+                    across.min(WIDE_FORK)
+                } else {
+                    b.x - a.x
+                },
+                b.y - a.y,
+            );
             let bend = bend(to, ramp(to.x, FORK, FORK * 2.0), wraps);
             std::array::from_fn(|i| match i {
                 LAST => b,

@@ -32,6 +32,7 @@ fn full_board() -> Board {
             bypassed: false,
             lane: tonebench_engine::Lane::Main,
             merge: None,
+            stereo: [false; 2],
         })
         .collect();
     let mut board = Board::new();
@@ -81,6 +82,7 @@ fn nested_board() -> Board {
         let id = controller.insert(effect.id, 0).unwrap();
         controller.remove(id).unwrap();
         blocks.push(BlockView {
+            stereo: [false; 2],
             id,
             face: if is_split {
                 &BOXES[0]

@@ -247,21 +247,19 @@ impl DrawList {
         let clip = [half.x, half.y, face.corner];
         let (finish, color) = finish(face.finish);
 
-        for part in &face.parts {
-            if let PartKind::Jack { output } = part.kind {
-                let out = if output { 1.0 } else { -1.0 };
-                let r = JACK_RADIUS;
-                self.push(
-                    Shader::Part,
-                    [
-                        place,
-                        [pose.tilt.x, pose.tilt.y, -face.height / 2.0, 7.0],
-                        [part.center.x, part.center.y, r * 0.8, r],
-                        [-r, r, out, 0.0],
-                        [0.0, 0.0, 0.0, r],
-                    ],
-                );
-            }
+        for (jack, output) in item.jacks() {
+            let out = if output { 1.0 } else { -1.0 };
+            let r = JACK_RADIUS;
+            self.push(
+                Shader::Part,
+                [
+                    place,
+                    [pose.tilt.x, pose.tilt.y, -face.height / 2.0, 7.0],
+                    [jack.x, jack.y, r * 0.8, r],
+                    [-r, r, out, 0.0],
+                    [0.0, 0.0, 0.0, r],
+                ],
+            );
         }
 
         let enclosure = [
@@ -765,18 +763,15 @@ impl End {
             direction: along.normalize_or(Vec3::X),
         };
         for item in items {
-            for part in &item.face.parts {
-                let PartKind::Jack { output } = part.kind else {
-                    continue;
-                };
-                let distance = (item.pose.center + part.center).distance(raw.truncate());
+            for (jack, output) in item.jacks() {
+                let distance = (item.pose.center + jack).distance(raw.truncate());
                 if distance >= best {
                     continue;
                 }
                 best = distance;
                 let half = item.face.height / 2.0;
                 let axes = tilt_matrix(item.pose.tilt);
-                let world = axes * part.center.extend(-half);
+                let world = axes * jack.extend(-half);
                 let height = item.pose.lift + item.face.height + world.z;
                 // The item has its own vanishing point; cables have none.
                 let seen = item.pose.center + project(world) * (EYE / (EYE - item.pose.lift));
@@ -1010,6 +1005,7 @@ mod tests {
             },
             controls: Controls::default(),
             highlighted: None,
+            spread: [[0.0; 2]; 2],
         }
     }
 

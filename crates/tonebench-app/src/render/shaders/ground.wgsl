@@ -11,7 +11,7 @@ fn vs_board(in: Instance) -> @builtin(position) vec4f {
 @group(1) @binding(0) var cable_shadows: texture_2d<f32>;
 
 // Width of a tow, a flat ribbon of carbon fibres, in millimetres.
-const TOW: f32 = 3.2;
+const TOW: f32 = 2.4;
 
 // Carbon fibre in a 2x2 twill under clear lacquer: every tow passes over two
 // others and under two, one place further along in each row.
@@ -39,10 +39,10 @@ fn fs_board(@builtin(position) pixel_position: vec4f) -> @location(0) vec4f {
     // Tows lie flat in the middle, and dive at both ends and at their sides.
     let dive = along * along * along * along;
     let side = across * across * across * across;
-    let sheen = select(0.78, 1.22, upright) * (1.0 - 0.4 * dive) * (1.0 - 0.4 * side);
-    let tone = mix(0.85, sheen * (1.0 + 0.5 * strand * threads), fine);
+    let sheen = select(0.975, 1.025, upright) * (1.0 - 0.04 * dive) * (1.0 - 0.05 * side);
+    let tone = mix(0.98, sheen * (1.0 + 0.05 * strand * threads), fine);
     let albedo = vec3f(0.0190, 0.0205, 0.0228) * tone;
-    let slope = vec2f(across * 0.05, along * 0.10) * fine;
+    let slope = vec2f(across * 0.005, along * 0.008) * fine;
     let n = normalize(vec3f(select(slope.yx, slope, upright), 1.0));
 
     let shadow_uv = pixel_position.xy * 0.5 / vec2f(textureDimensions(cable_shadows));

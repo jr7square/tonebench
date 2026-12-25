@@ -25,6 +25,7 @@ pub mod session;
 pub mod settings;
 pub mod silent;
 pub mod stage;
+mod stereo;
 pub mod style;
 mod tape;
 pub mod tempo;

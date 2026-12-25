@@ -632,6 +632,7 @@ fn item(face: &'static Face, x: f32, y: f32, led: f32) -> Item {
             led,
         },
         highlighted: None,
+        spread: [[0.0; 2]; 2],
     }
 }
 

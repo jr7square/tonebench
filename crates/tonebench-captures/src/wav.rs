@@ -13,6 +13,12 @@ const FADE_SECONDS: f32 = 0.01;
 /// Trailing samples below this fraction of the peak (-120 dB) are dropped.
 const SILENCE: f32 = 1e-6;
 
+/// Whether a WAV file has two channels. Reads only its header.
+#[must_use]
+pub fn is_stereo(path: &std::path::Path) -> bool {
+    WavReader::open(path).is_ok_and(|reader| reader.spec().channels == 2)
+}
+
 /// Decodes one or two channels of equal length, at `rate`.
 pub fn read(bytes: &[u8], rate: u32) -> Result<Vec<Vec<f32>>, Error> {
     let mut reader = WavReader::new(Cursor::new(bytes))?;

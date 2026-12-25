@@ -6,7 +6,7 @@ use glam::Vec2;
 use tonebench_engine::{BlockId, Place, Side};
 
 use super::cable::{Cable, Socket};
-use super::layout::{self, EMPTY, EMPTY_JACKS, MARGIN, Slot};
+use super::layout::{self, EMPTY, EMPTY_JACKS, GAP, MARGIN, Slot};
 use super::line::{Key, Kind, Token, place, unit_after, unit_before, unit_from};
 use super::pedal::{Pedal, face_of, jack_line};
 use super::spring::Clock;
@@ -329,7 +329,8 @@ impl Board {
         let index = index.min(self.line.len() - self.group.len());
         let (mut shown, mut slots) = self.scratch();
         self.compose(index, &mut shown);
-        self.size = layout::arrange(&shown, self.width, &mut slots);
+        let plan = layout::arrange(&shown, self.terminals(), self.width, &mut slots);
+        self.size = plan.size;
         let anchor = self.anchor(&slots, index);
         for (token, slot) in shown.iter().zip(&slots) {
             let pedal = match self.pedals.get_mut(token.pedal) {
@@ -351,9 +352,26 @@ impl Board {
             }
         }
         let y = |slot: Option<&Slot>| slot.map_or(MARGIN.y, |slot| slot.center.y);
-        self.leads[0].target = Vec2::new(-LEAD, y(slots.first()));
-        self.leads[1].target = Vec2::new(self.size.x + LEAD, y(slots.last()));
+        if self.ends.is_some() {
+            let appears = !std::mem::replace(&mut self.has_ends, !shown.is_empty());
+            for (lead, slot) in self.leads.iter_mut().zip(&plan.ends) {
+                lead.target = slot.center;
+                if appears {
+                    lead.snap();
+                }
+            }
+            self.ends_below = plan.ends.map(|slot| slot.below);
+        } else {
+            self.leads[0].target = Vec2::new(-LEAD, y(slots.first()));
+            self.leads[1].target = Vec2::new(self.size.x + LEAD, y(slots.last()));
+        }
         (self.shown, self.slots) = (shown, slots);
+    }
+
+    /// Size and socket height of the boxes at both ends.
+    fn terminals(&self) -> Option<[layout::Terminal; 2]> {
+        self.ends
+            .map(|faces| faces.map(|face| (face.size, jack_line(face))))
     }
 
     fn scratch(&mut self) -> (Vec<Token>, Vec<Slot>) {
@@ -395,16 +413,18 @@ impl Board {
         let mut landings = std::mem::take(&mut self.landings);
         landings.clear();
         self.empty_lanes.clear();
+        self.held_end = None;
         if matches!(self.gesture, Some(Gesture::Carry { .. })) && !self.moving().is_empty() {
             let (mut shown, mut slots) = self.scratch();
             for index in 0..=self.line.len() - self.group.len() {
                 self.compose(index, &mut shown);
-                layout::arrange(&shown, self.width, &mut slots);
+                layout::arrange(&shown, self.terminals(), self.width, &mut slots);
                 landings.push(self.anchor(&slots, index));
             }
             self.compose(0, &mut shown);
             shown.drain(..self.moving().len());
-            layout::arrange(&shown, self.width, &mut slots);
+            let plan = layout::arrange(&shown, self.terminals(), self.width, &mut slots);
+            self.resting_ends = plan.ends.map(|slot| slot.center);
             self.find_empty_lanes(&shown, &slots);
             (self.shown, self.slots) = (shown, slots);
         }
@@ -456,6 +476,29 @@ impl Board {
             self.arrange();
             return;
         }
+        // On the box where the chain starts or ends, or beyond it, gear goes first
+        // or last. The box may then make way for the gear, but the place where
+        // they met keeps counting, or the two would chase each other.
+        let is_alone = self.group.len() == self.line.len();
+        if let Some(faces) = self.ends.filter(|_| self.has_ends && !is_alone) {
+            let over = |&(end, place): &(usize, Vec2)| {
+                let reach = faces[end].size / 2.0 + GAP / 2.0;
+                let apart = center - place;
+                let outwards = if end == 0 { -apart.x } else { apart.x };
+                outwards > -reach.x && apart.y.abs() < reach.y
+            };
+            let places = [0, 1].into_iter().flat_map(|end| {
+                [self.resting_ends[end], self.leads[end].target].map(|place| (end, place))
+            });
+            self.held_end = self.held_end.into_iter().chain(places).find(over);
+            if let Some((end, _)) = self.held_end {
+                if let Some(Gesture::Carry { index, .. }) = &mut self.gesture {
+                    *index = end * last;
+                }
+                self.arrange();
+                return;
+            }
+        }
         // Being level with a row says more than being near its end.
         let distance = |place: Vec2| ((place - center) * Vec2::new(1.0, 2.0)).length();
         let current = index.min(last);
@@ -472,9 +515,21 @@ impl Board {
         let mut landing = best.0;
         let carried = self.moving().len();
         let (mut shown, mut slots) = self.scratch();
+        if landing == 0 && self.has_ends {
+            // If it is too wide to go next to the box where the chain starts, that
+            // box would be left alone. Going first then takes dropping it there.
+            self.compose(0, &mut shown);
+            layout::arrange(&shown, self.terminals(), self.width, &mut slots);
+            let left = slots[0].center.x - shown[0].size.x / 2.0;
+            if left < MARGIN.x + 1.0
+                && let Some(unit) = unit_after(&shown, carried)
+            {
+                landing = unit.len();
+            }
+        }
         for _ in 0..=last {
             self.compose(landing, &mut shown);
-            layout::arrange(&shown, self.width, &mut slots);
+            layout::arrange(&shown, self.terminals(), self.width, &mut slots);
             let middle = |unit: &Range<usize>| {
                 let (first, last) = (slots[unit.start], slots[unit.end - 1]);
                 let is_level = (first.center.y - center.y).abs() < first.below;

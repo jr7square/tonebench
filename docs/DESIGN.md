@@ -100,6 +100,11 @@ The interface is a main feature, not a skin over the engine.
 - Controls behave physically: knobs have weight, footswitches travel and click,
   toggles snap, LEDs glow onto the enclosure, tubes warm up with the signal.
 - Cables are stiff: they go along with the gear and never swing.
+- Where left and right can differ, there are two cables and two sockets. Which
+  places those are follows from the effects and their settings (`app/stereo.rs`),
+  not from the sound.
+- The chain starts at an input box and ends at an output box. They are part of the
+  board, not of the preset. Gear dropped on them goes first or last.
 - All designs are original. No manufacturer names, logos or trade dress.
 
 ### Artwork

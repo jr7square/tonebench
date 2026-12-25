@@ -73,6 +73,7 @@ fn block(id: BlockId, face: &'static Face) -> BlockView {
         bypassed: false,
         lane: Lane::Main,
         merge: None,
+        stereo: [false; 2],
     }
 }
 

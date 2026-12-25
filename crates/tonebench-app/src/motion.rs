@@ -24,7 +24,7 @@ use self::cable::{Cable, Ends, Fan, Socket};
 use self::drag::{EmptyLane, Guest};
 use self::layout::{ROW_GAP, Slot};
 use self::line::{Key, Kind, Token, line_up};
-use self::pedal::{Pedal, face_of, sane_travel};
+use self::pedal::{Pedal, face_of, find_jacks, sane_travel};
 use self::spring::{Clock, Spring, Tuning};
 use crate::scene::{self, Controls, Face, Item, PartKind, Pose, Scene};
 
@@ -74,6 +74,8 @@ pub struct BlockView {
     /// For a split, the design of the box that joins its lanes. That box has the
     /// split's knobs; `face` is the box where the lanes begin.
     pub merge: Option<&'static Face>,
+    /// Whether left and right differ where the signal enters and leaves it.
+    pub stereo: [bool; 2],
 }
 
 /// Input, with positions in board millimetres.
@@ -246,7 +248,14 @@ pub struct Board {
     guest: Option<Guest>,
     cables: Vec<Cable>,
     cables_made: usize,
-    /// Off-board ends of the first and last cable.
+    /// Boxes where the signal comes from and goes to.
+    ends: Option<[&'static Face; 2]>,
+    /// Whether they are shown, which needs something between them.
+    has_ends: bool,
+    /// Distance from their centres down to the end of their rows.
+    ends_below: [f32; 2],
+    /// Centres of those boxes. Without them, the off-board ends of the first and
+    /// last cable.
     leads: [Spring<Vec2>; 2],
     /// Bottom first.
     drawing_order: Vec<Layer>,
@@ -268,6 +277,10 @@ pub struct Board {
     slots: Vec<Slot>,
     /// Where the carried gear would end up in each position of the line.
     landings: Vec<Vec2>,
+    /// Centres of the boxes at both ends without the carried gear.
+    resting_ends: [Vec2; 2],
+    /// The end that carried gear is over, and where its box was then.
+    held_end: Option<(usize, Vec2)>,
     /// Lanes that carried gear drops into from anywhere above them.
     empty_lanes: Vec<EmptyLane>,
 }
@@ -282,6 +295,9 @@ impl Default for Board {
             guest: None,
             cables: Vec::new(),
             cables_made: 0,
+            ends: None,
+            has_ends: false,
+            ends_below: [0.0; 2],
             leads: [Spring::default(); 2],
             drawing_order: Vec::new(),
             intents: Vec::new(),
@@ -298,6 +314,8 @@ impl Default for Board {
             shown: Vec::new(),
             slots: Vec::new(),
             landings: Vec::new(),
+            resting_ends: [Vec2::ZERO; 2],
+            held_end: None,
             empty_lanes: Vec::new(),
         };
         board.arrange();
@@ -311,6 +329,15 @@ impl Board {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Starts and ends the chain at two boxes, the first with an output and the
+    /// second with an input.
+    #[must_use]
+    pub fn with_ends(mut self, faces: [&'static Face; 2]) -> Self {
+        self.ends = Some(faces);
+        self.arrange();
+        self
     }
 
     /// Sets the width available for laying out rows.
@@ -570,7 +597,29 @@ impl Board {
     /// Writes gear and cables into `scene`, reusing its allocations. Camera and
     /// light are left alone.
     pub fn write_scene(&self, scene: &mut Scene) {
-        scene.items.truncate(self.drawing_order.len());
+        let ends = self.ends.filter(|_| self.has_ends);
+        let ends: &[&'static Face] = ends.as_ref().map_or(&[], |faces| faces);
+        scene.items.truncate(ends.len() + self.drawing_order.len());
+        for (position, face) in ends.iter().enumerate() {
+            let item = Item {
+                face,
+                pose: Pose {
+                    center: self.leads[position].value,
+                    opacity: 1.0,
+                    ..Pose::default()
+                },
+                controls: Controls {
+                    led: 1.0,
+                    ..Controls::default()
+                },
+                highlighted: None,
+                spread: [[0.0; 2]; 2],
+            };
+            match scene.items.get_mut(position) {
+                Some(old) => *old = item,
+                None => scene.items.push(item),
+            }
+        }
         let hovered = self
             .hover
             .and_then(|hover| Some((hover.key(), hover.part?)));
@@ -580,12 +629,14 @@ impl Board {
             let Some(pedal) = self.layer(layer) else {
                 continue;
             };
+            let position = ends.len() + position;
             if scene.items.len() <= position {
                 scene.items.push(Item {
                     face: pedal.view.face,
                     pose: Pose::default(),
                     controls: Controls::default(),
                     highlighted: None,
+                    spread: [[0.0; 2]; 2],
                 });
             }
             let highlighted = marked
@@ -594,16 +645,47 @@ impl Board {
             pedal.write(highlighted, &mut scene.items[position]);
         }
 
-        scene.cables.truncate(self.cables.len());
-        for (position, cable) in self.cables.iter().enumerate() {
-            if scene.cables.len() <= position {
-                scene.cables.push(scene::Cable {
-                    points: Vec::new(),
-                    radius: 0.0,
-                    color: glam::Vec3::ZERO,
-                });
+        // The cable between the ends of an empty chain has nothing to join.
+        let cables = if self.ends.is_some() && !self.has_ends {
+            &[][..]
+        } else {
+            &self.cables[..]
+        };
+        let pairs = cables.iter().filter(|cable| cable.spread() > 0.0).count();
+        scene.cables.truncate(cables.len() + pairs);
+        while scene.cables.len() < cables.len() + pairs {
+            scene.cables.push(scene::Cable {
+                points: Vec::new(),
+                radius: 0.0,
+                color: glam::Vec3::ZERO,
+            });
+        }
+        let (singles, seconds) = scene.cables.split_at_mut(cables.len());
+        let mut seconds = seconds.iter_mut();
+        for (cable, out) in cables.iter().zip(singles) {
+            cable.write(self.ends(cable), out);
+            let spread = cable.spread();
+            if spread <= 0.0 {
+                continue;
             }
-            cable.write(self.ends(cable), &mut scene.cables[position]);
+            if let Some(second) = seconds.next() {
+                cable::split(out, second, spread);
+            }
+            for (socket, output) in [(cable.source, true), (cable.target, cable.coiled)] {
+                let side = socket.and_then(|socket| socket.side);
+                let lane = usize::from(side == Some(Side::B));
+                let position = match self.pedal(socket, output).map(Pedal::key) {
+                    Some(key) => (self.drawing_order.iter())
+                        .position(|&layer| self.layer(layer).is_some_and(|p| p.key() == key))
+                        .map(|position| ends.len() + position),
+                    None if socket.is_none() && !ends.is_empty() => Some(usize::from(!output)),
+                    None => None,
+                };
+                if let Some(item) = position.and_then(|at| scene.items.get_mut(at)) {
+                    let spread = &mut item.spread[usize::from(output)][lane];
+                    *spread = spread.max(cable.spread());
+                }
+            }
         }
     }
 }
@@ -1061,6 +1143,11 @@ impl Board {
             Some(Lane::Main) | None => None,
         });
         self.cables[index].tint(lane, known.is_none());
+        let stereo = self.pedal(source, true).is_some_and(|pedal| {
+            // Lanes begin with what goes into the split.
+            pedal.view.stereo[usize::from(side.is_none())]
+        });
+        self.cables[index].pair_up(stereo, known.is_none());
         if self.cables[index].coiled || self.cables[index].target != target {
             let to = self.socket(target, false);
             self.cables[index].plug_into(target, to);
@@ -1086,7 +1173,13 @@ impl Board {
     fn socket(&self, socket: Option<Socket>, output: bool) -> glam::Vec3 {
         match (socket, self.pedal(socket, output)) {
             (Some(socket), Some(pedal)) => pedal.jack(output, socket.side),
-            _ => self.leads[usize::from(!output)].value.extend(0.0),
+            _ => {
+                let end = usize::from(!output);
+                let center = self.leads[end].value;
+                self.ends.map_or(center.extend(0.0), |faces| {
+                    (center + find_jacks(faces[end], output)[0]).extend(faces[end].height / 2.0)
+                })
+            }
         }
     }
 
@@ -1095,10 +1188,16 @@ impl Board {
         let first = self.pedal(source, true);
         let last = self.pedal(target, cable.coiled);
         let (from, to) = (self.socket(source, true), self.socket(target, cable.coiled));
-        let upper = [first, last]
+        // Centre and end of the row of what is at either end.
+        let row = |pedal: Option<&Pedal>, end: usize| match pedal {
+            Some(pedal) => Some((pedal.center.value.y, pedal.below)),
+            None if self.has_ends => Some((self.leads[end].value.y, self.ends_below[end])),
+            None => None,
+        };
+        let upper = [row(first, 0), row(last, 1)]
             .into_iter()
             .flatten()
-            .min_by(|a, b| a.center.value.y.total_cmp(&b.center.value.y));
+            .min_by(|a, b| a.0.total_cmp(&b.0));
         let is_carried = |pedal: Option<&Pedal>| pedal.is_some_and(|p| p.carried.is_some());
         let side = |socket: Option<Socket>| socket.and_then(|socket| socket.side);
         let fan = match (side(source), side(target), first) {
@@ -1118,11 +1217,10 @@ impl Board {
         Ends {
             from,
             to,
-            channel: upper.map_or(0.0, |pedal| {
-                pedal.center.value.y + pedal.below + ROW_GAP / 2.0
-            }),
+            channel: upper.map_or(0.0, |(y, below)| y + below + ROW_GAP / 2.0),
             carried: is_carried(first) && is_carried(last),
             clear: (source.is_none() || target.is_none())
+                && self.ends.is_none()
                 && !is_carried(first)
                 && !is_carried(last),
             fan,

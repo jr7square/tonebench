@@ -354,12 +354,11 @@ fn pedals_are_dragged_into_across_and_out_of_lanes() {
     carry(&mut harness, wah, |h| in_lane(h, split, Side::B));
     states.push(rig(&harness));
     synced(&mut harness);
-    // The whole split, by the box where it begins.
-    carry(&mut harness, split, |h| start_of_row(h, gain));
+    // The whole split, by the box where it begins, onto the input of the chain.
+    let front = start_of_row(&harness, gain);
+    carry(&mut harness, split, |_| front);
     states.push(rig(&harness));
     synced(&mut harness);
-    // Held still, as the split makes way by going to the next row.
-    let front = start_of_row(&harness, split);
     carry(&mut harness, wah, |_| front);
     states.push(rig(&harness));
     synced(&mut harness);
@@ -471,9 +470,9 @@ fn a_drop_that_would_be_too_deep_glides_back() {
 fn a_split_is_dragged_in_from_the_drawer() {
     let mut harness = harness(&["gain", "overdrive"]);
     let row = find(&harness, "Split");
-    let target = harness.shell.stage.block_rect(id(&harness, 1)).unwrap();
+    let target = harness.shell.stage.block_rect(id(&harness, 0)).unwrap();
     // It is too wide to fit behind the first pedal, so its place is a row below.
-    let to = target.center_bottom() + vec2(0.0, target.height() * 0.8);
+    let to = target.center_bottom() + vec2(0.0, target.height() * 1.5);
     press(&mut harness, row);
     drag(&mut harness, row, to);
     release(&mut harness, to);
