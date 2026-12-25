@@ -1,8 +1,9 @@
 //! Parallel lanes and the tempo, driven like a player would.
 
-use tonebench_engine::{Error, Lane, SPLIT, Side};
+use tonebench_engine::{BlockId, Lane, SPLIT, Side};
 
 use super::*;
+use crate::scene::PartKind;
 
 /// Lets time pass, as when the player waits.
 fn wait(harness: &mut Harness, seconds: f64) {
@@ -166,24 +167,8 @@ fn rig(harness: &Harness) -> String {
     write(harness, Lane::Main)
 }
 
-/// Whether the engine that is built in can play splits.
-fn engine_has_splits() -> bool {
-    let (mut controller, _processor) = super::super::effects::engine(48_000.0, 64);
-    match controller.insert(SPLIT.id, 0) {
-        Ok(_) => true,
-        Err(Error::UnknownEffect(_)) => {
-            eprintln!("skipped: this engine has no splits");
-            false
-        }
-        Err(error) => panic!("{error}"),
-    }
-}
-
 #[test]
 fn two_amps_in_stereo_take_one_step() {
-    if !engine_has_splits() {
-        return;
-    }
     let mut harness = harness(&["gain", "nam", "reverb"]);
     let _ = harness.shell.take_dialog();
     let amp = id(&harness, 1);
@@ -212,9 +197,6 @@ fn two_amps_in_stereo_take_one_step() {
 
 #[test]
 fn lanes_can_be_filled_and_walked_from_the_keyboard() {
-    if !engine_has_splits() {
-        return;
-    }
     let mut harness = harness(&["gain", "eq", "wah"]);
     key(&mut harness, Key::G);
     harness.shell.selected = Some(id(&harness, 0));
@@ -252,9 +234,6 @@ fn lanes_can_be_filled_and_walked_from_the_keyboard() {
 
 #[test]
 fn a_new_split_is_filled_by_clicking() {
-    if !engine_has_splits() {
-        return;
-    }
     let mut harness = harness(&["gain"]);
     click(&mut harness, "Split");
     let split = harness.shell.selected;
@@ -264,4 +243,263 @@ fn a_new_split_is_filled_by_clicking() {
     harness.shell.selected = split;
     click(&mut harness, "Fuzz");
     assert_eq!(rig(&harness), "gain [reverb|chorus] fuzz");
+}
+
+#[test]
+fn a_split_is_switched_like_an_a_b_box() {
+    let mut harness = harness(&["gain"]);
+    key(&mut harness, Key::Y);
+    let split = id(&harness, 1);
+    harness.shell.selected = Some(split);
+    find(&harness, "Play lane A alone");
+    key(&mut harness, Key::Space);
+    assert!(harness.shell.session.block(split).unwrap().bypassed);
+    wait_until(&mut harness, "engine", |h| h.shell.session.is_synced());
+    click(&mut harness, "Play both lanes");
+    assert!(!harness.shell.session.block(split).unwrap().bypassed);
+}
+
+#[test]
+fn what_would_be_too_deep_is_refused_with_a_reason() {
+    let mut harness = harness(&["gain"]);
+    let gain = super::super::effects::find("gain").unwrap();
+    let first = id(&harness, 0);
+    // Three deep, with something in both lanes of the innermost.
+    for _ in 0..3 {
+        harness
+            .shell
+            .session
+            .insert_beside(first, gain, false)
+            .unwrap();
+    }
+    harness.shell.session.commit();
+    harness.shell.selected = Some(first);
+    harness.settle().unwrap();
+    let before = harness.shell.session.snapshot().clone();
+    let reason = "Splits can be nested at most 3 deep";
+    for refused in [Key::L, Key::Y] {
+        harness.shell.notice = None;
+        key(&mut harness, refused);
+        let notice = harness.shell.notice.as_ref().map(|notice| &*notice.text);
+        assert_eq!(notice, Some(reason), "{refused:?}");
+    }
+    let mut nodes = harness.nodes.iter();
+    let drawer = nodes.any(|(_, node)| node.label() == Some("Pan one left, one right"));
+    assert!(!drawer, "nothing is offered that would be refused");
+    harness.shell.notice = None;
+    click(&mut harness, "Split here");
+    assert!(harness.shell.notice.is_none(), "the button is disabled");
+    assert_eq!(*harness.shell.session.snapshot(), before);
+}
+
+/// The middle of the space between the boxes of a split, on the level of one
+/// of its lanes.
+fn in_lane(harness: &Harness, split: BlockId, side: Side) -> Pos2 {
+    let stage = &harness.shell.stage;
+    let [first, merge] = [stage.block_rect(split), stage.merge_rect(split)].map(Option::unwrap);
+    let down = match side {
+        Side::A => -0.29,
+        Side::B => 0.29,
+    };
+    pos2(
+        (first.right() + merge.left()) / 2.0,
+        first.center().y + down * first.height(),
+    )
+}
+
+/// Drags a pedal or split by a spot without controls. The rest makes way once
+/// it is lifted, so `aim` looks for the target only then.
+fn carry(harness: &mut Harness, block: BlockId, aim: impl Fn(&Harness) -> Pos2) {
+    let ctx = harness.ctx.clone();
+    harness.shell.select(&ctx, block);
+    harness.settle().unwrap();
+    let rect = harness.shell.stage.block_rect(block).unwrap();
+    let from = pos2(rect.center().x, rect.bottom() - 6.0);
+    // The middle of the gear is what decides.
+    let grip = from - rect.center();
+    let mut at = from;
+    press(harness, at);
+    for _ in 0..4 {
+        let to = aim(harness) + grip;
+        drag(harness, at, to);
+        at = to;
+        wait(harness, 0.4);
+    }
+    release(harness, at);
+}
+
+/// In front of everything on the level of this block.
+fn start_of_row(harness: &Harness, block: BlockId) -> Pos2 {
+    let rect = harness.shell.stage.block_rect(block).unwrap();
+    pos2(70.0, rect.center().y)
+}
+
+fn synced(harness: &mut Harness) {
+    wait_until(harness, "engine", |h| h.shell.session.is_synced());
+}
+
+#[test]
+fn pedals_are_dragged_into_across_and_out_of_lanes() {
+    let mut harness = harness(&["gain", "wah"]);
+    harness.shell.drawer = None;
+    let [gain, wah] = [0, 1].map(|index| id(&harness, index));
+    harness.shell.selected = Some(gain);
+    key(&mut harness, Key::Y);
+    let split = id(&harness, 1);
+
+    let mut states = vec![rig(&harness)];
+    carry(&mut harness, wah, |h| in_lane(h, split, Side::A));
+    states.push(rig(&harness));
+    synced(&mut harness);
+    carry(&mut harness, wah, |h| in_lane(h, split, Side::B));
+    states.push(rig(&harness));
+    synced(&mut harness);
+    // The whole split, by the box where it begins.
+    carry(&mut harness, split, |h| start_of_row(h, gain));
+    states.push(rig(&harness));
+    synced(&mut harness);
+    // Held still, as the split makes way by going to the next row.
+    let front = start_of_row(&harness, split);
+    carry(&mut harness, wah, |_| front);
+    states.push(rig(&harness));
+    synced(&mut harness);
+    let expected = [
+        "gain [|] wah",
+        "gain [wah|]",
+        "gain [|wah]",
+        "[|wah] gain",
+        "wah [|] gain",
+    ];
+    assert_eq!(states, expected);
+    for state in states.iter().rev().skip(1) {
+        command(&mut harness, Key::Z);
+        assert_eq!(rig(&harness), *state);
+        synced(&mut harness);
+    }
+}
+
+#[test]
+fn everything_on_the_merge_box_works() {
+    let mut harness = harness(&["split", "gain"]);
+    let split = id(&harness, 0);
+    let before = harness.shell.session.snapshot().clone();
+    let values = |h: &Harness| h.shell.session.block(split).unwrap().values.clone();
+    let knob = |h: &Harness, param| h.shell.stage.knob_rect(split, param).unwrap().center();
+
+    let level = knob(&harness, 0);
+    press(&mut harness, level);
+    drag(&mut harness, level, level - vec2(0.0, 40.0));
+    release(&mut harness, level - vec2(0.0, 40.0));
+    harness.settle().unwrap();
+    assert!(values(&harness)[0] > -5.0, "{:?}", values(&harness));
+    synced(&mut harness);
+    command(&mut harness, Key::Z);
+    assert_eq!(*harness.shell.session.snapshot(), before);
+
+    let invert = knob(&harness, 4);
+    press(&mut harness, invert);
+    release(&mut harness, invert);
+    harness.settle().unwrap();
+    assert_eq!(values(&harness)[4], 1.0);
+    find(&harness, "On");
+    assert_eq!(harness.shell.stage.hovered_knob(), Some((split, 4)));
+    synced(&mut harness);
+    // The keyboard has it now.
+    key(&mut harness, Key::Enter);
+    assert_eq!(values(&harness)[4], 0.0);
+    command(&mut harness, Key::Z);
+    command(&mut harness, Key::Z);
+    assert_eq!(*harness.shell.session.snapshot(), before);
+
+    let face = crate::gear::merge_face();
+    let mut parts = face.parts.iter();
+    let switch = parts
+        .find(|part| matches!(part.kind, PartKind::Footswitch { .. }))
+        .unwrap();
+    let merge = harness.shell.stage.merge_rect(split).unwrap();
+    let scale = harness.shell.stage.view.scale();
+    let switch = merge.center() + vec2(switch.center.x, switch.center.y) * scale;
+    harness.move_to(switch);
+    harness.settle().unwrap();
+    find(&harness, "Play lane A alone");
+    press(&mut harness, switch);
+    release(&mut harness, switch);
+    harness.settle().unwrap();
+    assert!(harness.shell.session.block(split).unwrap().bypassed);
+    synced(&mut harness);
+    command(&mut harness, Key::Z);
+    assert_eq!(*harness.shell.session.snapshot(), before);
+}
+
+#[test]
+fn a_drop_that_would_be_too_deep_glides_back() {
+    let mut harness = harness(&["gain"]);
+    harness.shell.drawer = None;
+    let mut lane = Lane::Main;
+    let mut innermost = None;
+    for _ in 0..3 {
+        let new = harness.shell.session.new_id();
+        let place = tonebench_engine::Place { lane, index: 9 };
+        let session = &mut harness.shell.session;
+        session.insert(new, &SPLIT, place).unwrap();
+        lane = Lane::Branch(new, Side::A);
+        innermost = Some(new);
+    }
+    let other = harness.shell.session.new_id();
+    let session = &mut harness.shell.session;
+    session.insert(other, &SPLIT, 0).unwrap();
+    session.commit();
+    harness.settle().unwrap();
+    let before = harness.shell.session.snapshot().clone();
+    // On the board, as dragging near an edge scrolls.
+    let resting = |h: &Harness| {
+        let stage = &h.shell.stage;
+        let boxes = [stage.block_rect(other), stage.merge_rect(other)];
+        boxes.map(|rect| stage.view.to_board(rect.unwrap().center()).round())
+    };
+    let start = resting(&harness);
+    let innermost = innermost.unwrap();
+    carry(&mut harness, other, |h| in_lane(h, innermost, Side::A));
+    assert_eq!(*harness.shell.session.snapshot(), before);
+    let notice = harness.shell.notice.as_ref().map(|notice| &*notice.text);
+    assert_eq!(notice, Some("Splits can be nested at most 3 deep"));
+    assert_eq!(resting(&harness), start);
+    synced(&mut harness);
+}
+
+#[test]
+fn a_split_is_dragged_in_from_the_drawer() {
+    let mut harness = harness(&["gain", "eq"]);
+    let row = find(&harness, "Split");
+    let target = harness.shell.stage.block_rect(id(&harness, 1)).unwrap();
+    let to = target.left_center() - vec2(10.0, 0.0);
+    press(&mut harness, row);
+    drag(&mut harness, row, to);
+    release(&mut harness, to);
+    harness.settle().unwrap();
+    assert_eq!(rig(&harness), "gain [|] eq");
+    let split = id(&harness, 1);
+    assert!(harness.shell.stage.merge_rect(split).is_some());
+}
+
+#[test]
+fn a_wheel_over_a_toggle_operates_it() {
+    let mut harness = harness(&["split"]);
+    let split = id(&harness, 0);
+    let invert = harness.shell.stage.knob_rect(split, 4).unwrap().center();
+    harness.move_to(invert);
+    harness.frame();
+    for (up, expected) in [(1.0, 1.0), (-1.0, 0.0)] {
+        harness.event(Event::MouseWheel {
+            unit: eframe::egui::MouseWheelUnit::Line,
+            delta: vec2(0.0, up),
+            phase: eframe::egui::TouchPhase::Move,
+            source: eframe::egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        });
+        harness.settle().unwrap();
+        assert_eq!(harness.shell.session.chain()[0].values[4], expected);
+    }
+    let still = harness.shell.stage.knob_rect(split, 4).unwrap().center();
+    assert_eq!(still, invert, "the board did not scroll");
 }

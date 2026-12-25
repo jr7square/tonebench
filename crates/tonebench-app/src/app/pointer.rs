@@ -22,6 +22,8 @@ pub enum BoardEvent {
     Wheel {
         /// Wheel notches, positive away from the player.
         notches: f32,
+        /// The same, split into sideways and up.
+        scroll: Vec2,
         /// Whether the movement is already smooth, as from a touchpad.
         smooth: bool,
     },
@@ -143,13 +145,20 @@ impl Pointer {
                     // Shift, used for fine adjustment, makes some systems
                     // report sideways movement.
                     let amount = if delta.y == 0.0 { delta.x } else { delta.y };
-                    let notches = match unit {
-                        MouseWheelUnit::Point => amount / POINTS_PER_NOTCH,
-                        MouseWheelUnit::Line | MouseWheelUnit::Page => amount,
+                    let unit_size = match unit {
+                        MouseWheelUnit::Point => POINTS_PER_NOTCH,
+                        MouseWheelUnit::Line | MouseWheelUnit::Page => 1.0,
                     };
-                    if notches != 0.0 {
+                    let sideways = modifiers.shift && delta.x == 0.0;
+                    let scroll = if sideways {
+                        Vec2::new(delta.y, 0.0)
+                    } else {
+                        Vec2::new(delta.x, delta.y)
+                    };
+                    if amount != 0.0 {
                         out.push(BoardEvent::Wheel {
-                            notches,
+                            notches: amount / unit_size,
+                            scroll: scroll / unit_size,
                             smooth: *unit == MouseWheelUnit::Point,
                         });
                     }
@@ -307,7 +316,11 @@ mod tests {
             wheel(MouseWheelUnit::Point, -50.0),
         ];
         let out = run(&mut pointer, 0.0, &events);
-        let expect = |notches, smooth| BoardEvent::Wheel { notches, smooth };
+        let expect = |notches, smooth| BoardEvent::Wheel {
+            notches,
+            scroll: Vec2::new(0.0, notches),
+            smooth,
+        };
         assert_eq!(out[1..], [expect(1.0, false), expect(-1.0, true)]);
     }
 

@@ -16,8 +16,8 @@ use std::{
 use serde::de::Error as _;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{
-    BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, Place, Preset, PresetBlock,
-    PresetError, PresetFile, SPLIT, Side,
+    BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, MAX_DEPTH, Place, Preset,
+    PresetBlock, PresetError, PresetFile, SPLIT, Side,
 };
 
 use super::{
@@ -272,13 +272,56 @@ impl Session {
     /// Whether another block fits.
     #[must_use]
     pub fn has_room(&self) -> bool {
-        self.has_room_for(1)
+        self.check_room(1).is_ok()
     }
 
-    /// Whether this many more blocks fit.
-    #[must_use]
-    pub fn has_room_for(&self, count: usize) -> bool {
-        self.chain().len() + count <= MAX_BLOCKS
+    fn check_room(&self, count: usize) -> Result<(), Error> {
+        if self.chain().len() + count > MAX_BLOCKS {
+            return Err(Error::ChainFull);
+        }
+        Ok(())
+    }
+
+    /// Whether a block can be added to a lane.
+    pub fn check_insert(&self, effect: &Descriptor, lane: Lane) -> Result<(), Error> {
+        self.check_room(1)?;
+        let height = usize::from(effect.id == SPLIT.id);
+        check_depth(lanes::depth(self.chain(), lane) + height)
+    }
+
+    /// Whether [`Self::duplicate`] would work.
+    pub fn check_duplicate(&self, id: BlockId) -> Result<(), Error> {
+        let index = self.index(id).ok_or(Error::UnknownBlock)?;
+        self.check_room(lanes::span(self.chain(), index).len())
+    }
+
+    /// Whether a block with `height` splits nested in it fits alongside another.
+    fn check_height_beside(&self, id: BlockId, height: usize) -> Result<(), Error> {
+        if let Some((_, free)) = self.waiting_lane(id) {
+            self.check_room(1)?;
+            return check_depth(lanes::depth(self.chain(), free) + height);
+        }
+        self.check_room(2)?;
+        let index = self.index(id).ok_or(Error::UnknownBlock)?;
+        let height = height.max(lanes::height(self.chain(), index));
+        check_depth(lanes::depth(self.chain(), self.chain()[index].lane) + 1 + height)
+    }
+
+    /// Whether a pedal can be added alongside a block.
+    pub fn check_parallel(&self, id: BlockId) -> Result<(), Error> {
+        self.check_height_beside(id, 0)
+    }
+
+    /// The empty lane next to a block that has its own lane for itself, and
+    /// their split.
+    fn waiting_lane(&self, id: BlockId) -> Option<(BlockId, Lane)> {
+        let lane = self.block(id)?.lane;
+        let Lane::Branch(split, side) = lane else {
+            return None;
+        };
+        let count = |lane| lanes::children(self.chain(), lane).count();
+        let free = Lane::Branch(split, lanes::other(side));
+        (count(lane) == 1 && count(free) == 0).then_some((split, free))
     }
 
     /// Reserves an identifier for a block that is about to be inserted.
@@ -294,11 +337,9 @@ impl Session {
         effect: &'static Descriptor,
         to: impl Into<Place>,
     ) -> Result<(), Error> {
-        if !self.has_room() {
-            return Err(Error::ChainFull);
-        }
         let to = to.into();
         let index = lanes::position(self.chain(), to).ok_or(Error::UnknownBlock)?;
+        self.check_insert(effect, to.lane)?;
         let mut block = Block::new(id, effect);
         block.lane = to.lane;
         self.now.chain.insert(index, block);
@@ -319,31 +360,32 @@ impl Session {
     }
 
     /// Moves a block, with everything in its lanes, so that it ends up at `to`.
-    /// Does nothing if that is inside itself or does not exist.
-    pub fn move_to(&mut self, id: BlockId, to: impl Into<Place>) {
+    /// Nothing changes if that is inside itself or does not exist.
+    pub fn move_to(&mut self, id: BlockId, to: impl Into<Place>) -> Result<(), Error> {
         let to = to.into();
         let Some(from) = self.index(id) else {
-            return;
+            return Ok(());
         };
+        let height = lanes::height(self.chain(), from);
         let span = lanes::span(self.chain(), from);
         let mut rest = self.now.chain.clone();
         let mut moved: Vec<_> = rest.drain(span).collect();
         let Some(index) = lanes::position(&rest, to) else {
-            return;
+            return Ok(());
         };
+        check_depth(lanes::depth(&rest, to.lane) + height)?;
         moved[0].lane = to.lane;
         rest.splice(index..index, moved);
         self.now.chain = rest;
+        Ok(())
     }
 
     /// Adds a copy of a block, with everything in its lanes, after it. Returns
     /// the copy.
     pub fn duplicate(&mut self, id: BlockId) -> Result<BlockId, Error> {
         let index = self.index(id).ok_or(Error::UnknownBlock)?;
+        self.check_duplicate(id)?;
         let span = lanes::span(self.chain(), index);
-        if !self.has_room_for(span.len()) {
-            return Err(Error::ChainFull);
-        }
         let mut copies = self.chain()[span.clone()].to_vec();
         let names: HashMap<_, _> = (copies.iter())
             .map(|block| (block.id, self.new_id()))
@@ -370,25 +412,15 @@ impl Session {
         effect: &'static Descriptor,
         spread: bool,
     ) -> Result<BlockId, Error> {
+        self.check_height_beside(id, usize::from(effect.id == SPLIT.id))?;
         let place = lanes::place(self.chain(), id).ok_or(Error::UnknownBlock)?;
-        let count = |lane| lanes::children(self.chain(), lane).count();
-        let waiting = match place.lane {
-            Lane::Branch(split, side) => {
-                let free = Lane::Branch(split, lanes::other(side));
-                (count(place.lane) == 1 && count(free) == 0).then_some((split, free))
-            }
-            Lane::Main => None,
-        };
-        if !self.has_room_for(if waiting.is_some() { 1 } else { 2 }) {
-            return Err(Error::ChainFull);
-        }
-        let (split, lane) = match waiting {
+        let (split, lane) = match self.waiting_lane(id) {
             Some(waiting) => waiting,
             None => {
                 let split = self.new_id();
                 self.insert(split, &SPLIT, place)?;
                 let lane = Lane::Branch(split, Side::A);
-                self.move_to(id, Place { lane, index: 0 });
+                self.move_to(id, Place { lane, index: 0 })?;
                 (split, Lane::Branch(split, Side::B))
             }
         };
@@ -701,6 +733,7 @@ impl Session {
             }
             let mut block = self.read_block(source)?;
             block.lane = lane;
+            check_depth(lanes::depth(chain, lane) + usize::from(block.is_split()))?;
             block.retune(tempo);
             let id = block.id;
             if !block.is_split() && !(source.a.is_empty() && source.b.is_empty()) {
@@ -840,23 +873,8 @@ impl Session {
     /// Whether the engine holds the same chain.
     #[cfg(test)]
     pub fn is_synced(&self) -> bool {
-        self.controller.preset("").blocks == self.engine_blocks()
+        engine_view(&self.controller.preset("")) == engine_view(&self.preset(""))
             && self.gains == [self.controller.input_gain(), self.controller.output_gain()]
-    }
-
-    /// The chain as the engine should have it. It knows nothing about notes.
-    #[cfg(test)]
-    fn engine_blocks(&self) -> Vec<PresetBlock> {
-        let mut blocks = self.preset("").blocks;
-        fn strip(blocks: &mut [PresetBlock]) {
-            for block in blocks {
-                block.notes.clear();
-                strip(&mut block.a);
-                strip(&mut block.b);
-            }
-        }
-        strip(&mut blocks);
-        blocks
     }
 
     fn sent(&mut self, retired: bool) {
@@ -962,24 +980,49 @@ impl Session {
     }
 
     /// Inserts missing blocks and puts the rest in their places. After each
-    /// round of the loop, everything up to `index` is in place.
+    /// round of the outer loop, everything up to `index` is in place.
     fn reconcile_order(&mut self) -> Result<(), Error> {
         for index in 0..self.chain().len() {
-            let link = |id| self.links.get(&id).copied();
-            let engine = self.controller.blocks();
-            match lanes::fix(self.chain(), engine, index, link) {
-                None => continue,
-                Some(Fix::Insert(place)) => {
-                    let block = &self.now.chain[index];
-                    let id = self.controller.insert(block.effect.id, place)?;
-                    self.links.insert(block.id, id);
+            while let Some(fix) = {
+                let link = |id| self.links.get(&id).copied();
+                lanes::fix(self.chain(), self.controller.blocks(), index, link)
+            } {
+                match fix {
+                    Fix::Insert(place) => {
+                        let block = &self.now.chain[index];
+                        let id = self.controller.insert(block.effect.id, place)?;
+                        self.links.insert(block.id, id);
+                    }
+                    Fix::Move(id, place) => self.controller.move_to(id, place)?,
                 }
-                Some(Fix::Move(id, place)) => self.controller.move_to(id, place)?,
+                self.sent(false);
             }
-            self.sent(false);
         }
         Ok(())
     }
+}
+
+fn check_depth(depth: usize) -> Result<(), Error> {
+    if depth > MAX_DEPTH {
+        return Err(Error::TooDeep);
+    }
+    Ok(())
+}
+
+/// What matters to the engine in a preset. The notes it holds are out of date,
+/// as it only plays the values that come from them.
+#[cfg(test)]
+fn engine_view(preset: &Preset) -> Vec<PresetBlock> {
+    fn strip(blocks: &mut [PresetBlock]) {
+        for block in blocks {
+            block.notes.clear();
+            strip(&mut block.a);
+            strip(&mut block.b);
+        }
+    }
+    let mut blocks = preset.blocks.clone();
+    strip(&mut blocks);
+    blocks
 }
 
 fn split_param(id: &str) -> Option<usize> {

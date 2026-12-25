@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use tonebench_engine::{BlockId, Lane, Place, SPLIT, Side};
+use tonebench_engine::{BlockId, Lane, MAX_DEPTH, Place, SPLIT, Side};
 
 /// Something in a chain.
 pub trait Routed {
@@ -65,6 +65,25 @@ pub fn span(chain: &[impl Routed], index: usize) -> Range<usize> {
         end += 1;
     }
     index..end
+}
+
+/// How many splits a lane is within.
+#[must_use]
+pub fn depth(chain: &[impl Routed], lane: Lane) -> usize {
+    let outer = |lane: &Lane| match lane {
+        Lane::Main => None,
+        Lane::Branch(split, _) => find(chain, *split).map(|split| chain[split].lane()),
+    };
+    std::iter::successors(Some(lane), outer).count() - 1
+}
+
+/// How many splits are nested in the block at `index`, counting itself.
+#[must_use]
+pub fn height(chain: &[impl Routed], index: usize) -> usize {
+    let outside = depth(chain, chain[index].lane());
+    let splits = span(chain, index).filter(|inside| chain[*inside].is_split());
+    let depths = splits.map(|split| depth(chain, chain[split].lane()) + 1 - outside);
+    depths.max().unwrap_or(0)
 }
 
 /// Where a block is, seen from its lane.
@@ -223,8 +242,10 @@ pub enum Fix {
     Move(BlockId, Place),
 }
 
-/// What to do so that the block at `index` is in place in `engine`, if every
-/// block before it is. `link` translates our identifiers.
+/// The next step to get the block at `index` in place in `engine`, if every
+/// block before it is, or `None` if it is there. `link` translates our
+/// identifiers. No step nests splits deeper than the engine allows, as long as
+/// `chain` does not.
 pub fn fix(
     chain: &[impl Routed],
     engine: &[impl Routed],
@@ -263,9 +284,19 @@ pub fn fix(
             };
             split.is_some_and(|split| span(engine, first).contains(&split))
         };
-        if let Some(target) = target.filter(|target| !inside(target.lane)) {
+        let fits = |lane| depth(engine, lane) + height(engine, first) <= MAX_DEPTH;
+        let target = target.filter(|target| !inside(target.lane) && fits(target.lane));
+        if let Some(target) = target {
             return Some(Fix::Move(in_the_way, target));
         }
+    }
+    let at = find(engine, linked)?;
+    if depth(engine, wanted.lane) + height(engine, at) > MAX_DEPTH {
+        // It still holds splits that belong elsewhere. They come later in the
+        // chain, so they can wait at the end.
+        let mut inside = span(engine, at).skip(1);
+        let split = inside.find(|index| engine[*index].is_split())?;
+        return Some(Fix::Move(engine[split].id(), Place::from(usize::MAX)));
     }
     Some(Fix::Move(linked, wanted))
 }

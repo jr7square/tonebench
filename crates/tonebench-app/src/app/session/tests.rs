@@ -21,7 +21,7 @@ fn ids(chain: &[Block]) -> Vec<BlockId> {
 
 /// What the engine plays, in the same form as in a preset.
 fn engine_blocks(session: &Session) -> Vec<PresetBlock> {
-    session.controller.preset("").blocks
+    engine_view(&session.controller.preset(""))
 }
 
 #[test]
@@ -35,17 +35,17 @@ fn busy_engine_catches_up_without_losing_anything() {
         was_busy |= session.sync_engine().unwrap().busy;
     }
     assert!(was_busy, "the queue never filled up");
-    session.move_to(second, 0);
+    session.move_to(second, 0).unwrap();
     session.set_bypassed(second, true);
     let third = add(&mut session, "gain");
     session.set_value(third, 0, 3.0);
     assert!(session.sync_engine().unwrap().busy);
     assert_eq!(ids(session.chain()), [second, first, third]);
-    assert_ne!(engine_blocks(&session), session.engine_blocks());
+    assert_ne!(engine_blocks(&session), engine_view(&session.preset("")));
 
     processor.settle();
     assert!(!session.sync_engine().unwrap().busy);
-    assert_eq!(engine_blocks(&session), session.engine_blocks());
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
     assert_eq!(session.chain()[1].values[0], -39.99);
     assert_eq!(session.sync_engine().unwrap(), Progress::default());
 }
@@ -82,7 +82,9 @@ fn edit(session: &mut Session, random: &mut impl FnMut(usize) -> usize, splits: 
             let _ = session.insert(id, effect, Place { lane, index });
         }
         (3, Some(id)) => session.remove(id),
-        (4 | 5, Some(id)) => session.move_to(id, Place { lane, index }),
+        (4 | 5, Some(id)) => {
+            let _ = session.move_to(id, Place { lane, index });
+        }
         (6, Some(id)) => session.replace(id, effect),
         (7, Some(id)) => session.set_travel(id, 0, random(100) as f32 / 99.0),
         (8, Some(id)) => session.set_bypassed(id, random(2) == 0),
@@ -108,10 +110,6 @@ fn engine_follows_arbitrary_edits() {
     // Without splits first, which makes a failure easier to understand.
     for splits in [false, true] {
         let (mut session, mut processor) = session();
-        if splits && session.controller.insert(SPLIT.id, 0).is_err() {
-            eprintln!("skipped: this engine has no splits");
-            return;
-        }
         let mut random = random(7);
         for round in 0..3000 {
             edit(&mut session, &mut random, splits);
@@ -122,7 +120,7 @@ fn engine_follows_arbitrary_edits() {
             if round % 5 == 0 {
                 processor.settle();
                 assert!(!session.sync_engine().unwrap().busy);
-                assert_eq!(engine_blocks(&session), session.engine_blocks());
+                assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
             }
         }
     }
@@ -143,17 +141,15 @@ fn nested_lanes_stay_intact_through_arbitrary_edits() {
             assert_eq!(block.values.len(), block.effect.params.len());
             assert_eq!(block.notes.len(), block.effect.params.len());
         }
-        let depth = |block: &Block| {
-            let outer = |lane: &Lane| match lane {
-                Lane::Main => None,
-                Lane::Branch(split, _) => session.block(*split).map(|split| split.lane),
-            };
-            std::iter::successors(Some(block.lane), outer).count()
-        };
-        deepest = deepest.max(chain.iter().map(depth).max().unwrap_or(0));
+        let depths = chain.iter().map(|block| lanes::depth(chain, block.lane));
+        deepest = deepest.max(depths.max().unwrap_or(0));
+        assert!(deepest <= MAX_DEPTH);
         fullest = fullest.max(chain.len());
     }
-    assert!(deepest > 3 && fullest == MAX_BLOCKS, "{deepest} {fullest}");
+    assert!(
+        deepest == MAX_DEPTH && fullest == MAX_BLOCKS,
+        "{deepest} {fullest}"
+    );
 }
 
 /// Does what the engine promises, on a list.
@@ -161,6 +157,8 @@ fn put(engine: &mut Vec<Dummy>, mut moved: Vec<Dummy>, to: Place) {
     let index = lanes::position(engine, to).expect("a lane that does not exist");
     moved[0].lane = to.lane;
     engine.splice(index..index, moved);
+    let depth = lanes::depth(engine, to.lane) + lanes::height(engine, index);
+    assert!(depth <= MAX_DEPTH, "too deep on the way");
 }
 
 #[test]
@@ -186,24 +184,30 @@ fn any_chain_can_be_turned_into_any_other_step_by_step() {
             }
         }
         for index in 0..chain.len() {
-            let known: Vec<_> = engine.iter().map(|block| block.id).collect();
-            let link = |id| Some(id).filter(|id| known.contains(id));
-            match lanes::fix(chain, &engine, index, link) {
-                None => {}
-                Some(Fix::Insert(place)) => {
-                    let block = Dummy {
-                        id: chain[index].id,
-                        lane: Lane::Main,
-                        split: chain[index].is_split(),
-                    };
-                    put(&mut engine, vec![block], place);
+            let mut steps = 0;
+            while let Some(fix) = {
+                let known: Vec<_> = engine.iter().map(|block| block.id).collect();
+                let link = |id| Some(id).filter(|id| known.contains(id));
+                lanes::fix(chain, &engine, index, link)
+            } {
+                match fix {
+                    Fix::Insert(place) => {
+                        let block = Dummy {
+                            id: chain[index].id,
+                            lane: Lane::Main,
+                            split: chain[index].is_split(),
+                        };
+                        put(&mut engine, vec![block], place);
+                    }
+                    Fix::Move(id, place) => {
+                        let at = lanes::find(&engine, id).unwrap();
+                        let span = lanes::span(&engine, at);
+                        let moved = engine.drain(span).collect();
+                        put(&mut engine, moved, place);
+                    }
                 }
-                Some(Fix::Move(id, place)) => {
-                    let at = lanes::find(&engine, id).unwrap();
-                    let span = lanes::span(&engine, at);
-                    let moved = engine.drain(span).collect();
-                    put(&mut engine, moved, place);
-                }
+                steps += 1;
+                assert!(steps <= MAX_BLOCKS, "going in circles");
             }
             assert_well_formed(&engine);
         }
@@ -227,7 +231,7 @@ fn dragging_one_block_is_one_engine_change() {
         }
         session.sync_engine().unwrap();
         let id = session.chain()[from].id;
-        session.move_to(id, to);
+        session.move_to(id, to).unwrap();
         // Leave room in the queue for exactly one command.
         let engine_id = session.links[&id];
         processor.settle();
@@ -240,7 +244,7 @@ fn dragging_one_block_is_one_engine_change() {
             session.controller.set_bypassed(engine_id, false).unwrap();
         }
         assert!(!session.sync_engine().unwrap().busy, "{from} to {to}");
-        assert_eq!(engine_blocks(&session), session.engine_blocks());
+        assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
     }
 }
 
@@ -314,10 +318,10 @@ fn another_engine_takes_over_the_chain_and_history() {
     let (controller, _processor) = engine(96_000.0, 64);
     session.connect(controller);
     assert!(!session.sync_engine().unwrap().busy);
-    assert_eq!(engine_blocks(&session), session.engine_blocks());
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
     session.undo();
     assert!(!session.sync_engine().unwrap().busy);
-    assert_eq!(engine_blocks(&session), session.engine_blocks());
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
     assert_eq!(session.block(id).unwrap().values[1], 120.0);
 }
 
@@ -355,7 +359,7 @@ fn files_follow_undo_swaps_and_reloads() {
 
     session.undo();
     finish_loading(&mut session, &mut processor);
-    assert_eq!(engine_blocks(&session), session.engine_blocks());
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
     assert_eq!(session.preset("x").blocks[0].file, None);
 
     session.redo();
@@ -452,15 +456,20 @@ fn gear_in_lanes_is_edited_like_any_other() {
     type Step<'a> = (&'a str, &'a dyn Fn(&mut Session));
     let steps: [Step; 9] = [
         ("[gain eq|delay wah] reverb", &|s| {
-            s.move_to(gain, lanes::step_across(s.chain(), gain, Side::A).unwrap());
+            let to = lanes::step_across(s.chain(), gain, Side::A).unwrap();
+            s.move_to(gain, to).unwrap();
         }),
-        ("gain [eq|wah] delay reverb", &|s| s.move_to(delay, 2)),
+        ("gain [eq|wah] delay reverb", &|s| {
+            s.move_to(delay, 2).unwrap()
+        }),
         ("gain eq delay wah reverb", &|s| s.remove(split)),
-        ("gain reverb [eq|delay wah]", &|s| s.move_to(split, 9)),
+        ("gain reverb [eq|delay wah]", &|s| {
+            s.move_to(split, 9).unwrap()
+        }),
         // Into itself.
         ("gain [eq|delay wah] reverb", &|s| {
             let lane = Lane::Branch(split, Side::A);
-            s.move_to(split, Place { lane, index: 0 });
+            s.move_to(split, Place { lane, index: 0 }).unwrap();
         }),
         ("gain [delay wah|eq] reverb", &|s| s.swap_lanes(split)),
         ("gain [eq|delay wah] [eq|delay wah] reverb", &|s| {
@@ -485,13 +494,15 @@ fn gear_in_lanes_is_edited_like_any_other() {
     }
     // Only a new split is needed when there is no empty lane yet.
     session.remove(eq);
-    session.move_to(
-        wah,
-        Place {
-            lane: Lane::Branch(split, Side::A),
-            index: 0,
-        },
-    );
+    session
+        .move_to(
+            wah,
+            Place {
+                lane: Lane::Branch(split, Side::A),
+                index: 0,
+            },
+        )
+        .unwrap();
     session.remove(delay);
     let chorus = effects::find("chorus").unwrap();
     session.insert_beside(wah, chorus, true).unwrap();
@@ -624,7 +635,7 @@ fn presets_keep_lanes_tempo_and_notes() {
             .id
     };
     let (eq, inner) = (first(a), first(b));
-    other.move_to(eq, Place { lane: b, index: 0 });
+    other.move_to(eq, Place { lane: b, index: 0 }).unwrap();
     assert!(other.is_modified());
     other.undo();
     // Removing and adding the same again is no change either.
@@ -682,14 +693,83 @@ fn impossible_lanes_and_notes_are_refused() {
         with_notes("delay", "time", "1/7"),
         with_notes("delay", "feedback", "1/8"),
         with_notes("delay", "nope", "1/8"),
-        deep(MAX_BLOCKS),
+        deep(MAX_DEPTH + 1),
     ];
     for block in bad {
         assert!(session.load(&Preset::new("bad", vec![block])).is_err());
         assert!(session.chain().is_empty());
     }
     session
-        .load(&Preset::new("deep", vec![deep(MAX_BLOCKS - 1)]))
+        .load(&Preset::new("deep", vec![deep(MAX_DEPTH)]))
         .unwrap();
+    let full = vec![gain(); MAX_BLOCKS];
+    session.load(&Preset::new("full", full)).unwrap();
+    let over = vec![gain(); MAX_BLOCKS + 1];
+    let over = session.load(&Preset::new("over", over));
+    assert_eq!(over, Err(Error::ChainFull));
     assert_eq!(session.chain().len(), MAX_BLOCKS);
+}
+
+/// Puts `levels` splits into each other, with a pedal in the innermost.
+fn nest(session: &mut Session, levels: usize) -> (Vec<BlockId>, BlockId) {
+    let mut lane = Lane::Main;
+    let mut splits = Vec::new();
+    for _ in 0..levels {
+        let id = session.new_id();
+        let index = usize::MAX;
+        session.insert(id, &SPLIT, Place { lane, index }).unwrap();
+        lane = Lane::Branch(id, Side::A);
+        splits.push(id);
+    }
+    let gain = effects::find("gain").unwrap();
+    let id = session.new_id();
+    session.insert(id, gain, Place { lane, index: 0 }).unwrap();
+    (splits, id)
+}
+
+#[test]
+fn splits_nested_too_deep_are_refused_before_anything_changes() {
+    let (mut session, _processor) = session();
+    let (splits, pedal) = nest(&mut session, MAX_DEPTH);
+    let (pair, _) = nest(&mut session, 2);
+    let gain = effects::find("gain").unwrap();
+    let before = session.snapshot().clone();
+    let innermost = Lane::Branch(splits[MAX_DEPTH - 1], Side::A);
+    let place = |split, index| Place {
+        lane: Lane::Branch(split, Side::A),
+        index,
+    };
+    let new = session.new_id();
+    let top = |lane| Place { lane, index: 0 };
+    let refused = [
+        session.insert(new, &SPLIT, top(innermost)),
+        session.insert_beside(splits[0], gain, true).map(drop),
+        session.insert_beside(pedal, &SPLIT, false).map(drop),
+        // A split counts with everything in it.
+        session.move_to(pair[0], place(splits[1], 0)),
+        session.move_to(pair[0], place(splits[2], 0)),
+    ];
+    assert_eq!(refused, [const { Err(Error::TooDeep) }; 5]);
+    assert_eq!(*session.snapshot(), before);
+    // All of these just fit.
+    session.move_to(pair[1], place(splits[1], 9)).unwrap();
+    session.move_to(pair[0], place(splits[0], 0)).unwrap();
+    session.insert(new, gain, top(innermost)).unwrap();
+    session.move_to(pedal, 0).unwrap();
+    session.insert_beside(pedal, &SPLIT, false).unwrap();
+    assert_well_formed(session.chain());
+}
+
+#[test]
+fn the_engine_never_has_to_nest_deeper_on_the_way() {
+    let (mut session, _processor) = session();
+    let (target, _) = nest(&mut session, 2);
+    let (moved, _) = nest(&mut session, 3);
+    session.sync_engine().unwrap();
+    // The first split only fits once the ones in it are gone.
+    session.move_to(moved[1], usize::MAX).unwrap();
+    let lane = Lane::Branch(target[1], Side::B);
+    session.move_to(moved[0], Place { lane, index: 0 }).unwrap();
+    session.sync_engine().unwrap();
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
 }
