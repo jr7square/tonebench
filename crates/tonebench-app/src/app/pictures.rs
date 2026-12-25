@@ -47,6 +47,7 @@ pictures!(
     "fuzz",
     "gain",
     "gate",
+    "galilean",
     "glasshouse",
     "governor",
     "halcyon",

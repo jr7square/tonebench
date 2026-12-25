@@ -49,7 +49,15 @@ impl Averager {
     /// Halves the range in decibels.
     #[inline]
     pub(super) fn compress(&mut self, x: Frame) -> Frame {
-        let y = std::array::from_fn(|i| x[i] * REFERENCE / self.mean[i].max(FLOOR));
+        self.compress_within(f32::INFINITY, x)
+    }
+
+    /// The same, from an output that swings only so many `volts` either way.
+    #[inline]
+    pub(super) fn compress_within(&mut self, volts: f32, x: Frame) -> Frame {
+        let y = std::array::from_fn(|i| {
+            (x[i] * REFERENCE / self.mean[i].max(FLOOR)).clamp(-volts, volts)
+        });
         self.follow(y);
         y
     }
