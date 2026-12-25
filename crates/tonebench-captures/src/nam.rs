@@ -207,6 +207,10 @@ impl Effect for Nam {
         self.output.snap();
     }
 
+    fn latency(&self) -> usize {
+        self.adapter.as_ref().map_or(0, RateAdapter::latency)
+    }
+
     fn process(&mut self, mut left: &mut [f32], mut right: &mut [f32]) {
         while !left.is_empty() {
             let mut frames = left.len().min(MAX_SLICE);
