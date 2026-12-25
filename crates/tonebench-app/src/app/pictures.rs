@@ -51,6 +51,7 @@ pictures!(
     "summit",
     "tarn",
     "tremolo",
+    "updraft",
     "wah",
 );
 
