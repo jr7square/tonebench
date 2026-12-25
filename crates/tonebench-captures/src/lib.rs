@@ -5,6 +5,7 @@
 //! Loading reads, parses and allocates, so call it on a worker thread and hand
 //! the result to the audio thread.
 
+mod about;
 mod cab;
 mod convnet;
 mod convolver;
@@ -15,6 +16,7 @@ mod wav;
 
 use std::{fs::File, io::Read, path::Path};
 
+pub use about::{About, about_nam};
 pub use cab::load_cab;
 pub use nam::load_nam;
 use tonebench_dsp::{Descriptor, Effect};

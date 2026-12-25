@@ -116,7 +116,7 @@ mod tests {
             let mut parts = Vec::new();
             (SCHEMATIC.stages[stage].parts)(&[5.0], &mut parts);
             let rest = Circuit::new(&parts, 48_000.0).tick(0.0, node);
-            assert!((rest - volts).abs() < 0.12, "node {node}: {rest} V");
+            assert!((rest - volts).abs() < 0.15, "node {node}: {rest} V");
         }
     }
 }

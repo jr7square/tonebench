@@ -238,6 +238,7 @@ impl Shell {
         self.handle_pointer(ui, clear, now);
         self.handle_carry(&ctx, clear);
         self.apply_intents(&ctx);
+        self.recognise_captures(&ctx);
         self.stage.show(self.session.chain());
         self.apply_gains();
         self.sync_engine(&ctx, now);

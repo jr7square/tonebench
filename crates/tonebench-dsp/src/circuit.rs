@@ -6,7 +6,6 @@
 //! does (L. W. Nagel, "SPICE2: A computer program to simulate semiconductor
 //! circuits", UC Berkeley, 1975).
 
-use crate::live::land;
 pub(crate) use crate::part::{Node, Part, VT};
 
 /// Leaks from every node to ground so that no node floats.
@@ -18,7 +17,7 @@ const SHORT: f64 = 1e3;
 #[derive(Clone, Copy, Debug, Default)]
 struct State {
     /// Voltage and current of a capacitor or inductor, junction voltages of a
-    /// semiconductor, or the internal voltage of an op-amp.
+    /// semiconductor, or the output and input voltage of an op-amp.
     a: f64,
     b: f64,
 }
@@ -233,6 +232,42 @@ fn stamp(
             m.inject(from, to, i);
             return held;
         }
+        Part::Pair {
+            a,
+            b,
+            saturation,
+            ideality,
+        } => {
+            let mut any_held = false;
+            for (from, to, ideality, last) in [
+                (a, b, ideality[0], &mut state.a),
+                (b, a, ideality[1], &mut state.b),
+            ] {
+                let (i, g, held) = junction(v(from) - v(to), last, saturation, ideality * VT);
+                m.conductance(from, to, g);
+                m.inject(from, to, i);
+                any_held |= held;
+            }
+            return any_held;
+        }
+        Part::SaturatedJfet {
+            drain,
+            gate,
+            source,
+            beta,
+            pinch,
+        } => {
+            // Solved in full, to find out if it really has enough volts.
+            let part = Part::Jfet {
+                drain,
+                gate,
+                source,
+                beta,
+                pinch,
+                lambda: 0.0,
+            };
+            return stamp(&part, state, solution, m, branch, (input, power, step));
+        }
         Part::Transistor {
             collector: c,
             base: b,
@@ -267,36 +302,40 @@ fn stamp(
             low,
             high,
         } => {
-            let (low, high) = (low * power, high * power);
             let wanted = v(plus) - v(minus);
-            let reach = if step > 0.0 {
-                let gain = std::f64::consts::TAU * bandwidth * step;
-                let slew = slew * step;
-                [
-                    (low - state.a).max(-slew) / gain,
-                    (high - state.a).min(slew) / gain,
-                ]
+            let (low, high) = (low * power, high * power);
+            let middle = 0.5 * (low + high);
+            let gain = std::f64::consts::TAU * bandwidth * step;
+            let slew = slew * step;
+            // The finite gain at DC as a leak towards the middle of the supply.
+            let leak = gain / DC_GAIN;
+            // Where the output follows the input. Coming from outside, stop at the
+            // corner, or Newton's method may jump over this narrow range forever.
+            let (start, end) = if step > 0.0 {
+                let rise = |rail: f64| (1.0 + leak) * rail - state.a - leak * middle;
+                (rise(low).max(-slew) / gain, rise(high).min(slew) / gain)
             } else {
-                [-0.5, 0.5].map(|side| side * (high - low) / DC_GAIN)
+                ((low - middle) / DC_GAIN, (high - middle) / DC_GAIN)
             };
-            let across = land(wanted, state.b, reach);
+            let inside = 1e-9 * (end - start);
+            let across = if state.b < start && wanted > start {
+                start + inside
+            } else if state.b > end && wanted < end {
+                end - inside
+            } else {
+                wanted
+            };
             state.b = across;
             let (open, slope) = if step > 0.0 {
-                let gain = std::f64::consts::TAU * bandwidth;
+                // Backward Euler.
                 let rise = gain * across;
-                let leak = gain / DC_GAIN * step;
-                let slope = if rise.abs() > slew { 0.0 } else { gain * step };
-                // Backward Euler, with the finite gain at DC as a leak towards
-                // the middle of the supply.
-                let rest = leak * 0.5 * (low + high);
+                let slope = if rise.abs() > slew { 0.0 } else { gain };
                 (
-                    (state.a + rise.clamp(-slew, slew) * step + rest) / (1.0 + leak),
+                    (state.a + rise.clamp(-slew, slew) + leak * middle) / (1.0 + leak),
                     slope / (1.0 + leak),
                 )
             } else {
-                // Softer at first, so that Newton's method finds its way.
-                let gain = DC_GAIN;
-                (0.5 * (low + high) + gain * across, gain)
+                (middle + DC_GAIN * across, DC_GAIN)
             };
             let clipped = open.clamp(low, high);
             // Never quite flat, which would leave the feedback undetermined.

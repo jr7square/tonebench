@@ -25,7 +25,10 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(diapason, metropolis, nautilus, sandstone, turbine,);
+pedals!(
+    beacon, branchline, breaker, cascade, clerestory, clipper, diapason, escapement, evergreen,
+    express, metropolis, narrows, nautilus, sandstone, skylark, tarn, turbine, updraft,
+);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
@@ -35,11 +38,16 @@ struct Junction(f64, f64);
 /// This has 0.35 V at 3 mA and an assumed ideality, the same as in Halcyon.
 const GERMANIUM: Junction = Junction(90e-9, 1.3);
 
-/// Small silicon diodes such as the 1N914, 1N4148 and 1SS133: 0.6 V at 1 mA, with
-/// the saturation current and ideality usual in simulators.
+/// 1N914, 1N4148 and other small silicon diodes, as in `diode.rs`.
 const SILICON: Junction = Junction(2.52e-9, 1.752);
 
 impl Junction {
+    /// Two equal diodes in series, which behave exactly like one with twice the
+    /// voltage.
+    const fn twice(self) -> Self {
+        Self(self.0, 2.0 * self.1)
+    }
+
     fn part(self, from: Node, to: Node) -> Part {
         Part::Diode {
             from,
@@ -79,6 +87,29 @@ const M5218: Chip = Chip {
     reach: [1.0, 8.0],
 };
 
+/// Half a 4558 on 9 V. Bandwidth and slew rate are the same as in Emerald; how close
+/// it gets to the rails is assumed.
+const RC4558: Chip = Chip {
+    bandwidth: 3e6,
+    slew: 1.7e6,
+    reach: [1.5, 7.5],
+};
+
+/// Half a TL072 on 9 V, after its data sheet from the years before 2020: outputs
+/// end about 1.5 V from the rails. The TL071 and TL082 are the same in this.
+const TL072: Chip = Chip {
+    bandwidth: 3e6,
+    slew: 13e6,
+    reach: [1.5, 7.5],
+};
+
+/// Half a 4559 on 9 V, after the data sheet of the RC4559.
+const JRC4559: Chip = Chip {
+    bandwidth: 4e6,
+    slew: 2e6,
+    reach: [1.2, 7.8],
+};
+
 impl Chip {
     fn part(self, plus: Node, minus: Node, out: Node) -> Part {
         Part::OpAmp {
@@ -93,18 +124,22 @@ impl Chip {
     }
 }
 
-/// A silicon transistor for small signals. The saturation current is assumed; it
-/// only shifts the base by some millivolts.
+/// A small transistor of silicon by its current gain. The saturation current is
+/// assumed: it gives the usual 0.65 V at 1 mA.
 fn transistor([collector, base, emitter]: [Node; 3], gain: f64, pnp: bool) -> Part {
     Part::Transistor {
         collector,
         base,
         emitter,
-        saturation: 1e-14,
+        saturation: 1.2e-14,
         forward: gain,
         reverse: 4.0,
         pnp,
     }
+}
+
+fn npn(nodes: [Node; 3], gain: f64) -> Part {
+    transistor(nodes, gain, false)
 }
 
 /// A series resonance to ground at `node`, which takes the numbers from `next` on for

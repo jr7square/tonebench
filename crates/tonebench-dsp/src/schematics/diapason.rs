@@ -15,7 +15,7 @@
 //! the 4558 and for low-power op-amps like the TL022; the input chip, which is hardly
 //! documented, is taken to be like a 4558.
 
-use super::{Chip, Gyrator};
+use super::{Chip, Gyrator, RC4558};
 use crate::live::{self, Schematic, Stage, pot};
 use crate::part::Part::{self, Capacitor as C, Input, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec, Taper};
@@ -77,11 +77,6 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
     gain: 1.0,
 };
 
-const RC4558: Chip = Chip {
-    bandwidth: 3e6,
-    slew: 1.5e6,
-    reach: [1.0, 8.0],
-};
 const TL022: Chip = Chip {
     bandwidth: 0.5e6,
     slew: 0.5e6,
@@ -154,7 +149,7 @@ mod tests {
                     let end = if band % 2 == 0 { 15.0 } else { -15.0 };
                     let mut sliders = [0.0; 8];
                     sliders[band] = end;
-                    let level = gain_around(&SCHEMATIC.stages[2], &sliders, 4.5, hz);
+                    let level = gain_around(4.5, &SCHEMATIC.stages[2], &sliders, hz);
                     assert!((level - end as f32).abs() < 1.6, "{hz} Hz: {level} dB");
                 });
             }
@@ -166,10 +161,10 @@ mod tests {
         let [input, output] = [&SCHEMATIC.stages[0], &SCHEMATIC.stages[3]];
         for hz in [80.0, 1000.0, 8000.0] {
             // The treble that the input adds goes away again.
-            let both = gain(input, &[0.0; 8], hz) + gain_around(output, &[0.0; 8], 4.5, hz);
+            let both = gain(input, &[0.0; 8], hz) + gain_around(4.5, output, &[0.0; 8], hz);
             assert!(both.abs() < 0.5, "{hz} Hz: {both} dB");
         }
-        let level = |end: f64| gain_around(&SCHEMATIC.stages[1], &[end; 8], 4.5, 1000.0);
+        let level = |end: f64| gain_around(4.5, &SCHEMATIC.stages[1], &[end; 8], 1000.0);
         assert!((level(15.0) - 15.0).abs() < 0.3 && (level(-15.0) + 15.0).abs() < 0.3);
     }
 }

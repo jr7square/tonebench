@@ -18,7 +18,7 @@
 use super::{GERMANIUM, Gyrator, M5218, SILICON, transistor};
 use crate::drive::knob;
 use crate::live::{self, Schematic, Stage, audio, pot};
-use crate::part::Part::{self, Capacitor as C, Diode, Input, Resistor as R, Supply};
+use crate::part::Part::{self, Capacitor as C, Input, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 4] = [
@@ -83,13 +83,7 @@ fn amplifier(knobs: &[f64], parts: &mut Vec<Part>) {
     let dist = DIST * (1.0 - audio(knobs[3]));
     parts.extend([Input(1), M5218.part(1, 2, 3)]);
     parts.extend([R(2, 3, 220e3), C(2, 3, 100e-12), SILICON.part(2, 3)]);
-    // Two in a row are like one with twice the voltage.
-    parts.push(Diode {
-        from: 3,
-        to: 2,
-        saturation: SILICON.0,
-        ideality: 2.0 * SILICON.1,
-    });
+    parts.push(SILICON.twice().part(3, 2));
     parts.extend([C(2, 4, 47e-9), R(4, 0, 47e3 + dist)]);
 }
 
@@ -132,7 +126,7 @@ mod tests {
         };
         let transistors = gain(first, &[5.0; 4], 1000.0);
         assert!((41.0..46.0).contains(&transistors), "{transistors}");
-        let loudest = gain_around(second, &[5.0, 5.0, 5.0, 10.0], 4.5, 1000.0);
+        let loudest = gain_around(4.5, second, &[5.0, 5.0, 5.0, 10.0], 1000.0);
         assert!((loudest - 15.0).abs() < 0.5, "{loudest}");
     }
 
@@ -140,7 +134,7 @@ mod tests {
     #[test]
     fn the_color_mix_raises_three_bands() {
         let equalizer = &SCHEMATIC.stages[3];
-        let at = |low, high, hz| gain_around(equalizer, &[10.0, low, high, 5.0], 4.5, hz);
+        let at = |low, high, hz| gain_around(4.5, equalizer, &[10.0, low, high, 5.0], hz);
         // The level pot loads the output by half.
         let raised = |low, high, hz| at(low, high, hz) + 6.0;
         assert!((raised(5.0, 5.0, 1000.0)).abs() < 0.3);

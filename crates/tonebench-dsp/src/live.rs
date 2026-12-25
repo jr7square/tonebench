@@ -10,7 +10,7 @@
 //! `circuit.rs` solves the same parts in a different, slow way, and the tests
 //! compare the two.
 
-use crate::part::{Node, Part, VT};
+use crate::part::{Node, Part, VT, pair_up};
 use crate::{
     Effect, ParamSpec, Ramp, Taper,
     drive::VOLTS,
@@ -26,6 +26,8 @@ const SHORT: f64 = 1e3;
 /// Rounds of Newton's method after which the last guess has to do. Two or three
 /// are usual.
 const MAX_ROUNDS: usize = 24;
+/// Volts by which the gate of a transistor may move in one round.
+const STRIDE: f64 = 1.0;
 /// Frames between looking at the knobs while they move.
 const INTERVAL: u32 = 2;
 const GLIDE_SECONDS: f32 = 0.03;
@@ -75,10 +77,15 @@ enum Bend {
         /// Between a transistor's base and collector, where it mostly blocks.
         blocks: bool,
     },
-    /// Two diodes in opposite directions, with the thermal voltage of each.
+    /// One in each direction, with the thermal voltage of both.
     Pair {
         saturation: f64,
         thermal: [f64; 2],
+    },
+    /// Gate to source.
+    Gate {
+        beta: f64,
+        pinch: f64,
     },
     /// Two ports, gate to source and gate to drain, and one current.
     Channel {
@@ -91,8 +98,6 @@ enum Bend {
     },
     OpAmp {
         gain: f64,
-        /// What its finite gain at DC leaves of the output after a step.
-        keep: f64,
         slew: f64,
         low: f64,
         high: f64,
@@ -103,40 +108,16 @@ enum Bend {
 
 /// Voltages that the nonlinear parts depend on.
 fn count_ports(parts: &[Part]) -> usize {
-    let ports = parts.iter().enumerate().map(|(i, part)| match part {
-        Part::Diode { .. } if ends_pair(parts, i) => 0,
-        Part::Diode { .. } | Part::Ota { .. } | Part::OpAmp { .. } => 1,
+    let ports = parts.iter().map(|part| match part {
+        Part::Diode { .. }
+        | Part::Pair { .. }
+        | Part::SaturatedJfet { .. }
+        | Part::Ota { .. }
+        | Part::OpAmp { .. } => 1,
         Part::Transistor { .. } | Part::Jfet { .. } => 2,
         _ => 0,
     });
     ports.sum()
-}
-
-/// Whether this part is a diode and the one before it a like diode turned around.
-/// The first of them then stands for both.
-fn ends_pair(parts: &[Part], index: usize) -> bool {
-    let is_twin = |index: usize| {
-        index > 0
-            && match (&parts[index - 1], &parts[index]) {
-                (
-                    Part::Diode {
-                        from: a,
-                        to: b,
-                        saturation: i,
-                        ..
-                    },
-                    Part::Diode {
-                        from,
-                        to,
-                        saturation,
-                        ..
-                    },
-                ) => a == to && b == from && i == saturation,
-                _ => false,
-            }
-    };
-    // Of three in a row, the last one is on its own.
-    is_twin(index) && !(is_twin(index - 1) && !(index > 1 && is_twin(index - 2)))
 }
 
 /// The linear part of the circuit, solved. Matrices are stored by columns.
@@ -151,11 +132,11 @@ struct Network<const P: usize> {
     stores: usize,
     memories: usize,
     unknowns: usize,
-    /// Rows: ports, stores, output. Columns: stores, input, supplies.
-    from_known: Vec<f64>,
-    /// The same rows. Columns: ports. An op-amp's column is for its output, and
-    /// the second one of a channel stays zero.
-    from_bends: Vec<f64>,
+    /// The voltages at the ports from what is known: stores, input, supplies.
+    to_ports: Blocks,
+    /// Those of the stores and the output from the same, and then from the flows. An
+    /// op-amp's flow is its output, and the second one of a channel stays zero.
+    to_rest: Blocks,
     /// The part of it that joins ports to ports, by columns.
     kernel: [[f64; P]; P],
     /// How a store follows from its voltage: twice its conductance, and the
@@ -168,7 +149,7 @@ struct Network<const P: usize> {
 
 /// The network once more, for when every op-amp amplifies without clipping or slewing
 /// and no transistor saturates. All of them are then as good as linear and part of the
-/// matrices, which leaves far fewer ports, often none, and one product for a step.
+/// matrices, which leaves far fewer ports, often none.
 struct Calm<const P: usize> {
     /// Ports that are linear, and those that are not.
     folded: Vec<usize>,
@@ -179,66 +160,65 @@ struct Calm<const P: usize> {
     bends: Vec<Bend>,
     /// How far each op-amp moves in a step, and its limits.
     reach: Vec<[f64; 3]>,
-    /// Rows: lively ports, blocked ports, the next stores, the next outputs of
-    /// op-amps, output. Columns: stores, input, supplies, the last outputs of op-amps.
-    from_known: Vec<f64>,
-    /// Columns: lively ports.
-    from_bends: Vec<f64>,
+    /// The voltages at the lively ports from stores, input, supplies and the last
+    /// outputs of op-amps.
+    to_lively: Blocks,
+    /// The next stores, the output, the next outputs of op-amps and the voltages of
+    /// blocked ports from the same, and then from the flows of the lively ones.
+    to_rest: Blocks,
     kernel: [[f64; P]; P],
-    /// Room for the same with the rows of the network.
+    /// Room for a column of the network: ports, stores, output.
     work: Vec<f64>,
 }
 
 impl<const P: usize> Calm<P> {
     fn new(bends: &[Bend], stores: usize) -> Self {
-        let mut calm = Self {
-            folded: Vec::new(),
-            lively: Vec::new(),
-            blocked: Vec::new(),
-            bends: Vec::with_capacity(P),
-            reach: Vec::new(),
-            from_known: Vec::new(),
-            from_bends: Vec::new(),
-            kernel: [[0.0; P]; P],
-            work: vec![0.0; P + stores + 1],
-        };
+        let (mut folded, mut lively) = (Vec::new(), Vec::new());
+        let (mut blocked, mut reach) = (Vec::new(), Vec::new());
         let mut port = 0;
         for bend in bends {
             let ports = port..port + bend.ports();
             match *bend {
                 Bend::OpAmp {
                     slew, low, high, ..
-                } => calm.reach.push([slew, low, high]),
+                } => reach.push([slew, low, high]),
                 Bend::Junction {
                     thermal,
                     blocks: true,
                     ..
-                } => calm.blocked.push((port, -10.0 * thermal)),
+                } => blocked.push((port, -BLOCKED * thermal)),
                 _ => {}
             }
             port = ports.end;
             if bend.line().is_some() {
-                calm.folded.extend(ports);
+                folded.extend(ports);
             } else {
-                calm.lively.extend(ports);
+                lively.extend(ports);
             }
         }
-        // As many as the network has.
-        let rows = P + stores + 1;
-        calm.from_known = vec![0.0; rows * (stores + 2 + calm.reach.len())];
-        calm.from_bends = vec![0.0; rows * calm.lively.len()];
-        calm
+        let known = stores + 2 + reach.len();
+        let rest = stores + 1 + folded.len();
+        Self {
+            to_lively: Blocks::new(lively.len(), known),
+            to_rest: Blocks::new(rest, known + lively.len()),
+            folded,
+            lively,
+            blocked,
+            bends: Vec::with_capacity(P),
+            reach,
+            kernel: [[0.0; P]; P],
+            work: vec![0.0; P + stores + 1],
+        }
     }
 
-    /// Adds what the lively parts do to the rows, which hold the rest. `N` is their
-    /// number of ports, or more.
+    /// Finds the flows of the lively ports and their voltages. `N` is their number.
     #[inline]
-    fn solve<const N: usize>(&self, rows: &mut [f64], last: &mut [f64; P]) {
-        let (mut given, mut ports, mut flows) = ([0.0; N], [0.0; N], [0.0; N]);
+    fn solve<const N: usize>(&self, given: &[f64], ports: &mut [f64; P], flows: &mut [f64]) {
+        let (mut all_given, mut volts, mut all_flows) = ([0.0; N], [0.0; N], [0.0; N]);
         let mut kernel = [[0.0; N]; N];
         for (i, &port) in self.lively.iter().enumerate().take(N) {
-            given[i] = rows[i];
-            ports[i] = last[port];
+            all_given[i] = given[i];
+            volts[i] = ports[port];
             for (to, from) in kernel[i].iter_mut().zip(&self.kernel[i]) {
                 *to = *from;
             }
@@ -247,15 +227,18 @@ impl<const P: usize> Calm<P> {
             bends: &self.bends,
             kernel: &kernel,
         };
-        system.solve(&given, &mut ports, &mut flows, (&[], 1.0, false));
-        for (column, flow) in self.from_bends.chunks_exact(rows.len()).zip(&flows) {
-            accumulate(rows, column, *flow);
-        }
-        for (&port, v) in self.lively.iter().zip(ports) {
-            last[port] = v;
+        system.solve(&all_given, &mut volts, &mut all_flows, (&[], 1.0, false));
+        for ((&port, v), (to, flow)) in
+            (self.lively.iter().zip(volts)).zip(flows.iter_mut().zip(all_flows))
+        {
+            ports[port] = v;
+            *to = flow;
         }
     }
 }
+
+/// A junction this many thermal voltages below zero only leaks.
+const BLOCKED: f64 = 10.0;
 
 impl Bend {
     fn ports(&self) -> usize {
@@ -295,7 +278,6 @@ impl Bend {
                 low,
                 high,
                 memory,
-                ..
             } => {
                 let rise = gain * v;
                 rise.abs() <= slew && (low..=high).contains(&(op_amps[memory] + rise))
@@ -304,7 +286,7 @@ impl Bend {
                 thermal,
                 blocks: true,
                 ..
-            } => v < -10.0 * thermal,
+            } => v < -BLOCKED * thermal,
             _ => true,
         }
     }
@@ -318,9 +300,12 @@ struct State<const P: usize> {
     /// The ports a step earlier, to guess where they go next.
     earlier: [f64; P],
     op_amps: Vec<f64>,
-    rows: Vec<f64>,
-    /// Room for what multiplies the known columns.
+    /// Stores, input, supplies, flows.
     known: Vec<f64>,
+    at_ports: Vec<f64>,
+    /// Voltages of the stores and at the output. While all is calm: the next stores, the
+    /// output, the next outputs of op-amps and the voltages of blocked ports.
+    at_rest: Vec<f64>,
     /// Whether everything that can be calm was so in the last step.
     calm: bool,
 }
@@ -347,6 +332,7 @@ impl<const P: usize> Network<P> {
     fn new(stage: &'static Stage, values: &[f64], rate: f64) -> Self {
         let mut parts = Vec::with_capacity(128);
         (stage.parts)(values, &mut parts);
+        pair_up(&mut parts);
         let (mut stores, mut memories) = (0, 0);
         for part in &parts {
             stores += usize::from(matches!(part, Part::Capacitor(..) | Part::Inductor(..)));
@@ -356,7 +342,6 @@ impl<const P: usize> Network<P> {
         let ports = P;
         let nodes = parts.iter().map(Part::highest_node).max().unwrap_or(0);
         let unknowns = nodes + branches;
-        let rows = ports + stores + 1;
         let mut network = Self {
             stage,
             parts,
@@ -366,8 +351,8 @@ impl<const P: usize> Network<P> {
             stores,
             memories,
             unknowns,
-            from_known: vec![0.0; rows * (stores + 2)],
-            from_bends: vec![0.0; rows * ports],
+            to_ports: Blocks::new(ports, stores + 2),
+            to_rest: Blocks::new(stores + 1, stores + 2 + ports),
             kernel: [[0.0; P]; P],
             renew: vec![[0.0; 2]; stores],
             work: vec![0.0; unknowns * (unknowns + stores + 2 + ports)],
@@ -384,8 +369,9 @@ impl<const P: usize> Network<P> {
             ports: [0.0; P],
             earlier: [0.0; P],
             op_amps: vec![0.0; self.memories],
-            rows: vec![0.0; P + self.stores + 1],
-            known: vec![0.0; self.stores + 2 + self.memories],
+            known: vec![0.0; self.stores + 2 + P],
+            at_ports: vec![0.0; P.next_multiple_of(LANES)],
+            at_rest: vec![0.0; (self.stores + 1 + P).next_multiple_of(LANES)],
             calm: false,
         }
     }
@@ -395,6 +381,7 @@ impl<const P: usize> Network<P> {
     fn turn(&mut self, values: &[f64], at_rest: bool) {
         self.parts.clear();
         (self.stage.parts)(values, &mut self.parts);
+        pair_up(&mut self.parts);
         // Most knobs only change one of a pedal's stages.
         if !at_rest && self.parts == self.solved {
             return;
@@ -420,7 +407,7 @@ impl<const P: usize> Network<P> {
         }
         self.bends.clear();
         let (mut branch, mut store, mut port, mut memory) = (nodes, 0, 0, 0);
-        for (i, part) in self.parts.iter().enumerate() {
+        for part in &self.parts {
             let mut conduct = |a: Node, b: Node, g: f64| {
                 for (from, to) in [(a, b), (b, a)] {
                     if from > 0 {
@@ -466,7 +453,6 @@ impl<const P: usize> Network<P> {
                         _ => add(branch, input, 1.0),
                     }
                 }
-                Part::Diode { .. } if ends_pair(&self.parts, i) => {}
                 Part::Diode {
                     from,
                     to,
@@ -475,24 +461,37 @@ impl<const P: usize> Network<P> {
                 } => {
                     add(from, bend + port, -1.0);
                     add(to, bend + port, 1.0);
-                    let thermal = ideality * VT;
-                    let other = match self.parts.get(i + 1) {
-                        Some(&Part::Diode { ideality, .. }) if ends_pair(&self.parts, i + 1) => {
-                            Some(ideality * VT)
-                        }
-                        _ => None,
-                    };
-                    self.bends.push(match other {
-                        Some(other) => Bend::Pair {
-                            saturation,
-                            thermal: [thermal, other],
-                        },
-                        None => Bend::Junction {
-                            saturation,
-                            thermal,
-                            blocks: false,
-                        },
+                    self.bends.push(Bend::Junction {
+                        saturation,
+                        thermal: ideality * VT,
+                        blocks: false,
                     });
+                    port += 1;
+                }
+                Part::Pair {
+                    a,
+                    b,
+                    saturation,
+                    ideality,
+                } => {
+                    add(a, bend + port, -1.0);
+                    add(b, bend + port, 1.0);
+                    self.bends.push(Bend::Pair {
+                        saturation,
+                        thermal: ideality.map(|n| n * VT),
+                    });
+                    port += 1;
+                }
+                Part::SaturatedJfet {
+                    drain,
+                    source,
+                    beta,
+                    pinch,
+                    ..
+                } => {
+                    add(drain, bend + port, -1.0);
+                    add(source, bend + port, 1.0);
+                    self.bends.push(Bend::Gate { beta, pinch });
                     port += 1;
                 }
                 Part::Transistor {
@@ -555,10 +554,8 @@ impl<const P: usize> Network<P> {
                     add(out, branch - 1, 1.0);
                     add(branch, out - 1, 1.0);
                     add(branch, bend + port, 1.0);
-                    let gain = std::f64::consts::TAU * bandwidth / self.rate;
                     self.bends.push(Bend::OpAmp {
-                        gain,
-                        keep: 1.0 / (1.0 + gain / DC_GAIN),
+                        gain: std::f64::consts::TAU * bandwidth / self.rate,
                         slew: slew / self.rate,
                         low,
                         high,
@@ -579,32 +576,42 @@ impl<const P: usize> Network<P> {
     /// Picks the voltages that matter out of the solution.
     fn read(&mut self, width: usize) {
         let (n, stores, ports) = (self.unknowns, self.stores, P);
-        let rows = ports + stores + 1;
         let work = &self.work;
-        let (known, bends) = (&mut self.from_known, &mut self.from_bends);
+        let (to_ports, to_rest, kernel) = (&mut self.to_ports, &mut self.to_rest, &mut self.kernel);
+        // Rows are the ports, then the stores, then the output.
         let mut read = |row: usize, a: Node, b: Node, sign: f64| {
             let at = |node: Node, column: usize| match node {
                 0 => 0.0,
                 node => work[(node - 1) * width + n + column],
             };
-            for column in 0..stores + 2 {
-                known[column * rows + row] = sign * (at(a, column) - at(b, column));
-            }
-            for column in 0..ports {
-                let from = stores + 2 + column;
-                bends[column * rows + row] = sign * (at(a, from) - at(b, from));
+            for column in 0..stores + 2 + ports {
+                let value = sign * (at(a, column) - at(b, column));
+                if row >= ports {
+                    to_rest.set(row - ports, column, value);
+                } else if column < stores + 2 {
+                    to_ports.set(row, column, value);
+                } else {
+                    kernel[column - stores - 2][row] = value;
+                }
             }
         };
         let (mut store, mut port) = (ports, 0);
-        for (i, part) in self.parts.iter().enumerate() {
+        for part in &self.parts {
             match *part {
                 Part::Capacitor(a, b, _) | Part::Inductor(a, b, _) => {
                     read(store, a, b, 1.0);
                     store += 1;
                 }
-                Part::Diode { .. } if ends_pair(&self.parts, i) => {}
                 Part::Diode { from, to, .. } => {
                     read(port, from, to, 1.0);
+                    port += 1;
+                }
+                Part::Pair { a, b, .. } => {
+                    read(port, a, b, 1.0);
+                    port += 1;
+                }
+                Part::SaturatedJfet { gate, source, .. } => {
+                    read(port, gate, source, 1.0);
                     port += 1;
                 }
                 Part::Transistor {
@@ -637,29 +644,54 @@ impl<const P: usize> Network<P> {
             }
         }
         read(ports + stores, self.stage.output, 0, 1.0);
-        for (column, from) in self
-            .kernel
-            .iter_mut()
-            .zip(self.from_bends.chunks_exact(rows))
-        {
-            column.copy_from_slice(&from[..P]);
-        }
     }
 
     /// Makes the calm parts linear.
     fn fold(&mut self) {
-        let rows = P + self.stores + 1;
-        let calm = &mut self.calm;
-        let folded = &calm.folded;
+        let Self {
+            calm,
+            to_ports,
+            to_rest,
+            kernel,
+            bends,
+            renew,
+            ..
+        } = self;
+        let stores = self.stores;
+        let Calm {
+            folded,
+            lively,
+            blocked,
+            bends: calm_bends,
+            reach,
+            to_lively,
+            to_rest: calm_to_rest,
+            kernel: calm_kernel,
+            work,
+        } = calm;
+        // A voltage of the network, those at the ports first, from what is known or
+        // what flows.
+        let volts = |row: usize, column: usize| match (row < P, column < stores + 2) {
+            (true, true) => to_ports.get(row, column),
+            (true, false) => kernel[column - stores - 2][row],
+            _ => to_rest.get(row - P, column),
+        };
+        let add = |work: &mut [f64], flows: &[f64; P]| {
+            for (port, flow) in flows.iter().enumerate().filter(|(_, flow)| **flow != 0.0) {
+                for (row, to) in work.iter_mut().enumerate() {
+                    *to += flow * volts(row, stores + 2 + port);
+                }
+            }
+        };
         // What flows in the parts to fold is c + s v, so for their voltages
         // (1 - K S) v = known + K c + what the lively ones add.
         let mut lines = [[0.0; 3]; P];
-        calm.bends.clear();
+        calm_bends.clear();
         let mut port = 0;
-        for bend in &self.bends {
+        for bend in bends.iter() {
             match bend.line() {
                 Some(line) => lines[port] = line,
-                None => calm.bends.push(*bend),
+                None => calm_bends.push(*bend),
             }
             port += bend.ports();
         }
@@ -667,101 +699,79 @@ impl<const P: usize> Network<P> {
         for (i, row) in system.iter_mut().enumerate() {
             row[i] = 1.0;
         }
-        for &column in folded {
-            for &row in folded {
-                system[row][column] -= self.kernel[column][row] * lines[column][2];
+        for &column in folded.iter() {
+            for &row in folded.iter() {
+                system[row][column] -= kernel[column][row] * lines[column][2];
             }
         }
-        // Lets the voltages it causes there flow through the parts to fold.
-        let bends = &self.from_bends;
-        let spread = |column: &mut [f64]| {
-            let mut known = [0.0; P];
-            for &row in folded {
-                known[row] = column[row];
+        let known = stores + 2 + reach.len();
+        for index in 0..known + lively.len() {
+            // Flows that this column causes by itself.
+            let mut flows = [0.0; P];
+            let mut last = None;
+            if index < stores + 2 {
+                for (row, to) in work.iter_mut().enumerate() {
+                    *to = volts(row, index);
+                }
+                if index == stores + 1 {
+                    folded.iter().for_each(|&port| flows[port] = lines[port][0]);
+                }
+            } else {
+                work.fill(0.0);
+                if index < known {
+                    let mut port = 0;
+                    for bend in bends.iter() {
+                        if matches!(*bend, Bend::OpAmp { memory, .. } if memory == index - stores - 2)
+                        {
+                            flows[port] = lines[port][1];
+                            last = Some(port);
+                        }
+                        port += bend.ports();
+                    }
+                } else {
+                    flows[lively[index - known]] = 1.0;
+                }
             }
-            let volts = settle(&mut system.clone(), known);
-            for &port in folded {
-                accumulate(
-                    column,
-                    &bends[port * rows..][..rows],
-                    lines[port][2] * volts[port],
-                );
+            add(work, &flows);
+            let constant = flows;
+            // Lets the voltages it causes flow through the parts to fold.
+            let mut at_folded = [0.0; P];
+            folded.iter().for_each(|&port| at_folded[port] = work[port]);
+            let at_folded = settle(&mut system.clone(), at_folded);
+            let mut flows = [0.0; P];
+            for &port in folded.iter() {
+                flows[port] = lines[port][2] * at_folded[port];
             }
-        };
-        // Picks what a step needs out of a column of the network. What an op-amp puts
-        // out follows from its voltage, and the next state of a store from its own.
-        let (bends_list, renew, stores) = (&self.bends, &self.renew, self.stores);
-        let (lively, blocked) = (&calm.lively, &calm.blocked);
-        let pick = |from: &[f64], to: &mut [f64]| {
-            let ports = lively.iter().chain(blocked.iter().map(|(port, _)| port));
-            let mut to = to.iter_mut();
-            for (&port, to) in ports.zip(&mut to) {
-                *to = from[port];
+            add(work, &flows);
+
+            for (row, &port) in lively.iter().enumerate() {
+                if index < known {
+                    to_lively.set(row, index, work[port]);
+                } else {
+                    calm_kernel[index - known][row] = work[port];
+                }
             }
-            for ((from, [gain, _]), to) in from[P..].iter().zip(renew).zip(&mut to) {
-                *to = gain * from;
+            for (row, [gain, keep]) in renew.iter().enumerate() {
+                let kept = if row == index { *keep } else { 0.0 };
+                calm_to_rest.set(row, index, gain * work[P + row] + kept);
             }
+            calm_to_rest.set(stores, index, work[P + stores]);
             let mut port = 0;
-            for bend in bends_list {
-                if matches!(bend, Bend::OpAmp { .. })
-                    && let Some(to) = to.next()
-                {
-                    *to = lines[port][2] * from[port];
+            for bend in bends.iter() {
+                if let Bend::OpAmp { memory, .. } = *bend {
+                    let own = if index == stores + 1 || last == Some(port) {
+                        constant[port]
+                    } else {
+                        0.0
+                    };
+                    let next = lines[port][2] * work[port] + own;
+                    calm_to_rest.set(stores + 1 + memory, index, next);
                 }
                 port += bend.ports();
             }
-            if let Some(to) = to.next() {
-                *to = voltages_output(from);
-            }
-        };
-        let picked = calm.lively.len() + calm.blocked.len();
-        let work = &mut calm.work[..];
-        let mut columns = calm.from_known.chunks_exact_mut(rows);
-        for (index, from) in self.from_known.chunks_exact(rows).enumerate() {
-            let Some(to) = columns.next() else { return };
-            work.copy_from_slice(from);
-            let is_supply = index == stores + 1;
-            if is_supply {
-                for &port in folded {
-                    accumulate(work, &bends[port * rows..][..rows], lines[port][0]);
-                }
-            }
-            spread(work);
-            pick(work, to);
-            if index < stores {
-                to[picked + index] += renew[index][1];
-            }
-            if is_supply {
-                let mut port = 0;
-                let mut memory = 0;
-                for bend in bends_list {
-                    if matches!(bend, Bend::OpAmp { .. }) {
-                        to[picked + stores + memory] += lines[port][0];
-                        memory += 1;
-                    }
-                    port += bend.ports();
-                }
-            }
-        }
-        let mut port = 0;
-        for bend in bends_list {
-            if let Bend::OpAmp { memory, .. } = *bend {
-                let Some(to) = columns.next() else { return };
-                work.fill(0.0);
-                accumulate(work, &bends[port * rows..][..rows], lines[port][1]);
-                spread(work);
-                pick(work, to);
-                to[picked + stores + memory] += lines[port][1];
-            }
-            port += bend.ports();
-        }
-        let columns = calm.from_bends.chunks_exact_mut(rows);
-        for ((i, &port), to) in lively.iter().enumerate().zip(columns) {
-            work.copy_from_slice(&bends[port * rows..][..rows]);
-            spread(work);
-            pick(work, to);
-            for (row, &from) in lively.iter().enumerate() {
-                calm.kernel[i][row] = work[from];
+            for (i, (port, _)) in blocked.iter().enumerate() {
+                let row = stores + 1 + reach.len() + i;
+                calm_to_rest.set(row, index, work[*port]);
             }
         }
     }
@@ -770,39 +780,41 @@ impl<const P: usize> Network<P> {
     /// so. Otherwise it only guesses where the ports go.
     #[inline]
     fn glide(&self, state: &mut State<P>, input: f64) -> Option<f64> {
-        let calm = &self.calm;
-        let values = &mut state.rows[..P + self.stores + 1];
-        values.fill(0.0);
-        state.known[..self.stores].copy_from_slice(&state.stores);
-        state.known[self.stores..][..2].copy_from_slice(&[input, 1.0]);
-        state.known[self.stores + 2..].copy_from_slice(&state.op_amps);
-        combine(values, &calm.from_known, &state.known);
+        let (calm, stores) = (&self.calm, self.stores);
+        let op_amps = calm.reach.len();
+        let known = stores + 2 + op_amps;
+        state.known[..stores].copy_from_slice(&state.stores);
+        state.known[stores..stores + 2].copy_from_slice(&[input, 1.0]);
+        state.known[stores + 2..known].copy_from_slice(&state.op_amps);
+        let (given, flows) = state.known.split_at_mut(known);
+        calm.to_lively.multiply(given, &mut state.at_ports);
+        let (at, ports) = (&state.at_ports, &mut state.ports);
         match calm.lively.len() {
             0 => {}
-            1 => calm.solve::<1>(values, &mut state.ports),
-            2 => calm.solve::<2>(values, &mut state.ports),
-            3 => calm.solve::<3>(values, &mut state.ports),
-            4 => calm.solve::<4>(values, &mut state.ports),
-            _ => calm.solve::<P>(values, &mut state.ports),
+            1 => calm.solve::<1>(at, ports, flows),
+            2 => calm.solve::<2>(at, ports, flows),
+            3 => calm.solve::<3>(at, ports, flows),
+            4 => calm.solve::<4>(at, ports, flows),
+            _ => calm.solve::<P>(at, ports, flows),
         }
-        let (blocked, next) = values[calm.lively.len()..].split_at(calm.blocked.len());
-        let (stores, op_amps) = next.split_at(self.stores);
+        calm.to_rest.multiply(&state.known, &mut state.at_rest);
+
+        let (next_stores, rest) = state.at_rest.split_at(stores);
+        let (next, blocked) = rest[1..].split_at(op_amps);
         let blocks = blocked
             .iter()
             .zip(&calm.blocked)
             .all(|(v, (_, most))| v < most);
-        let amplifies = op_amps.iter().zip(&state.op_amps).zip(&calm.reach);
-        let mut amplifies = amplifies.map(|((next, last), [slew, low, high])| {
+        let steps = next.iter().zip(&state.op_amps).zip(&calm.reach);
+        let mut amplifies = steps.map(|((next, last), [slew, low, high])| {
             (next - last).abs() <= *slew && (*low..=*high).contains(next)
         });
         if blocks && amplifies.all(|calm| calm) {
-            for (store, next) in state.stores.iter_mut().zip(stores) {
+            for (store, next) in state.stores.iter_mut().zip(next_stores) {
                 *store = flush(*next);
             }
-            for (last, next) in state.op_amps.iter_mut().zip(op_amps) {
-                *last = *next;
-            }
-            return Some(voltages_output(values));
+            state.op_amps.copy_from_slice(next);
+            return Some(rest[0]);
         }
         for (v, (port, most)) in blocked.iter().zip(&calm.blocked) {
             // Too high a guess would mean an enormous current.
@@ -811,7 +823,7 @@ impl<const P: usize> Network<P> {
         let mut port = 0;
         for bend in &self.bends {
             if let Bend::OpAmp { gain, memory, .. } = *bend {
-                state.ports[port] = (op_amps[memory] - state.op_amps[memory]) / gain;
+                state.ports[port] = (next[memory] - state.op_amps[memory]) / gain;
             }
             port += bend.ports();
         }
@@ -832,26 +844,22 @@ impl<const P: usize> Network<P> {
     /// `at_rest` treats op-amps as they are after a long time.
     #[inline]
     fn solve(&self, state: &mut State<P>, input: f64, power: f64, at_rest: bool) {
-        let rows = P + self.stores + 1;
-        let values = &mut state.rows[..rows];
-        values.fill(0.0);
-        state.known[self.stores..][..2].copy_from_slice(&[input, power]);
-        state.known[..self.stores].copy_from_slice(&state.stores);
-        combine(values, &self.from_known, &state.known[..self.stores + 2]);
-        if P == 0 {
-            return;
+        let stores = self.stores;
+        state.known[..stores].copy_from_slice(&state.stores);
+        state.known[stores..stores + 2].copy_from_slice(&[input, power]);
+        if P > 0 {
+            (self.to_ports).multiply(&state.known[..stores + 2], &mut state.at_ports);
+            let (mut given, mut flows) = ([0.0; P], [0.0; P]);
+            given.copy_from_slice(&state.at_ports[..P]);
+            let system = System {
+                bends: &self.bends,
+                kernel: &self.kernel,
+            };
+            let context = (&state.op_amps[..], power, at_rest);
+            system.solve(&given, &mut state.ports, &mut flows, context);
+            state.known[stores + 2..].copy_from_slice(&flows);
         }
-        let (mut given, mut flows) = ([0.0; P], [0.0; P]);
-        given.copy_from_slice(&state.rows[..P]);
-        let system = System {
-            bends: &self.bends,
-            kernel: &self.kernel,
-        };
-        let context = (&state.op_amps[..], power, at_rest);
-        system.solve(&given, &mut state.ports, &mut flows, context);
-        for (column, flow) in self.from_bends.chunks_exact(rows).zip(&flows) {
-            accumulate(&mut state.rows, column, *flow);
-        }
+        self.to_rest.multiply(&state.known, &mut state.at_rest);
     }
 
     /// Advances one step and returns the voltage at the output.
@@ -869,14 +877,14 @@ impl<const P: usize> Network<P> {
         }
         self.solve(state, input, 1.0, false);
         state.calm = self.is_calm(&state.ports, &state.op_amps);
-        let voltages = &state.rows[P..];
+        let voltages = &state.at_rest;
         for ((store, voltage), [gain, keep]) in
             state.stores.iter_mut().zip(voltages).zip(&self.renew)
         {
             *store = flush(gain * voltage + keep * *store);
         }
         self.remember(state, 1.0, false);
-        voltages_output(&state.rows)
+        state.at_rest[self.stores]
     }
 
     fn remember(&self, state: &mut State<P>, power: f64, at_rest: bool) {
@@ -886,11 +894,7 @@ impl<const P: usize> Network<P> {
                 let last = state.op_amps[memory];
                 state.op_amps[memory] = amplify(bend, state.ports[port], last, power, at_rest).0;
             }
-            port += if matches!(bend, Bend::Channel { .. }) {
-                2
-            } else {
-                1
-            };
+            port += bend.ports();
         }
     }
 
@@ -910,7 +914,7 @@ impl<const P: usize> Network<P> {
         // A capacitor holds its voltage, and an inductor its current.
         let mut store = 0;
         for part in &self.parts {
-            let voltage = state.rows[(P + store).min(state.rows.len() - 1)];
+            let voltage = state.at_rest[store.min(self.stores)];
             match *part {
                 Part::Capacitor(_, _, farads) => {
                     state.stores[store] = 2.0 * farads * self.rate * voltage;
@@ -930,7 +934,7 @@ impl<const P: usize> Network<P> {
         for _ in 0..8 {
             self.tick(state, input);
         }
-        voltages_output(&state.rows)
+        state.at_rest[self.stores]
     }
 }
 
@@ -964,24 +968,36 @@ impl<const P: usize> System<'_, P> {
                         thermal,
                         ..
                     } => {
-                        let (e, slope) = exponential(v[0], saturation, thermal);
+                        let e = saturation * (v[0] / thermal).min(200.0).exp();
                         flows[port] = e - saturation + GMIN * v[0];
-                        slopes[port][0] = slope + GMIN;
+                        slopes[port][0] = e / thermal + GMIN;
                         port += 1;
                     }
                     Bend::Pair {
                         saturation,
                         thermal,
                     } => {
-                        let (on, rise) = exponential(v[0], saturation, thermal[0]);
-                        let (back, fall) = if thermal[0] == thermal[1] {
-                            let back = saturation * saturation / on;
-                            (back, back / thermal[1])
-                        } else {
-                            exponential(-v[0], saturation, thermal[1])
+                        let exp = |v: f64, thermal: f64| {
+                            let scale = 1.0 / thermal;
+                            let e = saturation * (v * scale).clamp(-200.0, 200.0).exp();
+                            (e, e * scale)
                         };
-                        flows[port] = on - back + 2.0 * GMIN * v[0];
-                        slopes[port][0] = rise + fall + 2.0 * GMIN;
+                        let [on, back] = thermal;
+                        let (forward, rise) = exp(v[0], on);
+                        let (backward, fall) = if on == back {
+                            let e = saturation * saturation / forward;
+                            (e, rise * e / forward)
+                        } else {
+                            exp(-v[0], back)
+                        };
+                        flows[port] = forward - backward + GMIN * v[0];
+                        slopes[port][0] = rise + fall + GMIN;
+                        port += 1;
+                    }
+                    Bend::Gate { beta, pinch } => {
+                        let open = (v[0] - pinch).max(0.0);
+                        flows[port] = beta * open * open;
+                        slopes[port][0] = 2.0 * beta * open;
                         port += 1;
                     }
                     Bend::Channel {
@@ -1041,7 +1057,7 @@ impl<const P: usize> System<'_, P> {
                         ..
                     } => {
                         let held = hold(v + d, v, saturation, thermal);
-                        settled &= (held - v).abs() < 0.008 * thermal && held == v + d;
+                        settled &= (held - v).abs() < 0.02 * thermal && held == v + d;
                         ports[port] = held;
                         flows[port] += slopes[port][0] * (held - v);
                         port += 1;
@@ -1050,17 +1066,26 @@ impl<const P: usize> System<'_, P> {
                         saturation,
                         thermal,
                     } => {
-                        // Seen from the side it moves to.
                         let side = 1.0_f64.copysign(v + d);
                         let thermal = thermal[usize::from(side < 0.0)];
                         let held = side * hold(side * (v + d), side * v, saturation, thermal);
-                        settled &= (held - v).abs() < 0.008 * thermal && held == v + d;
+                        settled &= (held - v).abs() < 0.02 * thermal && held == v + d;
                         ports[port] = held;
                         flows[port] += slopes[port][0] * (held - v);
                         port += 1;
                     }
+                    Bend::Gate { .. } => {
+                        let d = d.clamp(-STRIDE, STRIDE);
+                        settled &= d.abs() < 1e-4;
+                        flows[port] += slopes[port][0] * d;
+                        ports[port] += d;
+                        port += 1;
+                    }
                     Bend::Channel { .. } => {
-                        let next = damping * change[port + 1];
+                        // Its current grows with the square of the voltage, so long
+                        // strides overshoot more and more.
+                        let next = (damping * change[port + 1]).clamp(-STRIDE, STRIDE);
+                        let d = d.clamp(-STRIDE, STRIDE);
                         settled &= d.abs().max(next.abs()) < 1e-4;
                         flows[port] += slopes[port][0] * d + slopes[port][1] * next;
                         ports[port] += d;
@@ -1075,15 +1100,11 @@ impl<const P: usize> System<'_, P> {
                     }
                     Bend::OpAmp { memory, .. } => {
                         let last = op_amps[memory];
-                        let guess = flows[port] + slopes[port][0] * d;
-                        let next = if at_rest {
-                            v + d
-                        } else {
-                            land(v + d, v, reach(bend, last))
-                        };
-                        ports[port] = next;
-                        flows[port] = amplify(bend, next, last, power, at_rest).0;
-                        settled &= next == v + d && (flows[port] - guess).abs() < 1e-5;
+                        let held = hold_op_amp(bend, v + d, v, last, power, at_rest);
+                        let guess = flows[port] + slopes[port][0] * (held - v);
+                        ports[port] = held;
+                        flows[port] = amplify(bend, held, last, power, at_rest).0;
+                        settled &= (flows[port] - guess).abs() < 1e-5 && held == v + d;
                         port += 1;
                     }
                 }
@@ -1095,45 +1116,46 @@ impl<const P: usize> System<'_, P> {
     }
 }
 
-fn voltages_output(rows: &[f64]) -> f64 {
-    rows.last().copied().unwrap_or(0.0)
+/// Rows that are calculated together.
+const LANES: usize = 4;
+
+/// A matrix in blocks of a few rows, each stored by columns, so that a product
+/// keeps its sums at hand.
+struct Blocks {
+    columns: usize,
+    values: Vec<[f64; LANES]>,
 }
 
-/// Adds a matrix, stored by columns, times a vector. Four columns at a time, which
-/// loads and stores the sums less often.
-#[inline(always)]
-fn combine(sums: &mut [f64], matrix: &[f64], known: &[f64]) {
-    let rows = sums.len();
-    debug_assert_eq!(matrix.len(), rows * known.len());
-    let (fours, left) = known.as_chunks::<4>();
-    let mut columns = matrix.chunks_exact(4 * rows);
-    for (x, four) in fours.iter().zip(&mut columns) {
-        let (ab, cd) = four.split_at(2 * rows);
-        let ((a, b), (c, d)) = (ab.split_at(rows), cd.split_at(rows));
-        let pairs = a.iter().zip(b).zip(c.iter().zip(d));
-        for (sum, ((a, b), (c, d))) in sums.iter_mut().zip(pairs) {
-            *sum += x[0] * a + x[1] * b + x[2] * c + x[3] * d;
+impl Blocks {
+    fn new(rows: usize, columns: usize) -> Self {
+        Self {
+            columns,
+            values: vec![[0.0; LANES]; rows.div_ceil(LANES) * columns],
         }
     }
-    let columns = columns.remainder().chunks_exact(rows);
-    for (x, column) in left.iter().zip(columns) {
-        accumulate(sums, column, *x);
-    }
-}
 
-#[inline(always)]
-fn accumulate(sums: &mut [f64], column: &[f64], x: f64) {
-    for (sum, k) in sums.iter_mut().zip(column) {
-        *sum += k * x;
+    fn set(&mut self, row: usize, column: usize, value: f64) {
+        self.values[row / LANES * self.columns + column][row % LANES] = value;
     }
-}
 
-/// A junction's current without its constant part, and its slope.
-#[inline(always)]
-fn exponential(v: f64, saturation: f64, thermal: f64) -> (f64, f64) {
-    let scale = 1.0 / thermal;
-    let e = saturation * (v * scale).clamp(-200.0, 200.0).exp();
-    (e, e * scale)
+    fn get(&self, row: usize, column: usize) -> f64 {
+        self.values[row / LANES * self.columns + column][row % LANES]
+    }
+
+    /// The length of `product` is a multiple of [`LANES`].
+    #[inline]
+    fn multiply(&self, x: &[f64], product: &mut [f64]) {
+        let blocks = self.values.chunks_exact(self.columns);
+        for (block, sums) in blocks.zip(product.as_chunks_mut::<LANES>().0) {
+            let mut sum = [0.0; LANES];
+            for (column, x) in block.iter().zip(x) {
+                for (sum, k) in sum.iter_mut().zip(column) {
+                    *sum += k * x;
+                }
+            }
+            *sums = sum;
+        }
+    }
 }
 
 /// An op-amp's output and its slope: one pole, slew limited, clipping at the
@@ -1142,7 +1164,6 @@ fn exponential(v: f64, saturation: f64, thermal: f64) -> (f64, f64) {
 fn amplify(op_amp: &Bend, across: f64, last: f64, power: f64, at_rest: bool) -> (f64, f64) {
     let Bend::OpAmp {
         gain,
-        keep,
         slew,
         low,
         high,
@@ -1156,11 +1177,11 @@ fn amplify(op_amp: &Bend, across: f64, last: f64, power: f64, at_rest: bool) -> 
     let (open, slope) = if at_rest {
         (middle + DC_GAIN * across, DC_GAIN)
     } else {
-        let leak = gain * (1.0 / DC_GAIN);
+        let leak = gain / DC_GAIN;
         let rise = gain * across;
         let slope = if rise.abs() > slew { 0.0 } else { gain };
         let open = last + rise.clamp(-slew, slew) + leak * middle;
-        (open * keep, slope * keep)
+        (open / (1.0 + leak), slope / (1.0 + leak))
     };
     let clipped = open.clamp(low, high);
     // Never quite flat, which would leave the feedback undetermined.
@@ -1172,10 +1193,11 @@ fn amplify(op_amp: &Bend, across: f64, last: f64, power: f64, at_rest: bool) -> 
     (clipped, slope)
 }
 
-/// The voltages between an op-amp's inputs at which it starts to clip or slew, for
-/// the last output.
+/// Stops an op-amp that comes from where its output cannot follow at the corner of
+/// where it can. Otherwise Newton's method may jump over that narrow range forever,
+/// from clipping to slewing the other way and back.
 #[inline]
-fn reach(op_amp: &Bend, last: f64) -> [f64; 2] {
+fn hold_op_amp(op_amp: &Bend, v: f64, from: f64, last: f64, power: f64, at_rest: bool) -> f64 {
     let Bend::OpAmp {
         gain,
         slew,
@@ -1184,21 +1206,22 @@ fn reach(op_amp: &Bend, last: f64) -> [f64; 2] {
         ..
     } = *op_amp
     else {
-        return [0.0; 2];
+        return v;
     };
-    [
-        (low - last).max(-slew) / gain,
-        (high - last).min(slew) / gain,
-    ]
-}
-
-/// Lets an op-amp not go from one limit to the other in one round, but only to where
-/// it amplifies. Otherwise Newton's method, which sees no slope at either limit, may
-/// jump back and forth forever.
-#[inline]
-pub(crate) fn land(v: f64, last: f64, [low, high]: [f64; 2]) -> f64 {
-    if (last > high && v < low) || (last < low && v > high) {
-        0.5 * (low + high)
+    let (low, high) = (low * power, high * power);
+    let middle = 0.5 * (low + high);
+    let (start, end) = if at_rest {
+        ((low - middle) / DC_GAIN, (high - middle) / DC_GAIN)
+    } else {
+        let leak = gain / DC_GAIN;
+        let rise = |rail: f64| (1.0 + leak) * rail - last - leak * middle;
+        (rise(low).max(-slew) / gain, rise(high).min(slew) / gain)
+    };
+    let inside = 1e-9 * (end - start);
+    if from < start && v > start {
+        start + inside
+    } else if from > end && v < end {
+        end - inside
     } else {
         v
     }
@@ -1226,33 +1249,38 @@ fn hold(v: f64, last: f64, saturation: f64, thermal: f64) -> f64 {
     }
 }
 
-/// Solves a small system by Gaussian elimination with partial pivoting.
+/// Solves a small system by Gaussian elimination. Rows only change places when they
+/// have to, because looking for the best one takes longer than all the rest. That is
+/// good enough here: the matrix is the identity plus something.
 #[inline]
 fn settle<const P: usize>(m: &mut [[f64; P]; P], mut x: [f64; P]) -> [f64; P] {
+    const SMALL: f64 = 0.1;
+    let mut scales = [0.0; P];
     for i in 0..P {
-        let mut pivot = i;
-        for row in i + 1..P {
-            if m[row][i].abs() > m[pivot][i].abs() {
-                pivot = row;
-            }
-        }
-        if pivot != i {
+        if m[i][i].abs() < SMALL {
+            let size = |row: &usize| m[*row][i].abs();
+            let pivot = (i..P).max_by(|a, b| size(a).total_cmp(&size(b)));
+            let pivot = pivot.unwrap_or(i);
             m.swap(i, pivot);
             x.swap(i, pivot);
         }
-        let top = m[i];
+        let (above, below) = m.split_at_mut(i + 1);
+        let top = &above[i];
         let scale = 1.0 / top[i];
-        for row in i + 1..P {
-            let factor = m[row][i] * scale;
-            for (a, t) in m[row].iter_mut().zip(&top) {
+        scales[i] = scale;
+        let (known, rest) = x.split_at_mut(i + 1);
+        for (line, x) in below.iter_mut().zip(rest) {
+            let factor = line[i] * scale;
+            // All of it, because a fixed length is faster.
+            for (a, t) in line.iter_mut().zip(top) {
                 *a -= factor * t;
             }
-            x[row] -= factor * x[i];
+            *x -= factor * known[i];
         }
     }
     for i in (0..P).rev() {
         let known: f64 = (i + 1..P).map(|j| m[i][j] * x[j]).sum();
-        x[i] = (x[i] - known) / m[i][i];
+        x[i] = (x[i] - known) * scales[i];
     }
     x
 }
@@ -1362,6 +1390,7 @@ fn player(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
     }
     let mut parts = Vec::new();
     (stage.parts)(values, &mut parts);
+    pair_up(&mut parts);
     any_of!(count_ports(&parts), 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
 }
 
@@ -1590,15 +1619,6 @@ mod tests {
             reverse: 4.0,
             pnp,
         }
-    }
-
-    #[test]
-    fn opposite_diodes_go_together() {
-        let [on, back] = [diode(1, 2), diode(2, 1)];
-        assert_eq!(count_ports(&[on, back]), 1);
-        assert_eq!(count_ports(&[on, on]), 2);
-        assert_eq!(count_ports(&[on, back, on]), 2);
-        assert_eq!(count_ports(&[on, back, on, back]), 2);
     }
 
     /// An op-amp with diodes around it, and a passive filter with a coil.

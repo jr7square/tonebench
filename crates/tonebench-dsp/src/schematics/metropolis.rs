@@ -162,7 +162,7 @@ mod tests {
     /// With the middle at `middle` and `mid_freq`, and everything else half way up.
     fn at(stage: usize, [middle, mid_freq]: [f64; 2], hz: f32) -> f32 {
         let values = [10.0, 5.0, 5.0, middle, mid_freq, 5.0];
-        gain_around(&SCHEMATIC.stages[stage], &values, 4.5, hz)
+        gain_around(4.5, &SCHEMATIC.stages[stage], &values, hz)
     }
 
     #[test]
