@@ -21,7 +21,7 @@ use super::{
 const SCALE: f32 = 1.6;
 
 pub(super) fn harness(effects: &[&str]) -> Harness {
-    let mut harness = Harness::new([1920, 1800], SCALE);
+    let mut harness = Harness::new([2560, 2400], SCALE);
     harness.settle().unwrap();
     for id in effects {
         let effect = super::effects::find(id).unwrap();
@@ -167,7 +167,7 @@ fn a_knob_drag_is_one_undo_step_and_escape_is_none() {
 
 #[test]
 fn pedals_can_be_reordered_with_the_pointer() {
-    let mut harness = harness(&["gain", "chorus", "wah"]);
+    let mut harness = harness(&["gain", "tremolo", "overdrive"]);
     // Makes room for all of them in one row.
     key(&mut harness, Key::G);
     let rect = |harness: &Harness, index| {
@@ -181,9 +181,9 @@ fn pedals_can_be_reordered_with_the_pointer() {
     press(&mut harness, from);
     drag(&mut harness, from, to);
     release(&mut harness, to);
-    assert_eq!(chain(&harness), ["chorus", "wah", "gain"]);
+    assert_eq!(chain(&harness), ["tremolo", "overdrive", "gain"]);
     command(&mut harness, Key::Z);
-    assert_eq!(chain(&harness), ["gain", "chorus", "wah"]);
+    assert_eq!(chain(&harness), ["gain", "tremolo", "overdrive"]);
 }
 
 #[test]

@@ -38,6 +38,7 @@ fn make_face(size: Vec2) -> Face {
         height: 32.0,
         corner: 5.0,
         finish: Finish::PowderCoat(Vec3::ONE),
+        art: None,
         parts: vec![
             part(-size.x / 2.0, -30.0, PartKind::Jack { output: false }),
             part(size.x / 2.0, -30.0, PartKind::Jack { output: true }),

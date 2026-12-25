@@ -61,6 +61,7 @@ static BOXES: LazyLock<[Face; 2]> = LazyLock::new(|| {
             height: 32.0,
             corner: 4.0,
             finish: Finish::PowderCoat(Vec3::ONE),
+            art: None,
             parts: vec![
                 jack(one, 0.0, merge),
                 jack(two, -14.0, !merge),

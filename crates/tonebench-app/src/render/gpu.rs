@@ -45,6 +45,9 @@ pub(super) struct Pipelines {
     trace: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     part: wgpu::RenderPipeline,
+    pub art: wgpu::RenderPipeline,
+    /// The three textures of a piece of art.
+    pub art_views: wgpu::BindGroupLayout,
     resources: wgpu::BindGroupLayout,
     source: wgpu::BindGroupLayout,
     mask: wgpu::BindGroupLayout,
@@ -73,6 +76,10 @@ impl Pipelines {
         let mask = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("cable shadows"),
             entries: &[texture_entry(0, wgpu::TextureViewDimension::D2)],
+        });
+        let art_views = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("board art"),
+            entries: &[0, 1, 2].map(|i| texture_entry(i, wgpu::TextureViewDimension::D2)),
         });
         let module = |label, source: &'static str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -171,6 +178,17 @@ impl Pipelines {
             trace: shape("vs_trace", "fs_trace"),
             glow: shape("vs_glow", "fs_glow"),
             part: shape("vs_part", "fs_part"),
+            art: pipeline(
+                device,
+                &board,
+                &[Some(&resources), Some(&art_views)],
+                ["vs_art", "fs_art"],
+                true,
+                strip,
+                LIGHT,
+                over,
+            ),
+            art_views,
             resources,
             source,
             mask,
@@ -593,6 +611,19 @@ fn bind<const N: usize>(
         layout,
         entries: &entries,
     })
+}
+
+pub(super) fn bind_views<const N: usize>(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    views: &[wgpu::TextureView; N],
+) -> wgpu::BindGroup {
+    let views = views.each_ref();
+    bind(
+        device,
+        layout,
+        views.map(wgpu::BindingResource::TextureView),
+    )
 }
 
 fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {

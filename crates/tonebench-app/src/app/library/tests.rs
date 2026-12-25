@@ -225,7 +225,8 @@ fn changes_by_others_and_broken_files_are_noticed() {
     fs::write(presets.join("empty.toml"), "").unwrap();
     fs::write(presets.join("future.toml"), "version = 9\nname = \"X\"").unwrap();
     let huge = fs::File::create(presets.join("huge.toml")).unwrap();
-    huge.set_len(1 << 40).unwrap();
+    // Windows sets the space aside.
+    huge.set_len(64 << 20).unwrap();
     fs::write(presets.join("notes.txt"), "").unwrap();
     let listing = folder.look().unwrap();
     let broken = |listing: &super::Listing| {
@@ -323,7 +324,8 @@ fn packed_presets_bring_their_files_to_another_computer() {
     fs::remove_file(&amp).unwrap();
     let read = files::read(&added.path).unwrap().0;
     let file = read.blocks[1].a[1].b[0].file.clone().unwrap();
-    assert_eq!(file.path, captures.join("My Amp 2.nam"));
+    let copy = captures.join("My Amp 2.nam").canonicalize();
+    assert_eq!(file.path.canonicalize().unwrap(), copy.unwrap());
     assert!(file.sha256.is_some());
     assert_eq!(
         fs::read(&file.path).unwrap(),

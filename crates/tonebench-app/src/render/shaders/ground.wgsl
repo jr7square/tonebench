@@ -10,7 +10,7 @@ fn vs_board(in: Instance) -> @builtin(position) vec4f {
 // Cable shadows, at half the picture's resolution.
 @group(1) @binding(0) var cable_shadows: texture_2d<f32>;
 
-// Dark oiled wood in wide boards running across.
+// Black stained and oiled wood in wide boards running across.
 @fragment
 fn fs_board(@builtin(position) pixel_position: vec4f) -> @location(0) vec4f {
     let screen = from_pixel(pixel_position.xy);
@@ -34,7 +34,7 @@ fn fs_board(@builtin(position) pixel_position: vec4f) -> @location(0) vec4f {
     let fibre = mix(coarse, fine, 0.5);
     let pore = smoothstep(0.60, 0.80, fibre.y);
 
-    var albedo = mix(vec3f(0.115, 0.055, 0.029), vec3f(0.044, 0.019, 0.0105), clamp(late, 0.0, 1.0));
+    var albedo = mix(vec3f(0.036, 0.031, 0.030), vec3f(0.012, 0.0095, 0.009), clamp(late, 0.0, 1.0));
     albedo *= 0.72 + 0.5 * plank.z;
     albedo *= 1.12 - 0.35 * fibre.y;
     albedo *= 1.0 - 0.45 * pore;

@@ -7,7 +7,9 @@ use glam::{Vec2, Vec3};
 use tonebench_app::{
     gear,
     render::{Quality, Renderer},
-    scene::{Cable, Controls, Face, Finish, Item, KnobStyle, Part, PartKind, Pose, Scene},
+    scene::{
+        Cable, Controls, Face, Finish, Font, Item, KnobStyle, Part, PartKind, Pose, Print, Scene,
+    },
 };
 
 const SIZE: [u32; 2] = [512, 384];
@@ -143,6 +145,7 @@ static PEDAL: LazyLock<Face> = LazyLock::new(|| {
         height: 32.0,
         corner: 5.0,
         finish: Finish::PowderCoat(Vec3::new(0.02, 0.35, 0.08)),
+        art: None,
         parts: vec![
             part(Vec2::new(-30.0, -20.0), PartKind::Jack { output: false }),
             part(Vec2::new(30.0, -20.0), PartKind::Jack { output: true }),
@@ -167,7 +170,8 @@ static PEDAL: LazyLock<Face> = LazyLock::new(|| {
                     text: "TEST".into(),
                     cap_height: 5.0,
                     ink: Vec3::ONE,
-                    bold: true,
+                    font: Font::Bold,
+                    print: Print::Ink,
                 },
             ),
             part(Vec2::new(0.0, 38.0), PartKind::Footswitch { radius: 6.0 }),
@@ -439,9 +443,35 @@ fn a_lever_points_where_its_parameter_is() {
         scene.items[0].controls.knobs = vec![0.5; 5];
         scene.items[0].controls.knobs[param] = travel;
         let picture = gpu.draw(&mut renderer, LINEAR, &scene);
-        // The sleeve is black, the metal around the switch bright.
+        // The sleeve is ivory, the metal around the switch dark.
         [-0.75, 0.6].map(|y| picture.at(Vec2::new(0.0, y * radius)).y)
     });
-    assert!(off[0] > on[0] + 60.0, "above: off {off:?}, on {on:?}");
-    assert!(on[1] > off[1] + 20.0, "below: off {off:?}, on {on:?}");
+    assert!(on[0] > off[0] + 60.0, "above: off {off:?}, on {on:?}");
+    assert!(off[1] > on[1] + 20.0, "below: off {off:?}, on {on:?}");
+}
+
+#[test]
+fn art_painted_in_the_background_looks_the_same() {
+    let Some(gpu) = Gpu::new() else { return };
+    let mut item = pedal(0.0);
+    item.face = gear::face(tonebench_dsp::find_effect("overdrive").expect("built in"));
+    let mut scene = Scene {
+        items: vec![item],
+        ..Scene::default()
+    };
+    scene.camera.pixels_per_mm = 2.5;
+    let mut renderer = gpu.renderer(LINEAR);
+    let direct = gpu.draw(&mut renderer, LINEAR, &scene);
+    assert!(!renderer.is_painting());
+
+    let mut renderer = gpu.renderer(LINEAR);
+    renderer.paint_in_background();
+    let mut picture = gpu.draw(&mut renderer, LINEAR, &scene);
+    let start = std::time::Instant::now();
+    while renderer.is_painting() {
+        assert!(start.elapsed().as_secs() < 60, "never finished");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        picture = gpu.draw(&mut renderer, LINEAR, &scene);
+    }
+    assert!(picture.difference(&direct) <= 1);
 }

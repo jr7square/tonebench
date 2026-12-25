@@ -25,7 +25,6 @@ use super::{
     NoticeAction,
     folder::{self, Entry, Kept, display_name, free_name},
 };
-use crate::gear;
 
 const WIDTH: f32 = 500.0;
 const ROW: f32 = 48.0;
@@ -1038,7 +1037,7 @@ fn pictures(
     for effect in effects[..shown].iter().rev() {
         let center = right_middle - vec2(width + STEP / 2.0, 0.0);
         let place = Rect::from_center_size(center, vec2(STEP - 4.0, 27.0));
-        chrome::thumbnail(painter, place, gear::face(effect));
+        super::super::pictures::paint(painter, place, effect);
         width += STEP;
     }
     width

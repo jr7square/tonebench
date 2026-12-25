@@ -55,6 +55,8 @@ impl Shader {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Step {
     Draw(Shader, std::ops::Range<u32>),
+    /// An enclosure with artwork: the item's index in the scene, and an instance.
+    Art(usize, u32),
     /// Collect the following draws in a separate layer.
     BeginLayer,
     /// Blend the layer into the picture, using an instance holding its opacity.
@@ -125,7 +127,8 @@ impl DrawList {
                 lowest
             }));
 
-        for item in scene.items.iter().filter(visible) {
+        let items = scene.items.iter().enumerate();
+        for (index, item) in items.filter(|(_, item)| visible(item)) {
             let ceiling = self.ceilings.pop().unwrap_or(f32::INFINITY);
             self.cables_below(item.pose.lift.min(ceiling));
             let layered = fading(item);
@@ -138,7 +141,7 @@ impl DrawList {
             if !layered {
                 self.cables_below(ceiling);
             }
-            self.item(item, atlas);
+            self.item(index, item, atlas);
             if layered {
                 let mut instance = Instance::default();
                 instance[0][0] = item.pose.opacity;
@@ -235,7 +238,7 @@ impl DrawList {
         );
     }
 
-    fn item(&mut self, item: &Item, atlas: &mut GlyphAtlas) {
+    fn item(&mut self, index: usize, item: &Item, atlas: &mut GlyphAtlas) {
         let (pose, face) = (&item.pose, item.face);
         let seed = seed(face);
         let place = [pose.center.x, pose.center.y, pose.lift, seed];
@@ -261,16 +264,22 @@ impl DrawList {
             }
         }
 
-        self.push(
-            Shader::Body,
-            [
-                place,
-                [pose.tilt.x, pose.tilt.y, 0.0, 0.0],
-                [0.0, 0.0, half.x, half.y],
-                [-face.height, 0.0, face.corner, edge],
-                [color.x, color.y, color.z, finish],
-            ],
-        );
+        let enclosure = [
+            place,
+            [pose.tilt.x, pose.tilt.y, 0.0, 0.0],
+            [0.0, 0.0, half.x, half.y],
+            [-face.height, 0.0, face.corner, edge],
+            [color.x, color.y, color.z, finish],
+        ];
+        if face.art.is_some() {
+            let mut painted = enclosure;
+            // It is always centred, so the art's brightness fits here.
+            painted[2][0] = item.controls.led;
+            (self.steps).push(Step::Art(index, self.instances.len() as u32));
+            self.instances.push(painted);
+        } else {
+            self.push(Shader::Body, enclosure);
+        }
 
         self.measure_bases(face);
         // Printing and plates first, in the order given, then what stands on
@@ -295,17 +304,18 @@ impl DrawList {
                     text,
                     cap_height,
                     ink,
-                    bold,
-                } => atlas.layout(text, *cap_height, *bold, |glyph| {
+                    font,
+                    print,
+                } => atlas.layout(text, *cap_height, *font, |glyph| {
                     let at = part.center + glyph.center;
                     self.push(
                         Shader::Print,
                         [
-                            place,
+                            [place[0], place[1], place[2], item.controls.led],
                             [pose.tilt.x, pose.tilt.y, base, 0.0],
                             [at.x, at.y, glyph.half.x, glyph.half.y],
                             glyph.uv,
-                            [ink.x, ink.y, ink.z, 0.0],
+                            [ink.x, ink.y, ink.z, f32::from(*print as u8)],
                         ],
                     );
                 }),
@@ -858,13 +868,26 @@ impl Solid {
                 style,
             } => {
                 let travel = item.controls.travel(param);
+                let color = match style {
+                    KnobStyle::Anodized(color)
+                    | KnobStyle::Jewel(color)
+                    | KnobStyle::Pointer(color)
+                    | KnobStyle::Capped(color) => color,
+                    _ => Vec3::ZERO,
+                };
                 Some(Self {
                     turn: (travel * 300.0 - 150.0).to_radians(),
+                    state: item.controls.led,
+                    color,
                     ..match style {
                         KnobStyle::Fluted => solid(0, radius, 1.0, 1.25, (0.88, 1.2)),
                         KnobStyle::Bakelite => solid(1, radius, 1.0, 1.15, (0.76, 1.1)),
                         KnobStyle::Metal => solid(2, radius, 1.0, 1.15, (0.97, 1.12)),
                         KnobStyle::Cream => solid(3, radius, 1.0, 1.15, (0.88, 1.0)),
+                        KnobStyle::Anodized(_) => solid(9, radius, 1.0, 1.15, (0.97, 1.12)),
+                        KnobStyle::Jewel(_) => solid(10, radius, 1.0, 1.25, (0.92, 1.1)),
+                        KnobStyle::Pointer(_) => solid(11, radius, 1.0, 1.10, (0.62, 0.9)),
+                        KnobStyle::Capped(_) => solid(12, radius, 1.0, 1.2, (0.92, 1.12)),
                     }
                 })
             }
@@ -957,7 +980,7 @@ fn catmull_rom([a, b, c, d]: [Vec3; 4], t: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Controls, Pose};
+    use crate::scene::{Controls, Font, Pose, Print};
 
     fn plate(center: Vec2, size: f32, height: f32) -> Part {
         Part {
@@ -991,6 +1014,7 @@ mod tests {
             height: 32.0,
             corner: 5.0,
             finish: Finish::PowderCoat(Vec3::ONE),
+            art: None,
             parts,
         }
     }
@@ -1036,7 +1060,8 @@ mod tests {
                 text: "GAIN".into(),
                 cap_height: 2.0,
                 ink: Vec3::ONE,
-                bold: true,
+                font: Font::Bold,
+                print: Print::Ink,
             },
         });
         let scene = Scene {

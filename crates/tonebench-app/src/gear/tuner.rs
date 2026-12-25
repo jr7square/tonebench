@@ -7,7 +7,7 @@ use glam::Vec2;
 
 use super::builder::{Builder, Name};
 use super::design::rgb;
-use crate::scene::{Face, Finish, KnobStyle};
+use crate::scene::{Face, Finish, Font, KnobStyle, Print};
 
 const SIZE: Vec2 = Vec2::new(250.0, 158.0);
 /// Middle of the display, relative to the middle of the unit.
@@ -45,7 +45,8 @@ fn build() -> Face {
     };
     knob(&mut builder, -96.0, REFERENCE, "PITCH");
     knob(&mut builder, 96.0, TUNING, "TUNING");
-    builder.label(-46.0, row, "tuner", 8.0, ink);
+    let name = (Font::Audiowide, Print::Foil, rgb(0xF0CB84));
+    builder.title((-50.0, row), "TUNER", 8.0, name);
     builder.led(24.0, row, 2.6, rgb(0xFF3B24));
     builder.label(38.0, row, "MUTE", 2.6, ink);
     builder.footswitch(0.0, row, 9.0);

@@ -14,10 +14,6 @@ use super::{
     keys::{Command, shortcut},
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
-use crate::{
-    gear,
-    scene::{Face, Finish, KnobStyle, PartKind},
-};
 
 /// Below this width, the top bar leaves out what can be reached otherwise.
 const NARROW: f32 = 900.0;
@@ -28,7 +24,7 @@ const LEVELS: f32 = 190.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 272.0;
-const ROW_HEIGHT: f32 = 58.0;
+const ROW_HEIGHT: f32 = 84.0;
 
 /// The open gear drawer.
 #[derive(Default)]
@@ -446,11 +442,11 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, effect.name));
     paint_button(ui, rect, &response);
     let picture = Rect::from_center_size(
-        pos2(rect.left() + 32.0, rect.center().y),
-        vec2(44.0, ROW_HEIGHT - 10.0),
+        pos2(rect.left() + 50.0, rect.center().y),
+        vec2(86.0, ROW_HEIGHT - 10.0),
     );
-    thumbnail(ui.painter(), picture, gear::face(effect));
-    let left = rect.left() + 66.0;
+    super::pictures::paint(ui.painter(), picture, effect);
+    let left = rect.left() + 106.0;
     let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
     let controls = match (effects::file_need(effect), effect.params.len()) {
         _ if effect.id == SPLIT.id => "Two paths side by side".to_owned(),
@@ -478,81 +474,6 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     } else {
         response
     }
-}
-
-/// A small drawing of a piece of gear, as large as fits in `rect`.
-pub fn thumbnail(painter: &egui::Painter, rect: Rect, face: &Face) {
-    let scale = (rect.width() / face.size.x).min(rect.height() / face.size.y);
-    let at = |offset: glam::Vec2| rect.center() + vec2(offset.x, offset.y) * scale;
-    let body = Rect::from_center_size(rect.center(), vec2(face.size.x, face.size.y) * scale);
-    let corner = (face.corner * scale).max(2.0);
-    let shade = Color32::from_black_alpha(120);
-    painter.rect_filled(body.translate(vec2(0.0, 1.5)), corner, shade);
-    painter.rect_filled(body, corner, finish_color(face.finish));
-    let edge = Stroke::new(1.0, Color32::from_white_alpha(46));
-    painter.rect_stroke(body, corner, edge, StrokeKind::Inside);
-    for part in &face.parts {
-        let center = at(part.center);
-        match &part.kind {
-            PartKind::Knob { radius, style, .. } => {
-                let (cap, mark) = match style {
-                    KnobStyle::Fluted => (Color32::from_gray(26), Color32::WHITE),
-                    KnobStyle::Bakelite => (Color32::from_rgb(52, 30, 20), Color32::WHITE),
-                    KnobStyle::Metal => (Color32::from_gray(190), Color32::from_gray(30)),
-                    KnobStyle::Cream => (Color32::from_rgb(232, 218, 184), Color32::from_gray(40)),
-                };
-                let radius = radius * scale;
-                painter.circle_filled(center, radius, cap);
-                let line = [center, center - vec2(0.0, radius * 0.9)];
-                painter.line_segment(line, Stroke::new(1.0, mark));
-            }
-            PartKind::Toggle { radius, .. } => {
-                painter.circle_filled(center, radius * 0.6 * scale, Color32::from_gray(120));
-                let tip = center - vec2(0.0, radius * 0.7 * scale);
-                painter.circle_filled(tip, radius * 0.3 * scale, Color32::from_gray(225));
-            }
-            PartKind::Trace {
-                points,
-                width,
-                color,
-            } => {
-                let line = points.iter().map(|point| at(part.center + *point));
-                let stroke = Stroke::new((width * scale).max(1.0), linear(*color));
-                painter.line(line.collect(), stroke);
-            }
-            PartKind::Footswitch { radius } => {
-                painter.circle_filled(center, radius * scale, Color32::from_gray(184));
-            }
-            PartKind::Led { radius, color } => {
-                let color = linear(*color);
-                painter.circle_filled(center, (radius * scale).max(1.2), color);
-            }
-            PartKind::Plate {
-                size,
-                corner,
-                finish,
-                ..
-            } => {
-                let plate = Rect::from_center_size(center, vec2(size.x, size.y) * scale);
-                painter.rect_filled(plate, corner * scale, finish_color(*finish));
-            }
-            PartKind::Screw { .. } | PartKind::Jack { .. } | PartKind::Label { .. } => {}
-        }
-    }
-}
-
-fn finish_color(finish: Finish) -> Color32 {
-    linear(match finish {
-        Finish::PowderCoat(color)
-        | Finish::MetalFlake(color)
-        | Finish::BrushedMetal(color)
-        | Finish::Tolex(color)
-        | Finish::GrilleCloth(color) => color,
-    })
-}
-
-fn linear(color: glam::Vec3) -> Color32 {
-    egui::Rgba::from_rgb(color.x, color.y, color.z).into()
 }
 
 #[cfg(test)]

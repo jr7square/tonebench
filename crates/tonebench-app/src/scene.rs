@@ -124,8 +124,19 @@ pub struct Face {
     pub corner: f32,
     /// Enclosure material.
     pub finish: Finish,
+    /// Artwork over the finish.
+    pub art: Option<Art>,
     /// Parts in drawing order.
     pub parts: Vec<Part>,
+}
+
+/// Artwork covering an enclosure, painted by the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Art {
+    /// Identifies it; two different sources must not share a name.
+    pub name: &'static str,
+    /// Shader source that defines `paint`; see `render/shaders/art.wgsl`.
+    pub source: &'static str,
 }
 
 /// Something mounted on a face.
@@ -211,13 +222,47 @@ pub enum PartKind {
         cap_height: f32,
         /// Ink colour.
         ink: Vec3,
-        /// Whether to use the bold face.
-        bold: bool,
+        /// Typeface.
+        font: Font,
+        /// What it is printed with.
+        print: Print,
     },
 }
 
-/// Knob designs.
+/// Typefaces for lettering. All but the first two are for names only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[expect(missing_docs, reason = "named after the fonts in `assets/fonts`")]
+pub enum Font {
+    /// Montserrat semibold.
+    Plain,
+    /// Montserrat extra bold.
+    Bold,
+    Audiowide,
+    Bangers,
+    Chango,
+    CinzelDecorative,
+    Limelight,
+    Michroma,
+    Monoton,
+    Orbitron,
+    Pacifico,
+    RacingSansOne,
+    Shrikhand,
+}
+
+/// How lettering is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Print {
+    /// Flat ink.
+    Ink,
+    /// Raised polished metal with a dark edge.
+    Foil,
+    /// A light behind the enclosure, on while the pedal is.
+    Neon,
+}
+
+/// Knob designs.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum KnobStyle {
     /// Fluted black plastic with a white line.
     Fluted,
@@ -227,6 +272,14 @@ pub enum KnobStyle {
     Metal,
     /// Small cream plastic.
     Cream,
+    /// Turned and dyed aluminium.
+    Anodized(Vec3),
+    /// Black with a cut glass top that is lit while the pedal is on.
+    Jewel(Vec3),
+    /// Plastic arrow on a round base.
+    Pointer(Vec3),
+    /// Fluted black plastic with a polished metal cap.
+    Capped(Vec3),
 }
 
 /// Surface materials.

@@ -10,6 +10,10 @@ const LED: i32 = 5;
 const SCREW: i32 = 6;
 const JACK: i32 = 7;
 const TOGGLE: i32 = 8;
+const ANODIZED: i32 = 9;
+const JEWEL: i32 = 10;
+const POINTER: i32 = 11;
+const CAPPED: i32 = 12;
 
 struct PartIn {
     @builtin(position) clip: vec4f,
@@ -147,7 +151,7 @@ fn distance_to(kind: i32, p: vec3f, state: f32) -> f32 {
             let cap = turned(r, p.z, 0.78, 0.64, 0.0, 1.15, 0.09);
             return smooth_union(skirt, cap, 0.22) * 0.95;
         }
-        case 2: {
+        case 2, 9: {
             let band = smoothstep(0.18, 0.24, p.z) * (1.0 - smoothstep(0.92, 0.98, p.z));
             let knurl = 0.022 * wave(p.xy, r, 6) * band;
             let grip = turned(r + knurl, p.z, 0.98, 0.98, 0.0, 1.15, 0.06);
@@ -189,6 +193,43 @@ fn distance_to(kind: i32, p: vec3f, state: f32) -> f32 {
             let bushing = turned(r, p.z, 0.40, 0.38, 0.0, 0.50, 0.05);
             let lever = bat(on_lever(p, state), 0.15, 0.26, 1.05);
             return min(min(washer, nut), min(bushing, lever)) * 0.95;
+        }
+        case 10: {
+            let knurl = 0.03 * wave(p.xy, r, 5) * smoothstep(0.06, 0.12, p.z);
+            let skirt = turned(r + knurl, p.z, 1.0, 0.95, 0.0, 0.62, 0.06);
+            // Ten sides, cut twice, under a flat table.
+            let turn = 0.62831853;
+            let a = (fract(atan2(p.x, -p.y) / turn + 0.5) - 0.5) * turn;
+            let side = r * cos(a);
+            let b = (fract(atan2(p.x, -p.y) / turn) - 0.5) * turn;
+            let cut = r * cos(b);
+            let glass = max(max(side * 0.80 + p.z * 0.60 - 1.14, cut * 0.55 + p.z * 0.835 - 1.29),
+                max(side - 0.80, p.z - 1.2));
+            return min(skirt, glass) * 0.9;
+        }
+        case 11: {
+            let base = turned(r, p.z, 1.0, 0.93, 0.0, 0.34, 0.08);
+            // A drop seen from above, wide at the back.
+            let q = vec2f(abs(p.x), -p.y - -0.42);
+            let slope = 0.27;
+            let c = sqrt(1.0 - slope * slope);
+            let k = dot(q, vec2f(-slope, c));
+            var flat_ = dot(q, vec2f(c, slope)) - 0.47;
+            if k < 0.0 {
+                flat_ = length(q) - 0.47;
+            } else if k > c * 1.30 {
+                flat_ = length(q - vec2f(0.0, 1.30)) - 0.12;
+            }
+            let w = vec2f(flat_ + 0.10 * smoothstep(0.3, 1.1, p.z), abs(p.z - 0.55) - 0.52) + 0.09;
+            let head = length(max(w, vec2f(0.0))) + min(max(w.x, w.y), 0.0) - 0.09;
+            return smooth_union(base, head, 0.10) * 0.88;
+        }
+        case 12: {
+            let scallop = wave(p.xy, r, 4);
+            let flute = 0.06 * scallop * scallop * (1.0 - smoothstep(1.0, 1.08, p.z));
+            let grip = turned(r + flute, p.z, 1.0, 0.92, 0.0, 1.08, 0.08);
+            let cap = turned(r, p.z, 0.74, 0.70, 1.0, 1.17, 0.05);
+            return min(grip, cap) * 0.92;
         }
         default: {
             let washer = turned(r, p.z, 1.0, 1.0, 0.0, 0.16, 0.04);
@@ -266,8 +307,8 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel
                 * clamp((r - 0.08) / pixel, 0.0, 1.0) * step(0.34, p.z);
             s.albedo = mix(s.albedo, vec3f(0.80, 0.76, 0.64), mark);
         }
-        case 2: {
-            s = surface(vec3f(0.78, 0.78, 0.79), 1.0, 0.24);
+        case 2, 9: {
+            s = surface(select(vec3f(0.78, 0.78, 0.79), in.color.rgb, kind == ANODIZED), 1.0, 0.24);
             if n.z > 0.9 {
                 // Concentric tool marks scatter light along the radius.
                 let ring = detail_at(vec2f(seed * 20.0, r * radius * 1.6), GRAIN, 60.0, pixel * radius * 1.6).y;
@@ -283,7 +324,7 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel
             }
             let mark = stripe(p.x, 0.06, pixel) * step(p.y, 0.0)
                 * clamp(0.5 + (r - 0.34) / pixel, 0.0, 1.0) * clamp(0.5 + (0.74 - r) / pixel, 0.0, 1.0);
-            s.albedo = mix(s.albedo, vec3f(0.02), mark);
+            s.albedo = mix(s.albedo, select(vec3f(0.02), vec3f(0.9), kind == ANODIZED), mark);
             s.metal = 1.0 - mark;
         }
         case 3: {
@@ -338,9 +379,9 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel
             if length(lever.xy) < 0.32 && lever.z > 0.10 {
                 open = mix(0.55, 1.0, smoothstep(0.1, 0.5, lever.z));
                 s.rough = 0.12;
-                // A black sleeve on the grip shows the position from afar.
+                // An ivory sleeve on the grip shows the position from afar.
                 let sleeve = clamp(0.5 + (lever.z - 0.52) / pixel, 0.0, 1.0);
-                s.albedo = mix(s.albedo, vec3f(0.012), sleeve);
+                s.albedo = mix(s.albedo, vec3f(0.80, 0.74, 0.60), sleeve);
                 s.metal = 1.0 - sleeve;
                 s.rough = mix(s.rough, 0.3, sleeve);
                 s.coat = 0.8 * sleeve;
@@ -350,6 +391,55 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel
                 lit = cylinder_shadow(p, light, select(0.52, 0.38, p.z > 0.12), select(0.32, 0.5, p.z > 0.12));
                 open *= mix(0.45, 1.0, smoothstep(0.35, 0.7, r));
                 s.rough = 0.16;
+            }
+        }
+        case 10: {
+            let mark = stripe(p.x, 0.07, pixel) * step(p.y, 0.0) * clamp((r - 0.80) / pixel, 0.0, 1.0);
+            if r > 0.815 || p.z < 0.55 {
+                s = surface(mix(vec3f(0.016), vec3f(0.85), mark), 0.0, 0.32);
+            } else {
+                // Light bounces inside, so facets differ in brightness.
+                s = surface(in.color.rgb * 0.22 + 0.003, 0.0, 0.3);
+                s.coat = 1.6;
+                s.coat_rough = 0.05;
+                let tilted = floor(atan2(n.x, -n.y) * 3.1830989 + 0.5);
+                let facet = hash2(vec2f(tilted, floor(n.z * 6.0)) + seed).x;
+                let sparkle = select(0.25 + 0.75 * facet, 0.55 + 0.45 * sin(p.x * 5.0 + p.y * 9.0), n.z > 0.97);
+                let on = clamp(in.state.x, 0.0, 1.0);
+                let pointer = stripe(p.x, 0.055, pixel) * step(p.y, -0.10) * step(r, 0.80);
+                let glow = in.color.rgb * (0.06 + (0.12 + 1.1 * sparkle * sparkle + 0.9 * exp(-5.0 * r * r)) * on);
+                let light_ = shade(s, axes * n, axes * n, view, 1.0, open);
+                return mix(light_ + glow, vec3f(1.5), pointer);
+            }
+        }
+        case 11: {
+            s = surface(in.color.rgb, 0.0, 0.38);
+            s.coat = 1.0;
+            s.coat_rough = 0.14;
+            if p.z < 0.42 {
+                lit = cylinder_shadow(p, light, 0.42, 1.05);
+                open *= mix(0.5, 1.0, smoothstep(0.45, 0.9, r));
+            }
+            let mark = stripe(p.x, 0.055, pixel) * step(p.y, 0.1) * step(0.9, p.z);
+            let dark = dot(in.color.rgb, vec3f(0.21, 0.72, 0.07)) < 0.25;
+            s.albedo = mix(s.albedo, select(vec3f(0.02), vec3f(0.9), dark), mark);
+        }
+        case 12: {
+            s = surface(vec3f(0.016, 0.016, 0.018), 0.0, 0.34);
+            let mark = stripe(p.x, 0.06, pixel) * step(p.y, 0.0);
+            if r < 0.76 && p.z > 1.0 {
+                s = surface(in.color.rgb, 1.0, 0.18);
+                let ring = detail_at(vec2f(seed * 20.0, r * radius * 1.6), GRAIN, 60.0, pixel * radius * 1.6).y;
+                let radial = vec3f(p.xy / max(r, 0.02), 0.0);
+                if n.z > 0.9 {
+                    n = normalize(n + radial * (ring - 0.5) * 0.10);
+                    s.spread = axes * radial * 0.34 * smoothstep(0.0, 0.08, r);
+                }
+                let notch = mark * clamp((r - 0.30) / pixel, 0.0, 1.0);
+                s.albedo = mix(s.albedo, vec3f(0.01), notch);
+                s.metal = 1.0 - notch;
+            } else {
+                s.albedo = mix(s.albedo, vec3f(0.88), mark * step(0.3, p.z));
             }
         }
         default: {

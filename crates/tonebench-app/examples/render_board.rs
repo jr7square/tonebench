@@ -2,8 +2,9 @@
 //!
 //! ```text
 //! cargo run --release --example render_board -- OUT.png [--size 1920x1200] [--zoom 4.2]
-//!     [--at X,Y] [--quality low|medium|high] [--scene showcase|full|gear|split]
+//!     [--at X,Y] [--quality low|medium|high] [--scene showcase|full|gear|split|EFFECT,EFFECT,...]
 //! cargo run --release --example render_board -- --bench [--size 3440x1440]
+//! cargo run --release --example render_board -- --pictures crates/tonebench-app/assets/gear
 //! ```
 
 use std::{
@@ -19,7 +20,8 @@ use tonebench_app::{
     gear::{face, lane_color, merge_face},
     render::{Quality, Renderer},
     scene::{
-        Cable, Camera, Controls, Face, Finish, Item, KnobStyle, Light, Part, PartKind, Pose, Scene,
+        Cable, Camera, Controls, Face, Finish, Font, Item, KnobStyle, Light, Part, PartKind, Pose,
+        Print, Scene,
     },
 };
 use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper, find_effect};
@@ -35,12 +37,15 @@ fn main() -> Result<()> {
     let mut renderer = Renderer::new(&gpu.device, &gpu.queue, FORMAT);
     println!("set up in {:.0?}", start.elapsed());
     renderer.set_quality(options.quality);
+    if let Some(folder) = options.pictures {
+        return pictures(&gpu, &mut renderer, &folder);
+    }
     let mut scene = match options.scene.as_str() {
         "showcase" => showcase(),
         "full" => full_board(),
         "gear" => gear(),
         "split" => split(),
-        other => bail!("unknown scene {other}"),
+        effects => close_up(effects, options.size)?,
     };
     if let Some(zoom) = options.zoom {
         scene.camera.pixels_per_mm = zoom;
@@ -93,6 +98,7 @@ struct Options {
     at: Option<Vec2>,
     quality: Quality,
     scene: String,
+    pictures: Option<PathBuf>,
 }
 
 impl Options {
@@ -104,6 +110,7 @@ impl Options {
             at: None,
             quality: Quality::High,
             scene: "showcase".into(),
+            pictures: None,
         };
         let mut bench = false;
         let mut arguments = std::env::args().skip(1);
@@ -121,6 +128,7 @@ impl Options {
                 }
                 "--zoom" => options.zoom = Some(value()?.parse()?),
                 "--at" => options.at = Some(pair(&value()?, ',')?.into()),
+                "--pictures" => options.pictures = Some(value()?.into()),
                 "--scene" => options.scene = value()?,
                 "--quality" => {
                     options.quality = match value()?.as_str() {
@@ -134,7 +142,7 @@ impl Options {
                 other => bail!("unknown option {other}"),
             }
         }
-        if bench == options.output.is_some() {
+        if options.pictures.is_none() && bench == options.output.is_some() {
             bail!("give either an output file or --bench");
         }
         Ok(options)
@@ -375,7 +383,8 @@ fn label(x: f32, y: f32, text: &str, cap_height: f32, ink: Vec3, bold: bool) -> 
             text,
             cap_height,
             ink,
-            bold,
+            font: if bold { Font::Bold } else { Font::Plain },
+            print: Print::Ink,
         },
     )
 }
@@ -471,6 +480,7 @@ fn pedal(look: &Look) -> Face {
         height: 32.0,
         corner: 5.0,
         finish: look.finish,
+        art: None,
         parts,
     }
 }
@@ -603,6 +613,7 @@ static AMP: LazyLock<Face> = LazyLock::new(|| {
         height: 60.0,
         corner: 9.0,
         finish: Finish::Tolex(Vec3::new(0.03, 0.028, 0.027)),
+        art: None,
         parts,
     }
 });
@@ -828,6 +839,76 @@ fn gear() -> Scene {
         items,
         cables,
     }
+}
+
+/// Writes the small pictures of all gear that the app shows in its lists.
+fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
+    const PIXELS_PER_MM: f32 = 1.6;
+    /// Drawn larger and scaled down, for smooth edges.
+    const FINER: usize = 4;
+    let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
+    for effect in effects.chain([&SPLIT]) {
+        let face = face(effect);
+        let [width, height] = (face.size * PIXELS_PER_MM)
+            .round()
+            .to_array()
+            .map(|v| v as usize);
+        let mut scene = Scene::default();
+        let mut only = item(face, 0.0, 0.0, 1.0);
+        only.controls.knobs = vec![0.6; effect.params.len()];
+        scene.items.push(only);
+        scene.camera.pixels_per_mm = PIXELS_PER_MM * FINER as f32;
+        // The space around it keeps it out of the darker corners.
+        let size = [width, height].map(|v| 2 * v * FINER);
+        let start = Instant::now();
+        let drawn = gpu.render(renderer, &scene, size.map(|v| v as u32))?;
+        println!("{}: {:.0?} to paint and draw", effect.id, start.elapsed());
+        let mut small = Vec::with_capacity(width * height * 4);
+        for y in 0..height {
+            for x in 0..width {
+                for channel in 0..4 {
+                    let sum: usize = (0..FINER * FINER)
+                        .map(|k| {
+                            let column = (width / 2 + x) * FINER + k % FINER;
+                            let row = (height / 2 + y) * FINER + k / FINER;
+                            usize::from(drawn[(row * size[0] + column) * 4 + channel])
+                        })
+                        .sum();
+                    small.push((sum / (FINER * FINER)) as u8);
+                }
+            }
+        }
+        let path = folder.join(effect.id).with_extension("png");
+        write_png(&path, [width as u32, height as u32], &small)?;
+    }
+    Ok(())
+}
+
+/// A few effects side by side, as large as fits. A dash in front of a name
+/// switches it off.
+fn close_up(ids: &str, size: [u32; 2]) -> Result<Scene> {
+    const GAP: f32 = 22.0;
+    let mut scene = Scene::default();
+    let (mut x, mut tallest) = (0.0, 0.0_f32);
+    for id in ids.split(',') {
+        let (id, led) = id.strip_prefix('-').map_or((id, 1.0), |id| (id, 0.0));
+        let captures = || tonebench_captures::EFFECTS.iter().find(|e| e.id == id);
+        let effect = find_effect(id).or_else(captures);
+        let face = face(effect.with_context(|| format!("no effect or scene {id}"))?);
+        let mut item = item(face, x + face.size.x / 2.0, 0.0, led);
+        item.controls.knobs = vec![0.62, 0.35, 0.5, 0.65, 0.4, 0.3, 0.45, 0.6, 0.75];
+        x += face.size.x + GAP;
+        tallest = tallest.max(face.size.y);
+        scene.items.push(item);
+    }
+    for pair in scene.items.windows(2) {
+        let cable = patch(&pair[0], &pair[1], Vec3::new(0.02, 0.02, 0.022));
+        scene.cables.push(cable);
+    }
+    scene.camera.center = Vec2::new((x - GAP) / 2.0, 4.0);
+    let scale = (size[0] as f32 / (x + GAP)).min(size[1] as f32 / (tallest + 26.0));
+    scene.camera.pixels_per_mm = scale;
+    Ok(scene)
 }
 
 /// Two parallel lanes with a pedal each, and an amp with a switch.

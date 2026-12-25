@@ -4,11 +4,13 @@ An open source guitar multi-effects app in Rust: build a pedalboard, play
 through it live, and load [Neural Amp Modeler](https://www.neuralampmodeler.com/)
 captures and cabinet impulse responses.
 
+![A pedalboard in Tonebench](docs/screenshot.jpg)
+
 **Status: early development, Linux only for now.** It has not been played through
 or voiced by ear yet, nothing has been released, and presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
-- Fourteen effects, NAM captures and cabinet impulse responses
+- Fourteen effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
 - Stereo throughout: stereo chorus, echo and reverb stay wide even through an amp
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
 - Preset library with search, a set list, and `.tonebench` files that carry
@@ -70,6 +72,6 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
 
 ## License
 
-[MIT](LICENSE). The bundled Inter and Montserrat fonts are under the SIL Open
-Font License 1.1. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
+[MIT](LICENSE). The bundled fonts are under the SIL Open Font License 1.1;
+their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
 Sources of the capture test files are listed next to them.

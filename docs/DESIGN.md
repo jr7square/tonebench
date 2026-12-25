@@ -91,6 +91,19 @@ The interface is a main feature, not a skin over the engine.
 - Cables hang between pedals and swing when one is moved.
 - All designs are original. No manufacturer names, logos or trade dress.
 
+### Artwork
+
+- Every pedal pictures what it does, and has its own layout, lettering and
+  knobs. A design is a layout in `gear/pedals/NAME.rs` and a small shader next to
+  it, which paints colour, light, relief and foil once into textures.
+- The art is lit like the rest of the pedal, and parts of it glow while the pedal
+  is on. It costs nothing per frame beyond reading the textures.
+- Painting happens on other threads and in slices of about 4 ms. Until it is done
+  a pedal shows its bare finish.
+- Lists show pictures of the gear, made with `render_board --pictures
+  crates/tonebench-app/assets/gear`. Make them again when a design changes.
+- All art is original. No names, logos or look-alikes of real products.
+
 ### Drag and drop
 
 - Picking up a pedal lifts it: it grows slightly, its shadow spreads and softens,

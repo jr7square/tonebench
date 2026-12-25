@@ -132,7 +132,8 @@ fn key_reflection(d: vec3f, rough: f32) -> vec3f {
         * panel(d, frame.light, frame.light_u, frame.light_v, vec2f(0.34, 0.46), blur_of(rough));
 }
 
-// Everything else in the studio: a dim ceiling, an overhead strip and a fill card.
+// Everything else in the studio: a dim ceiling, an overhead strip and a blue light low on
+// the player's right.
 fn room_reflection(d: vec3f, rough: f32) -> vec3f {
     let blur = blur_of(rough);
     let floor_color = vec3f(0.045, 0.032, 0.026);
@@ -141,7 +142,7 @@ fn room_reflection(d: vec3f, rough: f32) -> vec3f {
     c += frame.ambient * 4.0
         * panel(d, vec3f(0.1961, -0.2942, 0.9354), vec3f(0.9786, 0.1101, -0.1705),
             vec3f(-0.0528, 0.9494, 0.3097), vec2f(0.75, 0.10), blur);
-    c += frame.ambient * vec3f(3.2, 3.6, 4.4)
+    c += frame.ambient * vec3f(2.6, 4.6, 10.0)
         * panel(d, vec3f(0.7845, 0.3922, 0.4804), vec3f(-0.4472, 0.8944, 0.0),
             vec3f(-0.4297, -0.2148, 0.8771), vec2f(0.9, 0.16), blur);
     return c;

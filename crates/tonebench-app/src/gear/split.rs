@@ -1,6 +1,6 @@
 //! The two boxes of a split: one where its lanes begin and one where they join.
 //!
-//! Both are raw aluminium, unlike any effect. Their engraving is the signal
+//! Both are black aluminium, unlike any effect. Their engraving is the signal
 //! path itself: it runs from jack to jack, through every control on the way.
 
 use glam::{Vec2, Vec3};
@@ -10,7 +10,7 @@ use tonebench_engine::Side;
 use super::builder::{Builder, LABEL_CAP, Name};
 use super::design::rgb;
 use super::{is_switch, lane_color, pedal};
-use crate::scene::{Face, Finish, KnobStyle};
+use crate::scene::{Face, Finish, Font, KnobStyle, Print};
 
 /// Length of both boxes. The single jack is halfway.
 const LENGTH: f32 = 98.0;
@@ -26,11 +26,11 @@ const LANES: [(Side, f32, &str); 2] =
     [(Side::A, MIDDLE - LANE, "A"), (Side::B, MIDDLE + LANE, "B")];
 
 fn aluminium() -> Finish {
-    Finish::BrushedMetal(rgb(0xC3C8CC))
+    Finish::BrushedMetal(rgb(0x34383F))
 }
 
 fn ink() -> Vec3 {
-    rgb(0x15181B)
+    rgb(0xF4F1EA)
 }
 
 pub fn splitter() -> Face {
@@ -45,7 +45,12 @@ pub fn splitter() -> Face {
         badge(&mut builder, edge - 8.0, y, side, letter);
     }
     trunk(&mut builder, -edge, fork);
-    builder.label(7.5, MIDDLE, "SPLIT", 4.0, ink());
+    builder.title(
+        (8.0, MIDDLE),
+        "SPLIT",
+        4.4,
+        (Font::Orbitron, Print::Foil, ink()),
+    );
     builder.screws(0.0, MIDDLE, Vec2::new(SPLITTER_WIDTH - 2.0, LENGTH - 2.0));
     builder.finish(pedal::THICKNESS, CORNER, aluminium())
 }
@@ -82,12 +87,13 @@ pub fn merger(split: &Descriptor) -> Face {
             } else {
                 7.0
             };
-            builder.knob(x, y, radius, KnobStyle::Fluted, name, ink());
+            builder.knob(x, y, radius, KnobStyle::Metal, name, ink());
         }
     }
 
     let switch_x = edge - 17.5;
-    builder.label(switch_x, MIDDLE - LANE, "MERGE", 4.2, ink());
+    let name = (Font::Orbitron, Print::Foil, ink());
+    builder.title((switch_x, MIDDLE - LANE), "MERGE", 4.4, name);
     builder.led(switch_x, MIDDLE + 12.5, 2.0, rgb(0x66FF8C));
     builder.footswitch(switch_x, MIDDLE + LANE, 6.3);
     builder.screws(0.0, MIDDLE, Vec2::new(MERGER_WIDTH - 2.0, LENGTH - 2.0));

@@ -340,7 +340,7 @@ fn synced(harness: &mut Harness) {
 
 #[test]
 fn pedals_are_dragged_into_across_and_out_of_lanes() {
-    let mut harness = harness(&["gain", "wah"]);
+    let mut harness = harness(&["gain", "overdrive"]);
     harness.shell.drawer = None;
     let [gain, wah] = [0, 1].map(|index| id(&harness, index));
     harness.shell.selected = Some(gain);
@@ -364,11 +364,11 @@ fn pedals_are_dragged_into_across_and_out_of_lanes() {
     states.push(rig(&harness));
     synced(&mut harness);
     let expected = [
-        "gain [|] wah",
-        "gain [wah|]",
-        "gain [|wah]",
-        "[|wah] gain",
-        "wah [|] gain",
+        "gain [|] overdrive",
+        "gain [overdrive|]",
+        "gain [|overdrive]",
+        "[|overdrive] gain",
+        "overdrive [|] gain",
     ];
     assert_eq!(states, expected);
     for state in states.iter().rev().skip(1) {
@@ -469,15 +469,16 @@ fn a_drop_that_would_be_too_deep_glides_back() {
 
 #[test]
 fn a_split_is_dragged_in_from_the_drawer() {
-    let mut harness = harness(&["gain", "eq"]);
+    let mut harness = harness(&["gain", "overdrive"]);
     let row = find(&harness, "Split");
     let target = harness.shell.stage.block_rect(id(&harness, 1)).unwrap();
-    let to = target.left_center() - vec2(10.0, 0.0);
+    // It is too wide to fit behind the first pedal, so its place is a row below.
+    let to = target.center_bottom() + vec2(0.0, target.height() * 0.8);
     press(&mut harness, row);
     drag(&mut harness, row, to);
     release(&mut harness, to);
     harness.settle().unwrap();
-    assert_eq!(rig(&harness), "gain [|] eq");
+    assert_eq!(rig(&harness), "gain [|] overdrive");
     let split = id(&harness, 1);
     assert!(harness.shell.stage.merge_rect(split).is_some());
 }

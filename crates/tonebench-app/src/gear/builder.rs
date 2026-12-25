@@ -4,7 +4,7 @@ use std::f32::consts::PI;
 
 use glam::{Vec2, Vec3};
 
-use crate::scene::{Face, Finish, KnobStyle, Part, PartKind};
+use crate::scene::{Art, Face, Finish, Font, KnobStyle, Part, PartKind, Print};
 
 /// Capital height of knob labels.
 pub const LABEL_CAP: f32 = 2.4;
@@ -114,9 +114,53 @@ impl Builder {
                 text: text.to_owned(),
                 cap_height,
                 ink,
-                bold: true,
+                font: Font::Bold,
+                print: Print::Ink,
             },
         );
+    }
+
+    /// The name of a pedal in its own typeface.
+    pub fn title(
+        &mut self,
+        (x, y): (f32, f32),
+        text: &str,
+        cap_height: f32,
+        (font, print, ink): (Font, Print, Vec3),
+    ) {
+        self.add(
+            x,
+            y,
+            PartKind::Label {
+                text: text.to_owned(),
+                cap_height,
+                ink,
+                font,
+                print,
+            },
+        );
+    }
+
+    /// A knob with its name below, for faces whose art has its own scale.
+    pub fn bare_knob(
+        &mut self,
+        (x, y): (f32, f32),
+        radius: f32,
+        style: KnobStyle,
+        name: Name,
+        ink: Vec3,
+    ) {
+        let param = name.param;
+        self.add(
+            x,
+            y,
+            PartKind::Knob {
+                param,
+                radius,
+                style,
+            },
+        );
+        self.label(x, y + radius + LABEL_OFFSET, name.text, LABEL_CAP, ink);
     }
 
     /// A knob with printed scale marks around it and its name below.
@@ -134,17 +178,7 @@ impl Builder {
                 Finish::PowderCoat(ink),
             );
         }
-        let param = name.param;
-        self.add(
-            x,
-            y,
-            PartKind::Knob {
-                param,
-                radius,
-                style,
-            },
-        );
-        self.label(x, y + radius + LABEL_OFFSET, name.text, LABEL_CAP, ink);
+        self.bare_knob((x, y), radius, style, name, ink);
     }
 
     /// A two-position switch with its name below, on when it points up.
@@ -180,12 +214,21 @@ impl Builder {
         self.add(x, y, PartKind::Led { radius, color });
     }
 
+    /// Like [`Self::finish`], with artwork on the face.
+    pub fn finish_with(self, height: f32, corner: f32, finish: Finish, art: Art) -> Face {
+        Face {
+            art: Some(art),
+            ..self.finish(height, corner, finish)
+        }
+    }
+
     pub fn finish(self, height: f32, corner: f32, finish: Finish) -> Face {
         Face {
             size: self.size,
             height,
             corner,
             finish,
+            art: None,
             parts: self.parts,
         }
     }

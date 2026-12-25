@@ -10,6 +10,7 @@
 //! so pointer positions need no correction. Lifted items grow around their
 //! centre by `700 / (700 - lift)`.
 
+mod art;
 mod build;
 mod dirty;
 mod gpu;
@@ -20,6 +21,7 @@ use eframe::wgpu;
 use glam::{IVec2, Vec2};
 
 use crate::scene::Scene;
+use art::Gallery;
 use build::{DrawList, Instance, Step};
 use dirty::{Change, History, Mapping};
 use gpu::{Mask, Pipelines, Target};
@@ -89,12 +91,24 @@ pub fn useful_features(adapter: &wgpu::Adapter) -> wgpu::Features {
     }
 }
 
+/// Printed width of a line of text.
+#[cfg(test)]
+pub(crate) fn text_width(text: &str, cap_height: f32, font: crate::scene::Font) -> f32 {
+    let mut edges = Vec2::ZERO;
+    GlyphAtlas::new().layout(text, cap_height, font, |glyph| {
+        edges.x = edges.x.min(glyph.center.x - glyph.half.x);
+        edges.y = edges.y.max(glyph.center.x + glyph.half.x);
+    });
+    edges.y - edges.x - text::halo(font, cap_height)
+}
+
 /// GPU resources for the board.
 pub struct Renderer {
     quality: Quality,
     pipelines: Pipelines,
     atlas: GlyphAtlas,
     glyphs: wgpu::Texture,
+    gallery: Gallery,
     frame: wgpu::Buffer,
     resources: wgpu::BindGroup,
     instances: wgpu::Buffer,
@@ -125,11 +139,13 @@ impl Renderer {
         let detail = gpu::bake_detail(device, queue);
         let frame = gpu::uniform_buffer(device, "board frame", FRAME_SIZE);
         let resources = pipelines.bind_resources(device, &frame, &detail, &glyphs);
+        let gallery = Gallery::new(device, &pipelines.art_views);
         Self {
             quality: Quality::for_adapter(&device.adapter_info()),
             pipelines,
             atlas: GlyphAtlas::new(),
             glyphs,
+            gallery,
             frame,
             resources,
             instances: gpu::instance_buffer(device, 2048),
@@ -151,6 +167,19 @@ impl Renderer {
     #[must_use]
     pub fn is_draft(&self) -> bool {
         self.draft
+    }
+
+    /// Whether artwork is still being painted, so that another frame should
+    /// follow soon.
+    #[must_use]
+    pub fn is_painting(&self) -> bool {
+        self.gallery.is_busy()
+    }
+
+    /// Paints artwork on other threads instead of holding up a frame. Until it is
+    /// done, gear shows its bare finish.
+    pub fn paint_in_background(&mut self) {
+        self.gallery.in_background = true;
     }
 
     /// Changes how much work is spent on each pixel, from the next frame.
@@ -199,6 +228,12 @@ impl Renderer {
             scale: scene.camera.pixels_per_mm.max(1e-3) * drawn[0] as f32 / size[0] as f32,
             size: drawn,
         };
+        for item in &scene.items {
+            (self.gallery).require(device, queue, &self.pipelines.art_views, item.face);
+        }
+        if self.gallery.collect() {
+            self.history.forget();
+        }
         let (change, mapping) = self.history.update(scene, wanted, self.draft);
         let (shift, areas) = areas(change, &mapping);
         if areas.is_empty() && shift == IVec2::ZERO {
@@ -254,7 +289,7 @@ impl Renderer {
         }
         self.draw_cable_shadows(encoder);
         for area in areas {
-            self.draw_offscreen(encoder, area);
+            self.draw_offscreen(encoder, scene, area);
         }
         if let Some(mut timer) = timer {
             timer.stop(encoder, u64::from(drawn[0]) * u64::from(drawn[1]));
@@ -284,7 +319,7 @@ impl Renderer {
     }
 
     /// Draws what is within a left, top, width and height.
-    fn draw_offscreen(&self, encoder: &mut wgpu::CommandEncoder, area: [u32; 4]) {
+    fn draw_offscreen(&self, encoder: &mut wgpu::CommandEncoder, scene: &Scene, area: [u32; 4]) {
         let (Some(picture), Some(mask)) = (&self.picture, &self.cable_shadows) else {
             return;
         };
@@ -300,6 +335,12 @@ impl Renderer {
                 Step::Draw(shader, range) => {
                     pass.set_pipeline(self.pipelines.shape(*shader, in_layer));
                     pass.draw(0..shader.vertices(), range.clone());
+                }
+                Step::Art(item, instance) => {
+                    let art = self.gallery.get(scene.items[*item].face);
+                    pass.set_pipeline(&self.pipelines.art);
+                    pass.set_bind_group(1, art, &[]);
+                    pass.draw(0..4, *instance..instance + 1);
                 }
                 Step::BeginLayer => {
                     let Some(layer) = &self.layer else { continue };

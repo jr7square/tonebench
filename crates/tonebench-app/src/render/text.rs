@@ -6,15 +6,55 @@ use eframe::wgpu;
 use glam::Vec2;
 use ttf_parser::{GlyphId, OutlineBuilder, Tag};
 
-const FONT: &[u8] = include_bytes!("../../assets/fonts/Montserrat.ttf");
-const ATLAS_SIZE: u32 = 1024;
-/// Texels per em.
-const EM: f32 = 64.0;
+use crate::scene::Font;
+
+const ATLAS_SIZE: u32 = 2048;
 /// Distance range in texels on each side of an outline; `SDF_RANGE` in
 /// `print.wgsl` is twice this.
 const SPREAD: f32 = 8.0;
 /// Extra space between letters, in ems.
 const TRACKING: f32 = 0.035;
+
+/// Names are printed larger than labels, so they need more detail.
+fn texels_per_em(font: Font) -> f32 {
+    match font {
+        Font::Plain | Font::Bold => 64.0,
+        _ => 128.0,
+    }
+}
+
+/// Roughly how much wider a glyph's quad is than its ink.
+#[cfg(test)]
+pub(super) fn halo(font: Font, cap_height: f32) -> f32 {
+    2.0 * SPREAD / texels_per_em(font) * cap_height / 0.72
+}
+
+fn parse(font: Font) -> ttf_parser::Face<'static> {
+    macro_rules! file {
+        ($name:literal) => {
+            include_bytes!(concat!("../../assets/fonts/", $name, ".ttf"))
+        };
+    }
+    let data: &[u8] = match font {
+        Font::Plain | Font::Bold => file!("Montserrat"),
+        Font::Audiowide => file!("Audiowide"),
+        Font::Bangers => file!("Bangers"),
+        Font::Chango => file!("Chango"),
+        Font::CinzelDecorative => file!("CinzelDecorative"),
+        Font::Limelight => file!("Limelight"),
+        Font::Michroma => file!("Michroma"),
+        Font::Monoton => file!("Monoton"),
+        Font::Orbitron => file!("Orbitron"),
+        Font::Pacifico => file!("Pacifico"),
+        Font::RacingSansOne => file!("RacingSansOne"),
+        Font::Shrikhand => file!("Shrikhand"),
+    };
+    let mut face = ttf_parser::Face::parse(data, 0).expect("the bundled fonts are valid");
+    let weight = if font == Font::Plain { 600.0 } else { 800.0 };
+    // The result only says whether the font has different weights.
+    let _ = face.set_variation(Tag::from_bytes(b"wght"), weight);
+    face
+}
 
 /// A glyph placed on a label, in millimetres from the label's centre.
 #[derive(Clone, Copy, Debug)]
@@ -33,9 +73,9 @@ struct Glyph {
 }
 
 pub(super) struct GlyphAtlas {
-    faces: [ttf_parser::Face<'static>; 2],
-    glyphs: HashMap<(char, bool), Glyph>,
-    kerning: HashMap<(char, char, bool), f32>,
+    faces: HashMap<Font, ttf_parser::Face<'static>>,
+    glyphs: HashMap<(char, Font), Glyph>,
+    kerning: HashMap<(char, char, Font), f32>,
     texels: Vec<u8>,
     dirty: bool,
     full: bool,
@@ -45,14 +85,8 @@ pub(super) struct GlyphAtlas {
 
 impl GlyphAtlas {
     pub fn new() -> Self {
-        let face = |weight: f32| {
-            let mut face = ttf_parser::Face::parse(FONT, 0).expect("the bundled font is valid");
-            // The result only says whether the axis exists.
-            let _ = face.set_variation(Tag::from_bytes(b"wght"), weight);
-            face
-        };
         Self {
-            faces: [face(600.0), face(800.0)],
+            faces: HashMap::new(),
             glyphs: HashMap::new(),
             kerning: HashMap::new(),
             texels: vec![0; (ATLAS_SIZE * ATLAS_SIZE) as usize],
@@ -115,15 +149,15 @@ impl GlyphAtlas {
         &mut self,
         text: &str,
         cap_height: f32,
-        bold: bool,
+        font: Font,
         mut place: impl FnMut(PlacedGlyph),
     ) {
-        let face = &self.faces[usize::from(bold)];
+        let face = self.faces.entry(font).or_insert_with(|| parse(font));
         let em = f32::from(face.units_per_em());
         let cap = f32::from(face.capital_height().unwrap_or(700)) / em;
         let size = cap_height / cap;
-        let width = self.advance(text, bold, |_, _| {});
-        self.advance(text, bold, |x, glyph| {
+        let width = self.advance(text, font, |_, _| {});
+        self.advance(text, font, |x, glyph| {
             if let Some((center, half, uv)) = glyph.quad {
                 place(PlacedGlyph {
                     center: (Vec2::new(x - width / 2.0, cap / 2.0) + center) * size,
@@ -135,14 +169,14 @@ impl GlyphAtlas {
     }
 
     /// Walks the line in ems and returns its width.
-    fn advance(&mut self, text: &str, bold: bool, mut visit: impl FnMut(f32, Glyph)) -> f32 {
+    fn advance(&mut self, text: &str, font: Font, mut visit: impl FnMut(f32, Glyph)) -> f32 {
         let mut x = 0.0;
         let mut previous = None;
         for character in text.chars() {
             if let Some(previous) = previous {
-                x += TRACKING + self.kern(previous, character, bold);
+                x += TRACKING + self.kern(previous, character, font);
             }
-            let glyph = self.glyph(character, bold);
+            let glyph = self.glyph(character, font);
             visit(x, glyph);
             x += glyph.advance;
             previous = Some(character);
@@ -150,22 +184,23 @@ impl GlyphAtlas {
         x
     }
 
-    fn kern(&mut self, left: char, right: char, bold: bool) -> f32 {
-        let face = &self.faces[usize::from(bold)];
+    fn kern(&mut self, left: char, right: char, font: Font) -> f32 {
+        let face = self.faces.entry(font).or_insert_with(|| parse(font));
         *self
             .kerning
-            .entry((left, right, bold))
+            .entry((left, right, font))
             .or_insert_with(|| kerning(face, left, right).unwrap_or(0.0))
     }
 
-    fn glyph(&mut self, character: char, bold: bool) -> Glyph {
-        if let Some(glyph) = self.glyphs.get(&(character, bold)) {
+    fn glyph(&mut self, character: char, font: Font) -> Glyph {
+        if let Some(glyph) = self.glyphs.get(&(character, font)) {
             return *glyph;
         }
-        let face = &self.faces[usize::from(bold)];
+        let texels = texels_per_em(font);
+        let face = self.faces.entry(font).or_insert_with(|| parse(font));
         let id = face.glyph_index(character).unwrap_or(GlyphId(0));
         let em = f32::from(face.units_per_em());
-        let mut outline = Outline::new(EM / em);
+        let mut outline = Outline::new(texels / em);
         let advance = f32::from(face.glyph_hor_advance(id).unwrap_or(0)) / em;
         let quad = face.outline_glyph(id, &mut outline).and_then(|_| {
             let low = (outline.low - SPREAD).floor();
@@ -180,13 +215,13 @@ impl GlyphAtlas {
             let start = Vec2::new(origin[0] as f32, origin[1] as f32) / ATLAS_SIZE as f32;
             let end = start + size.as_vec2() / ATLAS_SIZE as f32;
             Some((
-                (low + half) / EM,
-                half / EM,
+                (low + half) / texels,
+                half / texels,
                 [start.x, start.y, end.x, end.y],
             ))
         });
         let glyph = Glyph { advance, quad };
-        self.glyphs.insert((character, bold), glyph);
+        self.glyphs.insert((character, font), glyph);
         glyph
     }
 
@@ -388,9 +423,9 @@ mod tests {
         let mut atlas = GlyphAtlas::new();
         let mut low = Vec2::MAX;
         let mut high = Vec2::MIN;
-        atlas.layout("HIH", 4.0, true, |g| {
+        atlas.layout("HIH", 4.0, Font::Bold, |g| {
             // Remove the distance field's margin from the quad.
-            let margin = SPREAD / EM * 4.0 / 0.7;
+            let margin = SPREAD / texels_per_em(Font::Bold) * 4.0 / 0.7;
             low = low.min(g.center - g.half + margin);
             high = high.max(g.center + g.half - margin);
         });
@@ -402,7 +437,7 @@ mod tests {
     fn overlapping_strokes_leave_no_seams_inside_letters() {
         let mut atlas = GlyphAtlas::new();
         for character in ('A'..='Z').chain('a'..='z').chain('0'..='9') {
-            let Some((_, _, uv)) = atlas.glyph(character, true).quad else {
+            let Some((_, _, uv)) = atlas.glyph(character, Font::Bold).quad else {
                 panic!("{character} has no outline");
             };
             let texel = |v: f32| (v * ATLAS_SIZE as f32).round() as u32;
@@ -425,6 +460,6 @@ mod tests {
         atlas.full = true;
         atlas.cursor = [0, ATLAS_SIZE];
         atlas.begin_frame();
-        assert!(atlas.glyph('A', false).quad.is_some());
+        assert!(atlas.glyph('A', Font::Plain).quad.is_some());
     }
 }

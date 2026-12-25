@@ -1,0 +1,107 @@
+//! Small pictures of gear for lists, made with
+//! `render_board --pictures crates/tonebench-app/assets/gear`. Make them again
+//! when a design changes.
+
+use eframe::egui::{
+    self, Color32, ColorImage, Id, Pos2, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions,
+    epaint::RectShape, vec2,
+};
+use tonebench_dsp::Descriptor;
+
+use crate::gear;
+
+macro_rules! pictures {
+    ($($id:literal),* $(,)?) => {
+        fn file(id: &str) -> Option<&'static [u8]> {
+            match id {
+                $($id => Some(include_bytes!(concat!("../../assets/gear/", $id, ".png"))),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+pictures!(
+    "cab",
+    "chorus",
+    "compressor",
+    "delay",
+    "distortion",
+    "eq",
+    "flanger",
+    "fuzz",
+    "gain",
+    "gate",
+    "nam",
+    "overdrive",
+    "phaser",
+    "reverb",
+    "split",
+    "tremolo",
+    "wah",
+);
+
+/// Shows a piece of gear as large as fits in `rect`.
+pub fn paint(painter: &egui::Painter, rect: Rect, effect: &'static Descriptor) {
+    let face = gear::face(effect);
+    let scale = (rect.width() / face.size.x).min(rect.height() / face.size.y);
+    let body = Rect::from_center_size(rect.center(), vec2(face.size.x, face.size.y) * scale);
+    let corner = (face.corner * scale).max(1.0);
+    let shade = Color32::from_black_alpha(120);
+    painter.rect_filled(body.translate(vec2(0.0, 1.5)), corner, shade);
+    if let Some(texture) = texture(painter.ctx(), effect.id) {
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        let shape = RectShape::filled(body, corner, Color32::WHITE);
+        painter.add(shape.with_texture(texture.id(), whole));
+    } else {
+        painter.rect_filled(body, corner, Color32::from_gray(70));
+    }
+    let edge = Stroke::new(1.0, Color32::from_white_alpha(30));
+    painter.rect_stroke(body, corner, edge, StrokeKind::Inside);
+}
+
+/// Reads a picture the first time it is seen.
+fn texture(ctx: &egui::Context, id: &'static str) -> Option<TextureHandle> {
+    let key = Id::unique("gear picture").with(id);
+    if let Some(known) = ctx.data(|data| data.get_temp::<TextureHandle>(key)) {
+        return Some(known);
+    }
+    let image = decode(file(id)?)?;
+    let options = TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..TextureOptions::LINEAR
+    };
+    let texture = ctx.load_texture(id, image, options);
+    ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
+    Some(texture)
+}
+
+fn decode(file: &[u8]) -> Option<ColorImage> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(file))
+        .read_info()
+        .ok()?;
+    let mut pixels = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut pixels).ok()?;
+    let size = [info.width as usize, info.height as usize];
+    let rgba = info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight;
+    rgba.then(|| ColorImage::from_rgba_unmultiplied(size, &pixels[..info.buffer_size()]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::effects;
+
+    #[test]
+    fn all_gear_has_a_picture_of_its_shape() {
+        for effect in effects::all() {
+            let image = decode(file(effect.id).expect(effect.id)).expect(effect.id);
+            let size = gear::face(effect).size * 1.6;
+            let off = [
+                size.x - image.resolution()[0] as f32,
+                size.y - image.resolution()[1] as f32,
+            ];
+            assert!(off.iter().all(|v| v.abs() <= 0.5), "{}: {off:?}", effect.id);
+        }
+    }
+}

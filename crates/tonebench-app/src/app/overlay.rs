@@ -15,7 +15,7 @@ use tonebench_engine::{BlockId, Lane, SPLIT, Side};
 
 use super::{
     Shell, block_widget,
-    chrome::{self, Goal},
+    chrome::Goal,
     document::Popup,
     focus_on,
     keys::{self, Command, HELP, Shortcut},
@@ -28,7 +28,7 @@ use super::{
     tempo::{self, Pick},
     value::{self, Entry},
 };
-use crate::{gear, scene::PartKind};
+use crate::scene::PartKind;
 
 /// Distance between gear and what belongs to it.
 const GAP: f32 = 10.0;
@@ -785,7 +785,7 @@ fn carried_picture(ctx: &egui::Context, effect: &'static tonebench_dsp::Descript
     let layer = egui::LayerId::new(Order::Tooltip, Id::unique("carried"));
     let painter = ctx.layer_painter(layer);
     let rect = Rect::from_center_size(position, vec2(84.0, 110.0));
-    chrome::thumbnail(&painter, rect, gear::face(effect));
+    super::pictures::paint(&painter, rect, effect);
 }
 
 struct Question {

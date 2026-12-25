@@ -7,10 +7,10 @@
 
 mod builder;
 mod design;
-mod eq;
 mod glyph;
 mod large;
 mod pedal;
+mod pedals;
 mod split;
 #[cfg(test)]
 mod tests;
@@ -39,8 +39,10 @@ pub fn face(effect: &'static Descriptor) -> &'static Face {
 }
 
 fn build(effect: &Descriptor) -> Face {
+    if let Some(face) = pedals::face(effect) {
+        return face;
+    }
     match effect.id {
-        "eq" => eq::face(effect).unwrap_or_else(|| pedal::face(effect)),
         "nam" => large::amp(effect),
         "cab" => large::cabinet(effect),
         "split" => split::splitter(),

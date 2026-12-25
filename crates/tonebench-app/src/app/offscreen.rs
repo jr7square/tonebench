@@ -238,7 +238,7 @@ impl Gpu {
             size.iter().all(|side| (1..=largest).contains(side)),
             "this graphics device draws at most {largest} pixels across"
         );
-        stage::install_renderer(&state);
+        stage::install_renderer(&state, false);
         let target = state.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("offscreen"),
             size: extent(size),

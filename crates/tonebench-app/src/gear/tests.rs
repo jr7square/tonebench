@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use glam::{Vec2, Vec3};
 use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper, effects, find_effect};
 use tonebench_engine::{SPLIT, Side};
 
 use super::builder::text_width;
 use super::{build, face, lane_color, merge_face};
-use crate::scene::{Face, Finish, Part, PartKind};
+use crate::scene::{Face, Finish, Font, Part, PartKind};
 
 const IDS: [&str; 18] = [
     "gain",
@@ -107,16 +110,30 @@ fn footprint(part: &Part) -> Option<(Vec2, bool)> {
         PartKind::Led { radius, .. } => Some((Vec2::splat(radius + 0.8), true)),
         PartKind::Screw { radius, .. } => Some((Vec2::splat(*radius), true)),
         PartKind::Label {
-            text, cap_height, ..
-        } => Some((
-            Vec2::new(text_width(text, *cap_height), *cap_height) / 2.0,
-            false,
-        )),
+            text,
+            cap_height,
+            font,
+            ..
+        } => {
+            let width = match font {
+                Font::Plain | Font::Bold => text_width(text, *cap_height),
+                _ => title_width(text, *cap_height, *font),
+            };
+            Some((Vec2::new(width, *cap_height) / 2.0, false))
+        }
         // Printing and inlays are flush; panels are not.
         PartKind::Plate { size, height, .. } if *height == 0.0 => Some((*size / 2.0, false)),
         // Traces run below the controls they lead to.
         PartKind::Plate { .. } | PartKind::Trace { .. } | PartKind::Jack { .. } => None,
     }
+}
+
+/// Measures each title once, because drawing its letters takes a while.
+fn title_width(text: &str, cap_height: f32, font: Font) -> f32 {
+    static WIDTHS: Mutex<BTreeMap<(String, u32, u8), f32>> = Mutex::new(BTreeMap::new());
+    *(WIDTHS.lock().unwrap_or_else(PoisonError::into_inner))
+        .entry((text.to_owned(), cap_height.to_bits(), font as u8))
+        .or_insert_with(|| crate::render::text_width(text, cap_height, font))
 }
 
 /// Distance between the footprints of two parts; negative if they overlap.
@@ -243,6 +260,8 @@ fn labels_are_readable() {
                 continue;
             };
             let (half, _) = footprint(part).expect("labels have a size");
+            // What is on art is measured as drawn, in `tests/render.rs`.
+            let mut on_art = face.art.is_some();
             // The label must lie completely on whatever is directly below it.
             let mut background = face.finish;
             for below in face.parts[..i].iter().rev() {
@@ -252,13 +271,17 @@ fn labels_are_readable() {
                 let offset = (part.center - below.center).abs();
                 if (offset + half).cmple(size / 2.0).all() {
                     background = finish;
+                    on_art = false;
                     break;
                 }
                 let apart = (offset - half).cmpge(size / 2.0).any();
                 assert!(apart, "{context}: {text} crosses an edge");
             }
             let contrast = contrast(*ink, color(background));
-            assert!(contrast >= 4.5, "{context}: {text} has contrast {contrast}");
+            assert!(
+                on_art || contrast >= 4.5,
+                "{context}: {text} has contrast {contrast}"
+            );
         }
     });
 }

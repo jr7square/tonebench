@@ -460,9 +460,13 @@ pub fn graphics_setup() -> egui_wgpu::WgpuSetup {
     setup.into()
 }
 
-/// Creates the renderer where [`Stage::paint`] finds it.
-pub fn install_renderer(state: &egui_wgpu::RenderState) {
-    let renderer = Renderer::new(&state.device, &state.queue, state.target_format);
+/// Creates the renderer where [`Stage::paint`] finds it. Artwork may be painted
+/// `in_background`.
+pub fn install_renderer(state: &egui_wgpu::RenderState, in_background: bool) {
+    let mut renderer = Renderer::new(&state.device, &state.queue, state.target_format);
+    if in_background {
+        renderer.paint_in_background();
+    }
     let mut egui = state.renderer.write();
     egui.callback_resources.insert(renderer);
 }
@@ -481,6 +485,9 @@ impl egui_wgpu::CallbackTrait for Paint {
             renderer.prepare(device, queue, encoder, &scene, self.size);
             if renderer.is_draft() {
                 self.ctx.request_repaint();
+            } else if renderer.is_painting() {
+                self.ctx
+                    .request_repaint_after(std::time::Duration::from_millis(15));
             }
         }
         Vec::new()

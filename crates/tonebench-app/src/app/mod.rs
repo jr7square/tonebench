@@ -19,6 +19,7 @@ pub mod meters;
 pub mod notes;
 pub mod offscreen;
 mod overlay;
+mod pictures;
 pub mod pointer;
 pub mod session;
 pub mod settings;
@@ -892,7 +893,7 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
         options,
         Box::new(|creation| {
             let state = (creation.wgpu_render_state.as_ref()).ok_or("no usable graphics device")?;
-            stage::install_renderer(state);
+            stage::install_renderer(state, true);
             let ctx = &creation.egui_ctx;
             let mut shell = Shell::new(ctx, store);
             if let Some(path) = preset {

@@ -35,6 +35,62 @@ fn screen_bounds(axes: mat3x3f, center: vec3f, half: vec3f) -> Bounds {
 
 @vertex
 fn vs_body(in: Instance) -> Body {
+    return place_body(in);
+}
+
+// Artwork: colour and cover, light and height, foil and roughness.
+@group(1) @binding(0) var art_color: texture_2d<f32>;
+@group(1) @binding(1) var art_light: texture_2d<f32>;
+@group(1) @binding(2) var art_metal: texture_2d<f32>;
+
+@vertex
+fn vs_art(in: Instance) -> Body {
+    var centred = in;
+    centred.c.x = 0.0;
+    var out = place_body(centred);
+    out.shape.z = in.c.x;
+    return out;
+}
+
+struct Print {
+    color: vec4f,
+    glow: vec3f,
+    slope: vec2f,
+    metal: vec2f,
+}
+
+const RELIEF: f32 = 0.55;
+
+@fragment
+fn fs_art(in: Body) -> @location(0) vec4f {
+    let dir = normalize(in.ray);
+    let p = in.origin + dir * ((in.half.w - in.origin.z) / dir.z);
+    let size = vec2f(textureDimensions(art_color));
+    let full = 2.0 * in.half.xy;
+    let uv = p.xy / full + 0.5;
+    let texel = full.x / size.x;
+    let lod = log2(max(in.misc.x / texel, 1.0));
+    let step = max(in.misc.x, texel);
+    let light = textureSampleLevel(art_light, clamped, uv, lod);
+    let across = textureSampleLevel(art_light, clamped, uv + vec2f(step / full.x, 0.0), lod).a
+        - textureSampleLevel(art_light, clamped, uv - vec2f(step / full.x, 0.0), lod).a;
+    let down = textureSampleLevel(art_light, clamped, uv + vec2f(0.0, step / full.y), lod).a
+        - textureSampleLevel(art_light, clamped, uv - vec2f(0.0, step / full.y), lod).a;
+    let print = Print(
+        textureSampleLevel(art_color, clamped, uv, lod),
+        light.rgb * in.shape.z,
+        vec2f(across, down) * RELIEF / (2.0 * step),
+        textureSampleLevel(art_metal, clamped, uv, lod).rg,
+    );
+    return enclosure(in, print);
+}
+
+@fragment
+fn fs_body(in: Body) -> @location(0) vec4f {
+    return enclosure(in, Print(vec4f(0.0), vec3f(0.0), vec2f(0.0), vec2f(0.0)));
+}
+
+fn place_body(in: Instance) -> Body {
     let axes = tilt_matrix(in.b.xy);
     let scale = lift_scale(in.a.z);
     let pixel = 1.0 / (frame.pixels_per_mm * scale);
@@ -60,8 +116,7 @@ fn vs_body(in: Instance) -> Body {
     return out;
 }
 
-@fragment
-fn fs_body(in: Body) -> @location(0) vec4f {
+fn enclosure(in: Body, print: Print) -> vec4f {
     let dir = normalize(in.ray);
     let axes = mat3x3f(in.x_axis, in.y_axis, in.z_axis);
     let view = -(axes * dir);
@@ -129,6 +184,20 @@ fn fs_body(in: Body) -> @location(0) vec4f {
     }
     var coat = coating(kind, in.color.rgb, uv, pixel, in.misc.y, axes * u_axis, axes * v_axis);
     var open = coat.open;
+    // The art ends where the edge turns down to the sides.
+    let on_top = print.color.a * smoothstep(0.55, 0.85, n.z);
+    if on_top > 0.0 {
+        let paint = surface(print.color.rgb * mix(1.0, 1.15, print.metal.x), print.metal.x, print.metal.y);
+        coat.surface.albedo = mix(coat.surface.albedo, paint.albedo, on_top);
+        coat.surface.metal = mix(coat.surface.metal, paint.metal, on_top);
+        coat.surface.rough = mix(coat.surface.rough, paint.rough, on_top);
+        coat.surface.coat = mix(coat.surface.coat, 0.9 * (1.0 - print.metal.x), on_top);
+        coat.surface.coat_rough = mix(coat.surface.coat_rough, 0.10, on_top);
+        // Paint evens out what is below it.
+        let through = select(0.0, 0.25, kind <= FLAKE);
+        coat.bump = mix(coat.bump, coat.bump * through + print.slope, on_top);
+        open = mix(open, 1.0, on_top);
+    }
 
     if mode == 0 {
         // Handling polishes the edges and corners, and chips a few spots.
@@ -151,8 +220,8 @@ fn fs_body(in: Body) -> @location(0) vec4f {
     }
 
     let bumped = normalize(n - (u_axis * coat.bump.x + v_axis * coat.bump.y));
-    return vec4f(shade(coat.surface, axes * bumped, axes * normalize(mix(n, bumped, 0.12)), view, 1.0, open), 1.0)
-        * cover;
+    return vec4f(shade(coat.surface, axes * bumped, axes * normalize(mix(n, bumped, 0.12)), view, 1.0, open)
+        + print.glow * max(print.glow.r, max(print.glow.g, print.glow.b)) * 8.0 * smoothstep(0.55, 0.85, n.z), 1.0) * cover;
 }
 
 fn recess(in: Body, entry: vec3f, dir: vec3f, rim: vec3f, view: vec3f, axes: mat3x3f) -> vec4f {
