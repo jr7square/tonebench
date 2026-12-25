@@ -1,4 +1,4 @@
-//! Smooth algorithmic reverb.
+//! The core of every algorithmic reverb. See `rooms.rs` for their voices.
 //!
 //! An original sixteen-line feedback delay network. Sources:
 //! - J.-M. Jot and A. Chaigne, "Digital delay networks for designing
@@ -9,17 +9,20 @@
 //! - M. R. Schroeder, "Natural sounding artificial reverberation", JAES 10(3),
 //!   1962: the modal density that long line lengths provide.
 //!
+//! - The octave in the loop of a shimmer is a pair of overlapping grains, as in
+//!   U. Zölzer (ed.), "DAFX", 2nd ed., 2011, section 6.4. The reverb smears
+//!   what is left of their edges.
+//!
 //! Slow, independent modulation of every line keeps the few modes of small
 //! sizes and long decays from ringing.
 
-use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
 use super::{
-    Mix, Swap, flush, log,
+    Duck, Mix, Swap, flush,
     memory::{Memory, lagrange, split},
-    percent,
 };
-use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Ramp, Svf, Taper};
+use crate::{Coefficients, Effect, ParamSpec, Ramp, Svf};
 
 const LINES: usize = 16;
 const STAGES: usize = 3;
@@ -28,29 +31,63 @@ const STAGES: usize = 3;
 /// shortest loop delay.
 const CONTROL_INTERVAL: usize = 32;
 
-type Lanes = [f32; LINES];
+pub(super) type Lanes = [f32; LINES];
 type Block = [f32; CONTROL_INTERVAL];
 
-/// Loop delays at full size.
-const LINE_MS: Lanes = [
-    38.9, 44.3, 51.1, 58.7, 66.1, 74.9, 82.7, 91.3, 100.9, 110.3, 121.1, 132.7, 144.1, 157.3,
-    171.1, 187.3,
-];
-/// Longest delay of each diffusion stage at full size.
-const STAGE_MS: [f32; STAGES] = [13.0, 29.0, 53.0];
 /// Spreads the two inputs over sixteen lines without changing their energy.
 const INPUT_GAIN: f32 = 0.25 * FRAC_1_SQRT_2;
 const SMALLEST: f32 = 0.28;
-const MAX_PRE_DELAY_MS: f32 = 250.0;
-const MODULATION_MS: f32 = 0.6;
+pub(super) const MAX_PRE_DELAY_MS: f32 = 250.0;
 /// Share of the modulation that always remains. Too slight to hear as
 /// movement, it keeps static modes from ringing.
 const LEAST_MODULATION: f32 = 0.12;
-/// Level of the diffused input relative to the loop, set so that the onset
-/// joins the tail without a bump.
-const ONSET: f32 = 0.5;
-/// Input rolled off below this, to keep long tails from turning to mud.
+/// Input rolled off below this, to keep long tails from turning to mud, unless
+/// there is a control for it.
 const LOW_CUT_HZ: f32 = 110.0;
+/// Length of a grain of the pitch shifter.
+const GRAIN_MS: f32 = 85.0;
+/// What the pitch shifter hears is rolled off above this.
+const SHIFTED_HZ: f32 = 5000.0;
+/// Share of the reverb that returns an octave or a fifth higher at full level.
+/// The power of both together stays below one, so the loop always dies away.
+const SHIFTED: f32 = 0.66;
+/// Early reflections for each ear.
+pub(super) const REFLECTIONS: usize = 9;
+
+/// What sets one reverb apart from another.
+///
+/// A parameter that a reverb doesn't have keeps the value that is right for the
+/// plain one: no reflections, shimmer or ducking, and moderate modulation.
+pub(super) struct Voice {
+    pub(super) params: &'static [ParamSpec],
+    /// Loop delays at full size.
+    pub(super) line_ms: Lanes,
+    /// Longest delay of each diffusion stage at full size.
+    pub(super) stage_ms: [f32; STAGES],
+    /// Level of the diffused input relative to the loop, set so that the onset
+    /// joins the tail without a bump.
+    pub(super) onset: f32,
+    pub(super) modulation_ms: f32,
+    /// Time at full size and level of the first reflections at each ear. Odd
+    /// ones come from the opposite side.
+    pub(super) early: [[(f32, f32); REFLECTIONS]; 2],
+    /// Overall level of the wet signal.
+    pub(super) gain: f32,
+}
+
+/// For reverbs without separate reflections.
+pub(super) const NO_REFLECTIONS: [[(f32, f32); REFLECTIONS]; 2] = [[(0.0, 0.0); REFLECTIONS]; 2];
+
+impl Voice {
+    fn default(&self, id: &str, otherwise: f32) -> f32 {
+        let spec = self.params.iter().find(|spec| spec.id == id);
+        spec.map_or(otherwise, |spec| spec.default)
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.params.iter().any(|spec| spec.id == id)
+    }
+}
 
 /// Orthogonal sign patterns for the two channels' inputs and outputs. Both are
 /// bent sequences, which correlate equally with every row of the Hadamard
@@ -69,48 +106,22 @@ const fn signs(flip: usize) -> Lanes {
     signs
 }
 
-const PARAMS: [ParamSpec; 7] = [
-    log("decay", "Decay", "s", [0.3, 2.8, 30.0]),
-    percent("size", "Size", 100.0, 60.0),
-    ParamSpec {
-        id: "pre_delay",
-        name: "Pre-Delay",
-        unit: "ms",
-        min: 0.0,
-        max: MAX_PRE_DELAY_MS,
-        default: 20.0,
-        taper: Taper::Linear,
-    },
-    log("tone", "Tone", "Hz", [1000.0, 4500.0, 16_000.0]),
-    percent("modulation", "Modulation", 100.0, 35.0),
-    // Of the reverb alone: 0 is mono, and above 100 the sides are raised.
-    percent("width", "Width", 150.0, 100.0),
-    percent("mix", "Mix", 100.0, 25.0),
-];
-
-pub(super) const DESCRIPTOR: Descriptor = Descriptor {
-    id: "reverb",
-    name: "Reverb",
-    kind: Kind::Reverb,
-    about: "A room around the guitar, from a small chamber to a cathedral.",
-    inspired_by: None,
-    params: &PARAMS,
-    create: |rate| Box::new(Reverb::new(rate)),
-};
-
 /// A delay in samples for everything held in the memory.
 #[derive(Clone, Copy, Debug)]
 struct Delays {
     pre: usize,
     stages: [[usize; LINES]; STAGES],
     lines: [usize; LINES],
+    /// From the input of the pre-delay.
+    early: [[usize; REFLECTIONS]; 2],
 }
 
 impl Delays {
-    fn new(size: f32, pre_ms: f32, rate: f32) -> Self {
+    fn new(voice: &Voice, size: f32, pre_ms: f32, rate: f32) -> Self {
         let scale = (SMALLEST + (1.0 - SMALLEST) * size / 100.0) * rate / 1000.0;
+        let pre = (pre_ms * rate / 1000.0).round() as usize;
         Self {
-            pre: (pre_ms * rate / 1000.0).round() as usize,
+            pre,
             stages: std::array::from_fn(|stage| {
                 std::array::from_fn(|i| {
                     // One delay in each sixteenth of the range, in shuffled
@@ -118,10 +129,11 @@ impl Delays {
                     let slot = (i * 5 + stage * 7) % LINES;
                     let place = ((i + stage * LINES + 1) as f32 * 0.618_034).fract();
                     let share = (slot as f32 + place) / LINES as f32;
-                    (STAGE_MS[stage] * share * scale).round() as usize
+                    (voice.stage_ms[stage] * share * scale).round() as usize
                 })
             }),
-            lines: LINE_MS.map(|ms| (ms * scale).round() as usize),
+            lines: voice.line_ms.map(|ms| (ms * scale).round() as usize),
+            early: (voice.early).map(|ear| ear.map(|(ms, _)| pre + (ms * scale).round() as usize)),
         }
     }
 }
@@ -132,13 +144,18 @@ struct Layout {
     pre: [usize; 2],
     stages: [[usize; LINES]; STAGES],
     lines: [usize; LINES],
+    /// What the pitch shifter hears.
+    shifted: [usize; 2],
     len: usize,
 }
 
 impl Layout {
-    fn new(rate: f32) -> Self {
-        let longest = Delays::new(100.0, MAX_PRE_DELAY_MS, rate);
-        let margin = (MODULATION_MS * rate / 1000.0) as usize + 4 + CONTROL_INTERVAL;
+    fn new(voice: &Voice, rate: f32) -> Self {
+        let longest = Delays::new(voice, 100.0, MAX_PRE_DELAY_MS, rate);
+        let last = longest.early.as_flattened().iter().max();
+        let pre = longest.pre.max(last.copied().unwrap_or(0));
+        let grain = if voice.has("octave") { grain(rate) } else { 0 };
+        let margin = (voice.modulation_ms * rate / 1000.0) as usize + 4 + CONTROL_INTERVAL;
         let mut len = 0;
         let mut place = |delay: usize| {
             let start = len;
@@ -146,9 +163,11 @@ impl Layout {
             start
         };
         Self {
-            pre: [longest.pre; 2].map(&mut place),
+            pre: [pre; 2].map(&mut place),
             stages: longest.stages.map(|stage| stage.map(&mut place)),
             lines: longest.lines.map(&mut place),
+            // Up to two samples of delay pass per sample.
+            shifted: [grain + CONTROL_INTERVAL; 2].map(&mut place),
             len,
         }
     }
@@ -187,7 +206,8 @@ struct Targets {
     offset: Lanes,
 }
 
-struct Reverb {
+pub(super) struct Reverb {
+    voice: &'static Voice,
     rate: f32,
     memory: Memory<f32>,
     layout: Layout,
@@ -203,6 +223,18 @@ struct Reverb {
     width: Ramp,
     mix: Mix,
     level: Ramp,
+    early: Ramp,
+    /// Of the octave and the fifth.
+    shimmer: [Ramp; 2],
+    /// Brings the wet signal to the level of the input for the pitch shifter.
+    even: Ramp,
+    /// Samples into the current grain.
+    grain: usize,
+    shifted: Coefficients,
+    shifted_filters: [Svf; 2],
+    duck: Duck,
+    /// Natural logarithm, like `decay`.
+    low_hz: Ramp,
     low_cut: Coefficients,
     high_cut: Coefficients,
     input: [[Svf; 2]; 2],
@@ -216,12 +248,15 @@ struct Reverb {
 }
 
 impl Reverb {
-    fn new(rate: f32) -> Self {
+    pub(super) fn new(voice: &'static Voice, rate: f32) -> Self {
         let ticks = (rate * 0.05) as u32;
         let control_ticks = ticks / CONTROL_INTERVAL as u32;
-        let layout = Layout::new(rate);
-        let (size, pre_ms) = (PARAMS[1].default, PARAMS[2].default);
+        let layout = Layout::new(voice, rate);
+        let size = voice.default("size", 60.0);
+        let pre_ms = voice.default("pre_delay", 0.0);
+        let part = |id: &str| voice.default(id, 0.0) / 100.0;
         let mut reverb = Self {
+            voice,
             rate,
             memory: Memory::new(layout.len),
             layout,
@@ -229,17 +264,25 @@ impl Reverb {
             pre_ms,
             // Whole intervals, so that a block is either all fade or none.
             delays: Swap::new(
-                Delays::new(size, pre_ms, rate),
+                Delays::new(voice, size, pre_ms, rate),
                 ((rate * 0.08) as u32).next_multiple_of(CONTROL_INTERVAL as u32),
             ),
             share: 1.0,
-            decay: Ramp::new(PARAMS[0].default.ln(), control_ticks),
-            tone: Ramp::new(PARAMS[3].default.ln(), control_ticks),
-            depth: Ramp::new(PARAMS[4].default / 100.0, control_ticks),
-            width: Ramp::new(PARAMS[5].default / 100.0, ticks),
-            mix: Mix::new(PARAMS[6].default, ticks),
+            decay: Ramp::new(voice.default("decay", 2.0).ln(), control_ticks),
+            tone: Ramp::new(voice.default("tone", 4500.0).ln(), control_ticks),
+            depth: Ramp::new(voice.default("modulation", 35.0) / 100.0, control_ticks),
+            width: Ramp::new(voice.default("width", 100.0) / 100.0, ticks),
+            mix: Mix::new(voice.default("mix", 25.0), ticks),
             level: Ramp::new(1.0, ticks),
-            low_cut: Coefficients::high_pass(LOW_CUT_HZ, 0.707, rate),
+            early: Ramp::new(voice.default("early", 100.0) / 100.0, ticks),
+            shimmer: ["octave", "fifth"].map(|id| Ramp::new(SHIFTED * part(id), ticks)),
+            even: Ramp::new(1.0, ticks),
+            grain: 0,
+            shifted: Coefficients::low_pass(SHIFTED_HZ, 0.707, rate),
+            shifted_filters: Default::default(),
+            duck: Duck::new(voice.default("duck", 0.0), rate),
+            low_hz: Ramp::new(voice.default("low_cut", LOW_CUT_HZ).ln(), control_ticks),
+            low_cut: Coefficients::default(),
             high_cut: Coefficients::default(),
             input: Default::default(),
             phase: Lanes::default(),
@@ -281,12 +324,14 @@ impl Reverb {
         // Sustained input builds up by 1 / (1 - mean) in power. Undoing most of
         // that makes the wet signal about as loud as the dry one by default,
         // and lets long tails bloom by a few decibels.
-        self.level.set((1.0 - mean).powf(0.35) as f32);
+        self.level
+            .set(self.voice.gain * (1.0 - mean).powf(0.35) as f32);
+        self.even.set((1.0 - mean).sqrt() as f32);
     }
 
     fn modulate(&mut self) {
         let depth = LEAST_MODULATION + (1.0 - LEAST_MODULATION) * self.depth.value();
-        let depth = depth * MODULATION_MS * self.rate / 1000.0;
+        let depth = depth * self.voice.modulation_ms * self.rate / 1000.0;
         let seconds = CONTROL_INTERVAL as f32 / self.rate;
         for (i, phase) in self.phase.iter_mut().enumerate() {
             let hz = 0.31 + 0.053 * ((i * 7) % LINES) as f32;
@@ -295,8 +340,17 @@ impl Reverb {
         }
     }
 
+    fn cut_lows(&mut self) {
+        let hz = self.low_hz.value().exp();
+        self.low_cut = Coefficients::high_pass(hz, 0.707, self.rate);
+    }
+
     fn control(&mut self) {
         let last = self.targets;
+        if !self.low_hz.is_settled() {
+            self.low_hz.tick();
+            self.cut_lows();
+        }
         let moving = !self.decay.is_settled() || !self.tone.is_settled();
         self.decay.tick();
         self.tone.tick();
@@ -364,6 +418,73 @@ impl Reverb {
         }
     }
 
+    /// Adds the first reflections, which the ear takes for the walls.
+    fn reflect(&mut self, fade: Option<&Block>, out: [&mut [f32]; 2]) {
+        let len = out[0].len();
+        let mut level = [0.0; CONTROL_INTERVAL];
+        level[..len].fill_with(|| self.early.tick());
+        for (ear, out) in out.into_iter().enumerate() {
+            for (i, (_, gain)) in self.voice.early[ear].iter().enumerate() {
+                if *gain == 0.0 {
+                    continue;
+                }
+                let mut block = [0.0; CONTROL_INTERVAL];
+                let line = self.layout.pre[(ear + i) % 2];
+                self.fetch(line, |d| d.early[ear][i], fade, &mut block[..len]);
+                for ((y, x), level) in out.iter_mut().zip(&block).zip(&level) {
+                    *y += level * gain * x;
+                }
+            }
+        }
+    }
+
+    /// Adds what the reverb sounded like a moment ago, an octave and a fifth
+    /// higher, to its input.
+    fn shimmer(&mut self, input: [&mut [f32]; 2]) {
+        let [left, right] = input;
+        let len = grain(self.rate);
+        for (n, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let gains = [self.shimmer[0].tick(), self.shimmer[1].tick()];
+            self.grain = (self.grain + 1) % len;
+            for half in 0..2 {
+                let age = (self.grain + half * len / 2) % len;
+                let window = (PI * age as f32 / len as f32).sin().powi(2);
+                // A head that is this much faster than the sound catches up.
+                for (gain, faster) in gains.into_iter().zip([1.0, 0.5]) {
+                    if gain == 0.0 {
+                        continue;
+                    }
+                    let behind = (len - age) as f32 * faster;
+                    let (whole, fraction) = split(behind);
+                    let oldest = whole as usize + 2 + 2 * CONTROL_INTERVAL - n;
+                    let weights = lagrange(fraction);
+                    for (channel, x) in [&mut *l, &mut *r].into_iter().enumerate() {
+                        let mut cells = [0.0; 4];
+                        self.memory
+                            .read(self.layout.shifted[channel], oldest, &mut cells);
+                        let y: f32 = cells.iter().zip(weights).map(|(x, w)| x * w).sum();
+                        *x += gain * window * y;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lets the pitch shifter hear the wet signal.
+    fn listen(&mut self, wet: [&[f32]; 2]) {
+        let len = wet[0].len();
+        let mut even = [0.0; CONTROL_INTERVAL];
+        even[..len].fill_with(|| self.even.tick());
+        for (channel, wet) in wet.into_iter().enumerate() {
+            let mut block = [0.0; CONTROL_INTERVAL];
+            for ((y, x), even) in block.iter_mut().zip(wet).zip(&even) {
+                *y = flush(self.shifted_filters[channel].tick(&self.shifted, x * even));
+            }
+            self.memory
+                .write(self.layout.shifted[channel], &block[..len]);
+        }
+    }
+
     /// Reads a block from the modulated end of a loop line.
     #[inline]
     fn tail(&self, line: usize, delay: usize, offsets: &[f32], out: &mut [f32]) {
@@ -428,29 +549,40 @@ impl Reverb {
         }
         hadamard(&mut lines, len);
 
+        let shimmers = self.voice.has("octave");
+        if shimmers {
+            self.shimmer([&mut *left, &mut *right]);
+        }
         let mut onset = [[0.0; CONTROL_INTERVAL]; LINES];
         self.diffuse([left, right], fade, &mut onset);
         left.fill(0.0);
         right.fill(0.0);
         for (i, (block, onset)) in lines.iter_mut().zip(&onset).enumerate() {
             for (n, (x, onset)) in block[..len].iter_mut().zip(onset).enumerate() {
-                let wet = *x + ONSET * onset;
+                let wet = *x + self.voice.onset * onset;
                 left[n] += SIGNS[0][i] * wet;
                 right[n] += SIGNS[1][i] * wet;
                 *x = flush(*x + onset);
             }
             self.memory.write(self.layout.lines[i], &block[..len]);
         }
+        if shimmers {
+            self.listen([&*left, &*right]);
+        }
+        self.reflect(fade, [left, right]);
         self.memory.advance(len);
     }
 }
 
 impl Effect for Reverb {
     fn set_param(&mut self, index: usize, value: f32) {
-        match index {
-            0 => self.decay.set(value.ln()),
-            1 | 2 => {
-                let setting = if index == 1 {
+        let Some(spec) = self.voice.params.get(index) else {
+            return;
+        };
+        match spec.id {
+            "decay" => self.decay.set(value.ln()),
+            "size" | "pre_delay" => {
+                let setting = if spec.id == "size" {
                     &mut self.size
                 } else {
                     &mut self.pre_ms
@@ -458,13 +590,18 @@ impl Effect for Reverb {
                 if *setting != value {
                     *setting = value;
                     self.delays
-                        .set(Delays::new(self.size, self.pre_ms, self.rate));
+                        .set(Delays::new(self.voice, self.size, self.pre_ms, self.rate));
                 }
             }
-            3 => self.tone.set(value.ln()),
-            4 => self.depth.set(value / 100.0),
-            5 => self.width.set(value / 100.0),
-            6 => self.mix.set(value),
+            "tone" => self.tone.set(value.ln()),
+            "low_cut" => self.low_hz.set(value.ln()),
+            "modulation" => self.depth.set(value / 100.0),
+            "width" => self.width.set(value / 100.0),
+            "early" => self.early.set(value / 100.0),
+            "octave" => self.shimmer[0].set(SHIFTED * value / 100.0),
+            "fifth" => self.shimmer[1].set(SHIFTED * value / 100.0),
+            "duck" => self.duck.set(value),
+            "mix" => self.mix.set(value),
             _ => {}
         }
     }
@@ -479,6 +616,14 @@ impl Effect for Reverb {
         self.mix.snap();
         self.absorb();
         self.level.snap();
+        self.even.snap();
+        self.early.snap();
+        self.shimmer.iter_mut().for_each(Ramp::snap);
+        self.grain = 0;
+        self.shifted_filters = Default::default();
+        self.duck.reset();
+        self.low_hz.snap();
+        self.cut_lows();
         self.input = Default::default();
         self.absorption = Lanes::default();
         self.phase = std::array::from_fn(|i| (i as f32 * 0.618_034).fract());
@@ -508,13 +653,18 @@ impl Effect for Reverb {
             self.advance(wet_l, wet_r);
             for ((l, r), (wet_l, wet_r)) in l.iter_mut().zip(r).zip(wet_l.iter().zip(wet_r)) {
                 let (dry, wet) = self.mix.tick();
-                let wet = wet * self.level.tick();
+                let wet = wet * self.level.tick() * self.duck.tick(*l, *r);
                 let wider = 0.5 * (wet_l - *wet_r) * (self.width.tick() - 1.0);
                 *l = dry * *l + wet * (wet_l + wider);
                 *r = dry * *r + wet * (*wet_r - wider);
             }
         }
     }
+}
+
+/// Samples in a grain of the pitch shifter. Even, so that halves overlap exactly.
+fn grain(rate: f32) -> usize {
+    (GRAIN_MS * rate / 2000.0) as usize * 2
 }
 
 /// Moves `new` towards `old` where `fade` is below one.

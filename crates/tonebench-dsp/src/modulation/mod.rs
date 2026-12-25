@@ -1,26 +1,34 @@
-//! Chorus, phaser, flanger, tremolo and wah.
+//! Choruses, phaser, flanger, tremolo, vibrato, rotary speaker, tape and wah.
 //!
 //! General references: U. Zölzer (ed.), "DAFX: Digital Audio Effects", 2nd
 //! ed., 2011, chapter 2; J. Dattorro, "Effect Design, Part 2: Delay-Line
 //! Modulation and Chorus", J. Audio Eng. Soc. 45(10), 1997. Each effect lists
 //! what else it builds on.
 
+mod cassette;
 mod chorus;
 mod delay;
+mod ensemble;
 mod flanger;
 mod phaser;
+mod rotary;
 #[cfg(test)]
 mod testing;
 mod tremolo;
+mod vibrato;
 mod wah;
 
 use crate::{Descriptor, ParamSpec, Ramp, Taper};
 
 pub(crate) static EFFECTS: &[Descriptor] = &[
     chorus::DESCRIPTOR,
+    ensemble::DESCRIPTOR,
     phaser::DESCRIPTOR,
     flanger::DESCRIPTOR,
     tremolo::DESCRIPTOR,
+    vibrato::DESCRIPTOR,
+    rotary::DESCRIPTOR,
+    cassette::DESCRIPTOR,
     wah::DESCRIPTOR,
 ];
 

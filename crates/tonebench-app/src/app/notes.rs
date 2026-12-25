@@ -112,7 +112,7 @@ pub struct Synced {
 pub fn can_follow(spec: &ParamSpec) -> bool {
     matches!(
         (spec.id, spec.unit),
-        ("time" | "pre_delay", "ms") | ("rate", "Hz")
+        ("time" | "time_right" | "pre_delay", "ms") | ("rate", "Hz")
     )
 }
 
@@ -185,10 +185,17 @@ fn fitting(spec: &ParamSpec, tempo: f32) -> impl Iterator<Item = Note> {
 /// The note length to start with when a parameter begins to follow the tempo.
 #[must_use]
 pub fn first_choice(effect: &Descriptor, spec: &ParamSpec, value: f32, tempo: f32) -> Note {
-    if effect.id == "delay" {
-        return Note::DOTTED_EIGHTH;
+    let plain = |division| Note {
+        division,
+        feel: Feel::Straight,
+    };
+    match (effect.id, spec.id) {
+        ("delay" | "digital" | "dual_delay", "time") => Note::DOTTED_EIGHTH,
+        ("dual_delay", "time_right") | ("reverse", "time") => plain(4),
+        // Between left and right, so each side repeats every quarter.
+        ("ping_pong", "time") => plain(8),
+        _ => nearest(spec, value, tempo).unwrap_or(Note::DOTTED_EIGHTH),
     }
-    nearest(spec, value, tempo).unwrap_or(Note::DOTTED_EIGHTH)
 }
 
 #[cfg(test)]
@@ -315,6 +322,8 @@ mod tests {
             first_choice(find(effect), spec(effect, param), value, 120.0).to_string()
         };
         assert_eq!(start("delay", "time", 40.0), "1/8.");
+        assert_eq!(start("dual_delay", "time", 40.0), "1/8.");
+        assert_eq!(start("dual_delay", "time_right", 40.0), "1/4");
         assert_eq!(start("tremolo", "rate", 4.5), "1/8");
         assert_eq!(start("reverb", "pre_delay", 0.0), "1/32T");
     }

@@ -1,0 +1,242 @@
+//! Rotary speaker: a horn and a drum that turn in front of two microphones.
+//!
+//! After J. O. Smith, S. Serafin, J. Abel and D. Berners, "Doppler Simulation and
+//! the Leslie", DAFx-02: each rotor is a delay for its Doppler shift, and a level
+//! and a brightness that follow the way it faces. The horn is light and gets up
+//! to speed quickly; the drum takes several times as long.
+
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use super::delay::DelayLine;
+use super::{Controls, OnePole, crossfade, flush, linear, log};
+use crate::lfo::Lfo;
+use crate::{Descriptor, Effect, Kind, ParamSpec};
+
+const PARAMS: [ParamSpec; 6] = [
+    linear("fast", "Fast", "", [0.0, 0.0, 1.0]),
+    log("ramp", "Ramp", "s", [0.2, 1.0, 5.0]),
+    linear("horn", "Horn", "%", [0.0, 50.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 70.0, 100.0]),
+    linear("width", "Width", "%", [0.0, 70.0, 100.0]),
+    linear("mix", "Mix", "%", [0.0, 100.0, 100.0]),
+];
+
+pub(super) const DESCRIPTOR: Descriptor = Descriptor {
+    id: "rotary",
+    name: "Rotary",
+    kind: Kind::Tremolo,
+    about: "The spinning speaker of a church organ. Leave it slow for a gentle swirl, flip \
+            it to fast for a chorus and hear it wind up.",
+    inspired_by: None,
+    params: &PARAMS,
+    create: |rate| Box::new(Rotary::new(rate)),
+};
+
+const CROSSOVER_HZ: f32 = 800.0;
+/// Above this the horn is a beam.
+const BEAM_HZ: f32 = 2500.0;
+
+struct Make {
+    /// Turns per second, slow and fast.
+    speeds: [f32; 2],
+    /// Time to change speed, relative to the control.
+    inertia: f32,
+    /// Seconds that sound takes from the axis to the mouth.
+    reach: f32,
+    /// How much quieter it is from behind.
+    swell: f32,
+}
+
+const HORN: Make = Make {
+    speeds: [0.8, 6.7],
+    inertia: 1.0,
+    reach: 0.000_55,
+    swell: 0.38,
+};
+const DRUM: Make = Make {
+    speeds: [0.67, 5.8],
+    inertia: 3.5,
+    reach: 0.000_22,
+    swell: 0.30,
+};
+
+#[derive(Debug, Default)]
+struct Rotor {
+    lfo: Lfo,
+    speed: f32,
+}
+
+impl Rotor {
+    fn turn(&mut self, kind: &Make, fast: f32, share: f32, sample_rate: f32) {
+        let [slow, quick] = kind.speeds;
+        let target = slow + (quick - slow) * fast;
+        self.speed += share / kind.inertia * (target - self.speed);
+        self.lfo.tick(self.speed, sample_rate);
+    }
+}
+
+#[derive(Debug)]
+struct Rotary {
+    sample_rate: f32,
+    controls: Controls<{ PARAMS.len() }>,
+    horn: Rotor,
+    drum: Rotor,
+    lines: [[DelayLine; 2]; 2],
+    crossover: f32,
+    beam: f32,
+    split: [[OnePole; 2]; 2],
+    beams: [OnePole; 2],
+    fast: f32,
+    /// Share of the way to the new speed per sample.
+    share: f32,
+    /// Levels of drum and horn.
+    levels: [f32; 2],
+    depth: f32,
+    /// Where each microphone stands, in turns.
+    places: [f32; 2],
+    dry: f32,
+    wet: f32,
+}
+
+impl Rotary {
+    fn new(sample_rate: f32) -> Self {
+        let line = || DelayLine::new(2.0 * HORN.reach * sample_rate + 4.0);
+        let mut rotary = Self {
+            sample_rate,
+            controls: Controls::new(&PARAMS, sample_rate),
+            horn: Rotor::default(),
+            drum: Rotor::default(),
+            lines: [[line(), line()], [line(), line()]],
+            crossover: OnePole::coefficient(CROSSOVER_HZ, sample_rate),
+            beam: OnePole::coefficient(BEAM_HZ, sample_rate),
+            split: Default::default(),
+            beams: Default::default(),
+            fast: 0.0,
+            share: 0.0,
+            levels: [1.0; 2],
+            depth: 0.0,
+            places: [0.0; 2],
+            dry: 0.0,
+            wet: 1.0,
+        };
+        rotary.reset();
+        rotary
+    }
+
+    fn update(&mut self, [fast, ramp, horn, depth, width, mix]: [f32; PARAMS.len()]) {
+        self.fast = fast;
+        // Nine tenths of the way in the time set.
+        self.share = 2.3 / (ramp * self.sample_rate);
+        let horn = horn * 0.01;
+        // Unity in the middle.
+        self.levels = [(2.0 * (1.0 - horn)).min(1.0), (2.0 * horn).min(1.0)];
+        self.depth = depth * 0.01;
+        // Opposite each other at most.
+        let apart = width * 0.01 * 0.25;
+        self.places = [0.5 - apart, 0.5 + apart];
+        let make_up = 1.0 + 0.30 * self.depth;
+        let (dry, wet) = crossfade(mix * 0.01, 1.0);
+        (self.dry, self.wet) = (dry, wet * make_up);
+    }
+}
+
+impl Effect for Rotary {
+    fn set_param(&mut self, index: usize, value: f32) {
+        self.controls.set(index, value);
+    }
+
+    fn reset(&mut self) {
+        self.controls.snap();
+        if let Some(values) = self.controls.tick() {
+            self.update(values);
+        }
+        self.controls.changed = true;
+        for (rotor, kind) in [(&mut self.horn, &HORN), (&mut self.drum, &DRUM)] {
+            let [slow, quick] = kind.speeds;
+            *rotor = Rotor {
+                lfo: Lfo::default(),
+                speed: slow + (quick - slow) * self.fast,
+            };
+        }
+        let lines = self.lines.as_flattened_mut();
+        lines.iter_mut().for_each(DelayLine::clear);
+        self.split = Default::default();
+        self.beams = Default::default();
+    }
+
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (l, r) in left.iter_mut().zip(right) {
+            if let Some(values) = self.controls.tick() {
+                self.update(values);
+            }
+            let rate = self.sample_rate;
+            self.horn.turn(&HORN, self.fast, self.share, rate);
+            self.drum.turn(&DRUM, self.fast, self.share, rate);
+            for (channel, x) in [l, r].into_iter().enumerate() {
+                let [first, second] = &mut self.split[channel];
+                let low = second.low_pass(self.crossover, first.low_pass(self.crossover, *x));
+                let high = *x - low;
+                let place = self.places[channel];
+                let mut wet = 0.0;
+                // The rotors turn in opposite directions.
+                for (i, (band, rotor, kind, place)) in [
+                    (low, &self.drum, &DRUM, 1.0 - place),
+                    (high, &self.horn, &HORN, place),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    // One when it faces the microphone, minus one behind.
+                    let facing = self.depth * rotor.lfo.sine(place);
+                    let line = &mut self.lines[channel][i];
+                    line.push(band);
+                    let y = line.read(1.0 + kind.reach * rate * (1.0 - facing));
+                    let y = if i == 1 {
+                        let dull = self.beams[channel].low_pass(self.beam, y);
+                        // From behind, half of the beam is lost.
+                        dull + (y - dull) * (1.0 - 0.5 * FRAC_1_SQRT_2 * (self.depth - facing))
+                    } else {
+                        y
+                    };
+                    wet += self.levels[i] * y * (1.0 - kind.swell * (self.depth - facing));
+                }
+                *x = flush(self.dry * *x + self.wet * wet);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::modulation::testing::{RATE, build, index, run, sine};
+
+    /// Turns per second of the horn, from how often the level of a high note
+    /// passes its middle.
+    fn turns(x: &[f32]) -> f32 {
+        let levels: Vec<f32> = (x.chunks(480))
+            .map(|x| x.iter().fold(0.0, |peak: f32, x| peak.max(x.abs())))
+            .collect();
+        let (low, high) =
+            (levels.iter()).fold((f32::MAX, 0.0_f32), |(a, b), x| (a.min(*x), b.max(*x)));
+        let middle = 0.5 * (low + high);
+        let rises = levels
+            .windows(2)
+            .filter(|x| x[0] < middle && x[1] >= middle);
+        rises.count() as f32 * RATE / x.len() as f32
+    }
+
+    #[test]
+    fn the_switch_winds_the_horn_up_and_down() {
+        let note = sine(3000.0, 480_000);
+        let mut fx = build("rotary", &[("ramp", 1.0)]);
+        let slow = turns(&run(&mut *fx, &note).0);
+        assert!((0.6..1.0).contains(&slow), "{slow}");
+        fx.set_param(index("rotary", "fast"), 1.0);
+        let first = turns(&run(&mut *fx, &note[..24_000]).0);
+        let later = turns(&run(&mut *fx, &note).0);
+        assert!(
+            first < 6.0 && (6.2..7.0).contains(&later),
+            "{first} {later}"
+        );
+    }
+}

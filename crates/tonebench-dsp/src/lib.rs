@@ -155,7 +155,7 @@ impl Kind {
             Self::Chorus => "Choruses",
             Self::Flanger => "Flangers",
             Self::Phaser => "Phasers & vibes",
-            Self::Tremolo => "Tremolos & vibratos",
+            Self::Tremolo => "Tremolo, vibrato & tape",
             Self::Delay => "Delays & echoes",
             Self::Reverb => "Reverbs",
             Self::Utility => "Utilities & routing",

@@ -203,11 +203,24 @@ fn moving_any_control_is_silent() {
 
 #[test]
 fn tails_end_in_exact_silence_without_dc() {
-    for (id, short, longest) in [
-        ("delay", ("time", 60.0), ("feedback", 100.0)),
-        ("reverb", ("decay", 0.8), ("decay", 30.0)),
-    ] {
-        let mut rig = Rig::new(id, RATE, &[short]);
+    type Setting = (&'static str, f32);
+    let cases: [(&str, &[Setting], Setting); 9] = [
+        ("delay", &[("time", 60.0)], ("feedback", 100.0)),
+        ("digital", &[("time", 60.0)], ("feedback", 100.0)),
+        ("ping_pong", &[("time", 60.0)], ("feedback", 100.0)),
+        (
+            "dual_delay",
+            &[("time", 60.0), ("time_right", 70.0)],
+            ("feedback", 100.0),
+        ),
+        ("reverse", &[("time", 100.0)], ("feedback", 95.0)),
+        ("reverb", &[("decay", 0.8)], ("decay", 30.0)),
+        ("room", &[("decay", 0.8)], ("decay", 2.5)),
+        ("hall", &[("decay", 0.8)], ("decay", 15.0)),
+        ("plate", &[("decay", 0.8)], ("decay", 8.0)),
+    ];
+    for (id, short, longest) in cases {
+        let mut rig = Rig::new(id, RATE, short);
         rig.run(&vec![0.5; 24_000]);
         let tail = rig.run(&vec![0.0; 48_000 * 5]);
         assert!(peak(&tail[0][..4800]) > 1e-4, "{id} has no tail");
@@ -440,4 +453,247 @@ fn reverb_width_goes_from_mono_to_wider() {
     assert!(mono_side < 1e-6 && (mono_mid / mid - 1.0).abs() < 1e-3);
     let (wide_mid, wide_side) = sides(150.0);
     assert!((wide_side / side - 1.5).abs() < 1e-3 && (wide_mid / mid - 1.0).abs() < 1e-3);
+}
+
+const SPACES: [&str; 5] = ["room", "hall", "plate", "shimmer", "cloud"];
+
+#[test]
+fn every_space_decays_as_set_and_does_not_ring() {
+    for id in SPACES {
+        let descriptor = find_effect(id).unwrap();
+        let spec = descriptor.params.iter().find(|p| p.id == "decay").unwrap();
+        let decay = spec.default.min(6.0);
+        let settings = [("decay", decay), ("tone", 8000.0), ("low_cut", 20.0)];
+        let settings = if id == "shimmer" {
+            [&settings[..], &[("octave", 0.0)]].concat()
+        } else {
+            settings.to_vec()
+        };
+        let len = (RATE * (decay + 0.5)) as usize;
+        let output = Rig::new(id, RATE, &settings).run(&impulse(len));
+        for hz in [250.0, 500.0, 1000.0] {
+            let ratio = rt60(&octave_band(&output[0], hz)) / decay;
+            assert!((0.78..1.25).contains(&ratio), "{id} at {hz}: {ratio}");
+        }
+        let start = (RATE * (0.3 * decay).min(0.8)) as usize;
+        let tail: Vec<f32> = output[0][start..start + 16_384]
+            .iter()
+            .enumerate()
+            .map(|(n, x)| x * (6.9078 * n as f32 / (decay * RATE)).exp())
+            .collect();
+        let flatness = flatness(&tail);
+        assert!(flatness > 0.42, "{id}: {flatness}");
+    }
+}
+
+#[test]
+fn every_space_is_wide_and_survives_mono() {
+    for id in SPACES {
+        let output = Rig::new(id, RATE, &[]).run(&noise(96_000));
+        let output = output.map(|x| x[48_000..].to_vec());
+        let correlation = correlation(&output[0], &output[1]);
+        assert!(correlation.abs() < 0.3, "{id}: correlation {correlation}");
+        let loss = db(rms(&mono(&output)) / rms(&output[0]));
+        assert!((-4.5..-1.8).contains(&loss), "{id}: mono sum {loss} dB");
+    }
+}
+
+/// Level of the wet signal under steady playing, so that no space is far louder
+/// than the others.
+#[test]
+fn every_space_is_about_as_loud_as_the_guitar() {
+    let input = octave_band(&noise(48_000 * 12), 700.0);
+    for id in SPACES {
+        let settings: &[_] = if id == "cloud" { &[("duck", 0.0)] } else { &[] };
+        let output = Rig::new(id, RATE, settings).run(&input);
+        let level = db(rms(&output[0][48_000 * 9..]) / rms(&input));
+        assert!((-3.5..3.5).contains(&level), "{id}: {level} dB");
+    }
+}
+
+/// How long half of the energy takes to arrive, in milliseconds.
+fn arrival(id: &str) -> f32 {
+    let settings = [("decay", 2.0)];
+    let output = Rig::new(id, RATE, &settings).run(&impulse(96_000));
+    let total: f32 = output[0].iter().map(|x| x * x).sum();
+    let mut sum = 0.0;
+    let half = output[0].iter().position(|x| {
+        sum += x * x;
+        sum > 0.5 * total
+    });
+    half.unwrap() as f32 / 48.0
+}
+
+#[test]
+fn spaces_begin_differently() {
+    let [room, hall, plate, _, cloud] = SPACES.map(arrival);
+    assert!(
+        room < plate && plate < hall && hall < cloud,
+        "{room} {plate} {hall} {cloud}"
+    );
+}
+
+#[test]
+fn shimmer_sings_an_octave_and_a_fifth_higher() {
+    let note = sine(440.0, 0.2, 48_000 * 4);
+    let level = |octave: f32, fifth: f32, hz: f64| {
+        let settings = [("octave", octave), ("fifth", fifth), ("modulation", 0.0)];
+        let output = Rig::new("shimmer", RATE, &settings).run(&note);
+        let tail = &output[0][48_000 * 3..];
+        // Within 12 Hz, as the grains and the modulation widen the line.
+        let mut power = 0.0;
+        for offset in -12..=12 {
+            let step = TAU * (hz + f64::from(offset)) / f64::from(RATE);
+            let (mut re, mut im) = (0.0, 0.0);
+            for (n, x) in tail.iter().enumerate() {
+                let (sin, cos) = (step * n as f64).sin_cos();
+                re += f64::from(*x) * cos;
+                im += f64::from(*x) * sin;
+            }
+            power += re * re + im * im;
+        }
+        10.0 * (power.max(1e-9)).log10()
+    };
+    let plain = level(0.0, 0.0, 440.0);
+    assert!(level(0.0, 0.0, 880.0) < plain - 50.0);
+    assert!(level(80.0, 0.0, 880.0) > plain - 18.0);
+    assert!(level(0.0, 80.0, 660.0) > plain - 18.0);
+}
+
+#[test]
+fn shimmer_never_runs_away() {
+    let settings = [
+        ("decay", 20.0),
+        ("octave", 100.0),
+        ("fifth", 100.0),
+        ("tone", 16_000.0),
+        ("low_cut", 20.0),
+    ];
+    let mut rig = Rig::new("shimmer", RATE, &settings);
+    let mut last = 0.0;
+    for second in 0..30 {
+        let input: Vec<f32> = noise(48_000).iter().map(|x| 0.2 * x).collect();
+        last = rms(&rig.run(&input)[0]);
+        assert!(last < 1.5, "{last} after {second} s");
+    }
+    for _ in 0..25 {
+        rig.run(&vec![0.0; 48_000]);
+    }
+    let quiet = rms(&rig.run(&vec![0.0; 48_000])[0]);
+    assert!(quiet < 0.1 * last, "{quiet} is left of {last}");
+}
+
+/// Times in samples and sides of the loudest moments of an echo.
+fn bounces(id: &str, settings: &[(&str, f32)], at: &[usize]) -> Vec<[f32; 2]> {
+    let settings = [&[("modulation", 0.0), ("tone", 18_000.0)], settings].concat();
+    let len = at.iter().max().unwrap() + 100;
+    let output = Rig::new(id, RATE, &settings).run(&impulse(len));
+    let total: f32 = output.iter().flatten().map(|x| x * x).sum();
+    let found: Vec<_> = at
+        .iter()
+        .map(|at| [0, 1].map(|side| peak(&output[side][at - 3..at + 3])))
+        .collect();
+    let there: f32 = (at.iter())
+        .flat_map(|at| [0, 1].map(|side| &output[side][at - 3..at + 60]))
+        .flatten()
+        .map(|x| x * x)
+        .sum();
+    assert!(there > 0.9 * total, "{id} has other repeats");
+    found
+}
+
+#[test]
+fn ping_pong_bounces_and_swings() {
+    let found = bounces(
+        "ping_pong",
+        &[("time", 100.0), ("feedback", 80.0)],
+        &[4800, 9600, 14_400, 19_200],
+    );
+    for (n, [left, right]) in found.iter().enumerate() {
+        let (loud, quiet) = if n % 2 == 0 {
+            (left, right)
+        } else {
+            (right, left)
+        };
+        assert!(*loud > 0.2 && *quiet < 1e-3, "{n}: {left} {right}");
+    }
+    let swung = [("time", 100.0), ("feedback", 80.0), ("swing", 75.0)];
+    bounces("ping_pong", &swung, &[7200, 9600, 16_800, 19_200]);
+}
+
+#[test]
+fn dual_delay_has_a_time_for_each_side() {
+    let settings = [("time", 75.0), ("time_right", 100.0), ("feedback", 0.0)];
+    let found = bounces("dual_delay", &settings, &[3600, 4800]);
+    assert!(found[0][0] > 0.4 && found[0][1] < 1e-3, "{found:?}");
+    assert!(found[1][1] > 0.4 && found[1][0] < 1e-3, "{found:?}");
+}
+
+#[test]
+fn digital_delay_keeps_both_sides_apart() {
+    let mut rig = Rig::new("digital", RATE, &[("time", 100.0)]);
+    let [left, right] = rig.run_stereo([impulse(12_000), vec![0.0; 12_000]]);
+    assert!(peak(&left) > 0.3 && peak(&right) == 0.0);
+}
+
+#[test]
+fn delays_at_full_feedback_stay_bounded() {
+    for id in ["digital", "ping_pong", "dual_delay", "reverse"] {
+        let settings = [("time", 100.0), ("feedback", 95.0)];
+        let mut rig = Rig::new(id, RATE, &settings);
+        let loud = rig.run(&noise(48_000 * 8));
+        let peak = peak(&loud[0]).max(peak(&loud[1]));
+        assert!(peak < 4.5, "{id}: {peak}");
+    }
+}
+
+#[test]
+fn ducking_lets_go_when_the_guitar_stops() {
+    let gain = |duck: f32| {
+        let settings = [("time", 100.0), ("feedback", 100.0), ("duck", duck)];
+        let mut rig = Rig::new("digital", RATE, &settings);
+        let playing = rms(&rig.run(&sine(500.0, 0.2, 48_000))[0][24_000..]);
+        rig.run(&vec![0.0; 48_000 * 2]);
+        (playing, rms(&rig.run(&vec![0.0; 4800])[0]))
+    };
+    let (open, open_later) = gain(0.0);
+    let (ducked, later) = gain(100.0);
+    assert!(db(ducked / open) < -9.0, "{}", db(ducked / open));
+    assert!(db(later / open_later) > -1.5, "{}", db(later / open_later));
+}
+
+#[test]
+fn reverse_delay_plays_backwards() {
+    // A note that dies away comes back growing.
+    let mut input: Vec<f32> = sine(500.0, 0.5, 9600)
+        .iter()
+        .enumerate()
+        .map(|(n, x)| x * (-(n as f32) / 2400.0).exp())
+        .collect();
+    let first = 24_000 - 9600;
+    input.splice(0..0, vec![0.0; first]);
+    input.resize(60_000, 0.0);
+    let settings = [
+        ("time", 500.0),
+        ("feedback", 0.0),
+        ("smooth", 0.0),
+        ("spread", 0.0),
+    ];
+    let output = &Rig::new("reverse", RATE, &settings).run(&input)[0];
+    // The piece that starts right after the note hears it from its end.
+    let levels: Vec<f32> = output[24_800..33_600].chunks(1600).map(rms).collect();
+    let grows = levels.windows(2).all(|x| x[1] > x[0]);
+    assert!(grows, "{levels:?}");
+}
+
+/// Changes of the time must not leave the two rows out of step or cut a piece.
+#[test]
+fn reverse_delay_survives_restless_times() {
+    let mut rig = Rig::new("reverse", RATE, &[("smooth", 100.0), ("feedback", 0.0)]);
+    let note = sine(220.0, 0.25, 4800);
+    for ms in [1500.0, 100.0, 700.0, 100.0, 1500.0, 130.0].repeat(5) {
+        rig.set("time", ms);
+        let output = rig.run(&note);
+        assert!(peak(&output[0]) < 0.8);
+    }
 }

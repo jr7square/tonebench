@@ -96,6 +96,7 @@ pub fn is_switch(spec: &ParamSpec) -> bool {
         spec.id,
         "color_switch"
             | "drive_down"
+            | "fast"
             | "filter_matrix"
             | "high_peak"
             | "invert_b"

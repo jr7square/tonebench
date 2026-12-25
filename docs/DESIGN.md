@@ -82,6 +82,16 @@ reverb with one of a real tank (see below). Names and looks are ours. The descri
 names the pedal that one was inspired by, which says where the circuit comes from and nothing more: Tonebench is
 not affiliated with or endorsed by any maker.
 
+### Reverbs and clean delays
+
+- `time/reverb.rs` is one core, a network of sixteen delay lines. A `Voice` in
+  `time/rooms.rs` turns it into a room, hall, plate, shimmer or cloud: line lengths,
+  diffusion, first reflections and which controls there are. A new space is a new voice.
+- The shimmer's octave and fifth go round the loop. Their power is kept below one, so
+  it always dies away, whatever the settings.
+- `time/echo.rs` does the same for digital, ping-pong and dual delays.
+- They are original designs, voiced by measurement only. None copies a product.
+
 ### Compared with real gear
 
 Clean notes and the same notes through real pedals come from EGFxSet

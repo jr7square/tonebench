@@ -1,0 +1,37 @@
+//! Hall: a concert hall lined with wooden shells, seen from the last row.
+
+use glam::Vec2;
+use tonebench_dsp::Descriptor;
+
+use super::super::builder::{Builder};
+use super::super::design::rgb;
+use super::super::pedal::{LENGTH, THICKNESS};
+use super::knobs;
+use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
+
+const ART: Art = Art {
+    name: "hall",
+    source: include_str!("hall.wgsl"),
+};
+
+pub fn face(effect: &Descriptor) -> Option<Face> {
+    let mut builder = Builder::new(Vec2::new(156.0, LENGTH));
+    let places = [
+        ("decay", "DECAY", -63.0, 84.0, 6.6),
+        ("size", "SIZE", -42.0, 84.0, 6.6),
+        ("pre_delay", "PRE", -21.0, 84.0, 6.6),
+        ("low_cut", "LOW CUT", 0.0, 84.0, 6.6),
+        ("tone", "TONE", 21.0, 84.0, 6.6),
+        ("modulation", "MOD", 42.0, 84.0, 6.6),
+        ("mix", "MIX", 63.0, 84.0, 6.6),
+    ];
+    let knob = |_: &str| KnobStyle::Capped(rgb(0xE2B05C));
+    let ink = rgb(0xFFE9C4);
+    knobs(&mut builder, effect, &places, knob, ink)?;
+    let name = (Font::Limelight, Print::Foil, rgb(0xF3CE86));
+    builder.title((-20.0, 111.0), effect.name, 7.0, name);
+    builder.led(33.0, 109.0, 2.2, rgb(0xFFB454));
+    builder.footswitch(58.0, 108.5, 6.3);
+    let finish = Finish::PowderCoat(rgb(0x1C0F0A));
+    Some(builder.finish_with(THICKNESS, 5.0, finish, ART))
+}

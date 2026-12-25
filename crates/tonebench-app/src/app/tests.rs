@@ -11,6 +11,7 @@ use std::{
 };
 
 use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, pos2, vec2};
+use tonebench_dsp::Kind;
 use tonebench_engine::{BlockId, FileStatus};
 
 use super::{
@@ -126,6 +127,8 @@ fn gear_is_added_by_clicking_and_inserted_by_dragging() {
     click_gear(&mut harness, "Chorus");
     assert_eq!(chain(&harness), ["gain", "eq", "chorus"]);
 
+    // Folded again, to leave room for the reverbs.
+    click(&mut harness, Kind::Chorus.plural());
     let row = gear(&mut harness, "Reverb");
     let first = harness.shell.stage.block_rect(id(&harness, 0)).unwrap();
     let left_of_first = pos2(first.left() + 4.0, first.center().y);

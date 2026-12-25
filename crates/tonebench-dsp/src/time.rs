@@ -1,14 +1,29 @@
 //! Delays and reverbs.
 
 mod delay;
+mod echo;
 pub(crate) mod memory;
 mod reverb;
+mod reverse;
+mod rooms;
 #[cfg(test)]
 mod tests;
 
 use crate::{Descriptor, ParamSpec, Ramp, Taper};
 
-pub(crate) static EFFECTS: &[Descriptor] = &[delay::DESCRIPTOR, reverb::DESCRIPTOR];
+pub(crate) static EFFECTS: &[Descriptor] = &[
+    delay::DESCRIPTOR,
+    echo::DIGITAL,
+    echo::PING_PONG,
+    echo::DUAL,
+    reverse::DESCRIPTOR,
+    rooms::REVERB,
+    rooms::ROOM,
+    rooms::HALL,
+    rooms::PLATE,
+    rooms::SHIMMER,
+    rooms::CLOUD,
+];
 
 /// Repeats and tails below this (-200 dB) become exact silence, long before
 /// they turn into slow denormals.
@@ -83,6 +98,60 @@ impl Mix {
 
     fn tick(&mut self) -> (f32, f32) {
         (self.dry.tick(), self.wet.tick())
+    }
+}
+
+/// Turns the wet signal down while the guitar plays, and lets it rise in the gaps.
+#[derive(Debug)]
+struct Duck {
+    amount: Ramp,
+    level: f32,
+    attack: f32,
+    release: f32,
+    smooth: f32,
+    gain: f32,
+}
+
+impl Duck {
+    /// Level at which the wet signal is halfway down.
+    const HALFWAY: f32 = 0.05;
+
+    fn new(percent: f32, rate: f32) -> Self {
+        let share = |seconds: f32| 1.0 - (-1.0 / (seconds * rate)).exp();
+        Self {
+            amount: Ramp::new(percent / 100.0, (rate * 0.05) as u32),
+            level: 0.0,
+            attack: share(0.004),
+            release: share(0.35),
+            smooth: share(0.015),
+            gain: 1.0,
+        }
+    }
+
+    fn set(&mut self, percent: f32) {
+        self.amount.set(percent / 100.0);
+    }
+
+    fn reset(&mut self) {
+        self.amount.snap();
+        self.level = 0.0;
+        self.gain = 1.0;
+    }
+
+    /// The wet signal's gain for the next dry sample.
+    #[inline]
+    fn tick(&mut self, left: f32, right: f32) -> f32 {
+        let amount = self.amount.tick();
+        let now = left.abs().max(right.abs());
+        let share = if now > self.level {
+            self.attack
+        } else {
+            self.release
+        };
+        self.level = flush(self.level + share * (now - self.level));
+        let gain = 1.0 - amount * self.level / (self.level + Self::HALFWAY);
+        self.gain += self.smooth * (gain - self.gain);
+        self.gain
     }
 }
 

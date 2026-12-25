@@ -10,10 +10,12 @@ captures and cabinet impulse responses.
 or voiced by ear yet, nothing has been released, and presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
-- Sixty-two pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
+- Seventy-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
 - Fifty of them follow classics, from the Rangemaster and the Fuzz Face to the
   Space Echo and the LA-2A. Drives and fuzzes are played from their schematics and
   checked against a circuit simulator; the names and looks are ours
+- Ambience for worship and post-rock: room, hall, plate, shimmer and cloud reverbs,
+  digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
 - A gear drawer sorted by type, with a description of every pedal and a search that
   knows the originals too
 - Mono or stereo for every block
