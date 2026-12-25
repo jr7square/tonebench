@@ -1,0 +1,403 @@
+//! Tells amps by what their captures are called.
+
+use std::{ffi::OsStr, path::Path};
+
+use tonebench_captures::About;
+
+use super::{Look, Paint};
+
+/// Names of makers and models, the more particular ones first. A name matches
+/// whole words; its last word may go on if it is long enough to be meant, or with
+/// a number, as in `jcm800`.
+const AMPS: &[(Look, &[&str])] = &[
+    (
+        Look::Tweed,
+        &[
+            "tweed",
+            "5e3",
+            "5f1",
+            "5f2",
+            "5f4",
+            "5f6",
+            "5f6a",
+            "5e8",
+            "bassman 59",
+            "59 bassman",
+            "1959 bassman",
+        ],
+    ),
+    (
+        Look::Ivory,
+        &[
+            "5153", "5150iii", "5150 iii", "5150 3", "evh", "lbx", "lbxii",
+        ],
+    ),
+    (
+        Look::Block,
+        &[
+            "5150",
+            "5152",
+            "6505",
+            "6534",
+            "peavey",
+            "invective",
+            "jsx",
+            "triple xxx",
+        ],
+    ),
+    (
+        Look::Hardwood,
+        &[
+            "mark i",
+            "mark ii",
+            "mark iia",
+            "mark iib",
+            "mark iic",
+            "mark iii",
+            "mark iv",
+            "mark v",
+            "mark vii",
+            "mark 1",
+            "mark 2",
+            "mark 3",
+            "mark 4",
+            "mark 5",
+            "mark 7",
+            "mkii",
+            "mkiii",
+            "mkiv",
+            "mkv",
+            "mk iic",
+            "mk iii",
+            "mk iv",
+            "mk v",
+            "iic",
+            "jp2c",
+            "jp 2c",
+            "boogie mark",
+        ],
+    ),
+    (
+        Look::Rectifier,
+        &[
+            "rectifier",
+            "recto",
+            "dual rec",
+            "dualrec",
+            "triple rec",
+            "triplerec",
+            "mesa",
+            "boogie",
+            "badlander",
+            "roadking",
+            "road king",
+            "stiletto",
+        ],
+    ),
+    (Look::Jazz, &["jc", "jazz chorus", "roland"]),
+    (
+        Look::Plexi,
+        &[
+            "marshall",
+            "jcm",
+            "jmp",
+            "jtm",
+            "jvm",
+            "dsl",
+            "plexi",
+            "super lead",
+            "superlead",
+            "silver jubilee",
+            "jubilee",
+            "2203",
+            "2204",
+            "2555",
+            "1959",
+            "1987",
+            "friedman",
+            "be100",
+            "be 100",
+            "dirty shirley",
+            "ceriatone",
+        ],
+    ),
+    (
+        Look::Chime,
+        &[
+            "vox",
+            "ac30",
+            "ac15",
+            "ac10",
+            "ac4",
+            "ac 30",
+            "ac 15",
+            "ac 10",
+            "matchless",
+            "dc30",
+            "bad cat",
+            "badcat",
+        ],
+    ),
+    (
+        Look::Orange,
+        &[
+            "orange",
+            "rockerverb",
+            "thunderverb",
+            "tiny terror",
+            "dark terror",
+            "or15",
+            "or50",
+            "or80",
+            "or100",
+            "or120",
+        ],
+    ),
+    (
+        Look::Stage,
+        &["hiwatt", "dr103", "dr504", "sound city", "reeves"],
+    ),
+    (
+        Look::Bass,
+        &["ampeg", "svt", "b15", "b 15", "portaflex", "v4b"],
+    ),
+    (Look::Lead, &["soldano", "slo", "decatone"]),
+    (
+        Look::Boutique,
+        &[
+            "dumble",
+            "ods",
+            "overdrive special",
+            "steel string singer",
+            "two rock",
+            "tworock",
+            "fuchs",
+            "bludotone",
+            "suhr",
+            "carr",
+            "morgan",
+            "trainwreck",
+        ],
+    ),
+    (
+        Look::Steel,
+        &[
+            "engl",
+            "powerball",
+            "fireball",
+            "diezel",
+            "vh4",
+            "herbert",
+            "hagen",
+            "bogner",
+            "uberschall",
+            "ecstasy",
+            "shiva",
+            "hughes kettner",
+            "kettner",
+            "triamp",
+            "driftwood",
+            "revv",
+            "fortin",
+        ],
+    ),
+    (
+        Look::Blackface,
+        &[
+            "fender",
+            "blackface",
+            "silverface",
+            "twin reverb",
+            "twin",
+            "deluxe reverb",
+            "princeton",
+            "vibrolux",
+            "vibroverb",
+            "bandmaster",
+            "showman",
+            "bassman",
+            "hot rod deluxe",
+            "blues junior",
+            "champ",
+        ],
+    ),
+];
+
+const PEDALS: &[(Paint, &[&str])] = &[
+    (
+        Paint::Green,
+        &[
+            "tube screamer",
+            "tubescreamer",
+            "screamer",
+            "ts808",
+            "ts 808",
+            "ts9",
+            "ts 9",
+            "ts10",
+            "808",
+            "odr",
+            "big muff russian",
+            "green",
+        ],
+    ),
+    (Paint::Gold, &["klon", "centaur", "ktr", "gold"]),
+    (
+        Paint::Yellow,
+        &["sd1", "sd 1", "od250", "dod 250", "od 250", "od3", "yellow"],
+    ),
+    (Paint::Orange, &["ds1", "ds 1", "ds2", "orange"]),
+    (
+        Paint::Blue,
+        &[
+            "bd2",
+            "bd 2",
+            "blues driver",
+            "bluesbreaker",
+            "fuzz face",
+            "blue",
+        ],
+    ),
+    (Paint::Red, &["fulltone", "ocd", "red"]),
+    (
+        Paint::Black,
+        &[
+            "rat",
+            "proco",
+            "hm2",
+            "hm 2",
+            "metal zone",
+            "mt2",
+            "guv",
+            "precision drive",
+        ],
+    ),
+];
+
+/// What the gear of a capture looks like, or nothing if there is no telling. What
+/// the file says counts more than what it is called, which counts more than the
+/// folder it is in.
+pub fn recognise(path: &Path, about: &About) -> Option<Look> {
+    fn name(part: Option<&OsStr>) -> String {
+        part.unwrap_or_default().to_string_lossy().into_owned()
+    }
+    let texts = [
+        format!("{} {}", about.make, about.model),
+        about.name.clone(),
+        name(path.file_stem()),
+        name(path.parent().and_then(Path::file_name)),
+    ];
+    let texts = texts.each_ref().map(|text| words(text));
+    if about.kind == "pedal" {
+        let known = first(PEDALS, &texts).copied();
+        return Some(Look::Pedal(known.unwrap_or(Paint::Silver)));
+    }
+    first(AMPS, &texts).copied()
+}
+
+fn first<'a, T>(names: &'a [(T, &[&str])], texts: &[Vec<String>]) -> Option<&'a T> {
+    texts.iter().find_map(|text| {
+        let known = names
+            .iter()
+            .find(|(_, names)| names.iter().any(|name| contains(text, name)));
+        known.map(|(what, _)| what)
+    })
+}
+
+fn words(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let words = text.split(|c: char| !c.is_alphanumeric());
+    words.filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+fn contains(text: &[String], name: &str) -> bool {
+    let name: Vec<&str> = name.split(' ').collect();
+    text.windows(name.len()).any(|found| {
+        let last = name.len() - 1;
+        let start = found[..last].iter().zip(&name).all(|(a, b)| a == b);
+        start
+            && found[last].strip_prefix(name[last]).is_some_and(|rest| {
+                let goes_on = rest.chars().next();
+                match goes_on {
+                    None => true,
+                    Some(next) if next.is_ascii_digit() => {
+                        // `jcm800`, but not `51505` or `mark 12`.
+                        !name[last].ends_with(|c: char| c.is_ascii_digit())
+                    }
+                    Some(_) => name[last].len() >= 5,
+                }
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(file: &str, name: &str, kind: &str) -> Option<Look> {
+        let about = About {
+            name: name.into(),
+            kind: kind.into(),
+            ..About::default()
+        };
+        recognise(Path::new(file), &about)
+    }
+
+    #[test]
+    fn captures_are_recognised_by_what_they_say() {
+        // The captures that come with the application.
+        for (file, name, expected) in [
+            ("Boutique Edge.nam", "dumble", Look::Boutique),
+            ("British Crunch.nam", "jcm", Look::Plexi),
+            ("Chime Crunch.nam", "ac10", Look::Chime),
+            ("Modern High Gain.nam", "5153", Look::Ivory),
+            ("Solid-State Clean.nam", "jc", Look::Jazz),
+            ("Tube Bass.nam", "ampeg", Look::Bass),
+        ] {
+            assert_eq!(look(file, name, "amp"), Some(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn file_names_and_folders_help_out() {
+        for (file, expected) in [
+            ("JCM800_2203 bright.nam", Some(Look::Plexi)),
+            ("Mesa DualRec Red Ch3.nam", Some(Look::Rectifier)),
+            ("Mesa Boogie Mark IV lead.nam", Some(Look::Hardwood)),
+            ("PVH 6505+ boosted.nam", Some(Look::Block)),
+            ("EVH 5150III 50w.nam", Some(Look::Ivory)),
+            ("5150 block letter.nam", Some(Look::Block)),
+            ("SLO-100 crunch.nam", Some(Look::Lead)),
+            ("Fender '59 Bassman.nam", Some(Look::Tweed)),
+            ("Twin Reverb 65.nam", Some(Look::Blackface)),
+            ("AC-30 top boost.nam", Some(Look::Chime)),
+            ("rigs/Orange/clean 2.nam", Some(Look::Orange)),
+            // Not every word that starts alike.
+            ("Slow burn.nam", None),
+            ("Mark's favourite.nam", None),
+            ("my tone 3.nam", None),
+        ] {
+            assert_eq!(look(file, "", "amp"), expected, "{file}");
+        }
+    }
+
+    #[test]
+    fn the_maker_and_model_count_most() {
+        let about = About {
+            make: "Fender".into(),
+            model: "Deluxe Reverb".into(),
+            name: "better than my marshall".into(),
+            kind: "amp_cab".into(),
+        };
+        let path = Path::new("Vox.nam");
+        assert_eq!(recognise(path, &about), Some(Look::Blackface));
+    }
+
+    #[test]
+    fn captured_pedals_are_pedals() {
+        let screamer = look("TS9 noon.nam", "", "pedal");
+        assert_eq!(screamer, Some(Look::Pedal(Paint::Green)));
+        let unknown = look("some box.nam", "", "pedal");
+        assert_eq!(unknown, Some(Look::Pedal(Paint::Silver)));
+    }
+}

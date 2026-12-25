@@ -5,6 +5,7 @@
 //! lettering and an inlaid [`glyph`] that pictures what the effect does to a
 //! note.
 
+mod amps;
 mod builder;
 mod design;
 mod ends;
@@ -24,19 +25,31 @@ use glam::Vec3;
 use tonebench_dsp::{Descriptor, ParamSpec};
 use tonebench_engine::Side;
 
+pub use amps::{Look, recognise};
+
 use crate::scene::Face;
 
 /// Returns the design for an effect. The same effect always gives the same
 /// reference.
 #[must_use]
 pub fn face(effect: &'static Descriptor) -> &'static Face {
+    kept(effect.id, || build(effect))
+}
+
+/// Like [`face`], for an effect that plays a capture of gear that looks like this.
+#[must_use]
+pub fn captured_face(effect: &'static Descriptor, look: Look) -> &'static Face {
+    kept(look.id(), || amps::face(effect, look))
+}
+
+fn kept(id: &'static str, build: impl FnOnce() -> Face) -> &'static Face {
     static FACES: LazyLock<Mutex<HashMap<&'static str, &'static Face>>> =
         LazyLock::new(Mutex::default);
     FACES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(effect.id)
-        .or_insert_with(|| Box::leak(Box::new(build(effect))))
+        .entry(id)
+        .or_insert_with(|| Box::leak(Box::new(build())))
 }
 
 fn build(effect: &Descriptor) -> Face {
@@ -78,5 +91,5 @@ pub fn lane_color(side: Side) -> Vec3 {
 
 /// Whether a parameter only knows off and on, which a range cannot tell.
 fn is_switch(spec: &ParamSpec) -> bool {
-    matches!(spec.id, "invert_b" | "normalize")
+    matches!(spec.id, "invert_b" | "normalize" | "high_peak")
 }

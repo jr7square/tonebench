@@ -370,7 +370,11 @@ fn lettering_is_readable_as_drawn() {
 fn check_lettering(gpu: &Gpu, renderer: &mut Renderer) {
     let split = [gear::face(&tonebench_engine::SPLIT), gear::merge_face()];
     let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
+    let nam = &tonebench_captures::EFFECTS[0];
+    let captured = gear::Look::all().map(|look| gear::captured_face(nam, look));
     let faces = split.into_iter().chain(effects.map(gear::face));
+    let faces = faces.chain(captured);
+    let mut unreadable = Vec::new();
     for face in faces {
         let mut bare = face.clone();
         bare.parts
@@ -397,9 +401,13 @@ fn check_lettering(gpu: &Gpu, renderer: &mut Renderer) {
                 gpu.draw(renderer, LINEAR, &scene)
             });
             let contrast = drawn_contrast(&picture, &empty, text.len().min(4), *cap_height);
-            assert!(contrast >= 4.5, "{text} on {:?}: {contrast}", face.finish);
+            if contrast < 4.5 {
+                let art = face.art.as_ref().map(|art| art.name);
+                unreadable.push(format!("{text} on {art:?}, {:?}: {contrast}", face.finish));
+            }
         }
     }
+    assert!(unreadable.is_empty(), "{unreadable:#?}");
 }
 
 #[test]

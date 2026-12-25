@@ -17,6 +17,7 @@ use super::{
     files::{Dialog, Done},
     offscreen::Harness,
 };
+use crate::gear::{self, Look};
 
 const SCALE: f32 = 1.6;
 
@@ -341,6 +342,31 @@ fn files_dropped_from_the_desktop_become_gear_in_one_step() {
     command(&mut harness, Key::Z);
     command(&mut harness, Key::Z);
     assert_eq!(chain(&harness), ["gain"]);
+}
+
+#[test]
+fn a_capture_makes_the_amp_look_like_the_real_one() {
+    let mut harness = harness(&["nam"]);
+    let nam = id(&harness, 0);
+    let size = |h: &Harness| h.shell.stage.block_size(nam).unwrap();
+    let plain = size(&harness);
+    let effect = harness.shell.session.chain()[0].effect;
+    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/starter/files");
+    let ctx = harness.ctx.clone();
+    for (file, look) in [
+        ("British Crunch.nam", Look::Plexi),
+        ("Solid-State Clean.nam", Look::Jazz),
+    ] {
+        harness.shell.use_file(&ctx, nam, &files.join(file));
+        harness.settle().unwrap();
+        assert_eq!(size(&harness), gear::captured_face(effect, look).size);
+    }
+    // A capture without a telling name gets the usual amp.
+    harness.shell.use_file(&ctx, nam, &capture());
+    harness.settle().unwrap();
+    assert_eq!(size(&harness), plain);
+    command(&mut harness, Key::Z);
+    assert_eq!(size(&harness), gear::captured_face(effect, Look::Jazz).size);
 }
 
 #[test]

@@ -52,19 +52,34 @@ its boxes.
 
 ## Stereo
 
-The input is one instrument, copied to both sides; everything after it is stereo.
-Modulation, echo and reverb widen a mono signal by default. A NAM capture is mono,
-so it runs twice, once per side, while the sides differ. The second one pauses after
-two seconds of identical sides and warms up unheard before it returns. Its Stereo
-switch averages the sides into one amp instead, which halves the processor time.
+The input is one instrument, copied to both sides. Every block is mono or stereo,
+and mono unless the player says otherwise, in the toolbar under the selected block
+or with the M key. It is a property of the block and not a control on its face. A
+mono block is like a pedal with one input and one output: it joins what arrives,
+also while it is bypassed. A stereo block keeps the sides apart. Switching glides,
+so it does not click (`Slot::width` in the engine).
+
+A stereo capture is two copies of one amp. The second one pauses after two seconds
+of identical sides and warms up unheard before it returns. Presets from before this
+choice existed are all stereo, as they were heard.
 
 ## Classic circuits
 
-Eight pedals in `tonebench-dsp/src/classic` follow the circuits of well-known
-ones. Each solves its published schematic, cited in its module. Tests compare it
-with a simulation of that whole schematic, `circuit.rs`, which is slow and simple:
-response within 1 dB from 80 Hz to 6 kHz, strong harmonics within 2 dB, aliases
-below -60 dB. None has been compared with a real pedal. Names and looks are ours.
+Pedals that follow well-known ones are made in one of two ways.
+
+- Boosts, drives, fuzzes and filters are lists of parts in
+  `tonebench-dsp/src/schematics`, played in real time by `live.rs` with the nodal
+  DK method. Everything linear is solved when a knob moves; only the nonlinear
+  parts are solved at every step, at about 384 kHz. A circuit is cut into stages at
+  op-amp outputs, where that changes nothing.
+- Pedals with oscillators, delay chips, tape or lamps, and the first eight, are
+  written by hand in `tonebench-dsp/src/classic`.
+
+Each cites the published schematic or analysis it follows and says what it leaves
+out or assumes. `circuit.rs` is a separate, slow simulator that tests compare the
+circuits with. None has been compared with a real pedal. Names and looks are ours. The description names the pedal that one was
+inspired by, which says where the circuit comes from and nothing more: Tonebench is
+not affiliated with or endorsed by any maker.
 
 ## Tempo and tuner
 
@@ -101,11 +116,14 @@ The interface is a main feature, not a skin over the engine.
   toggles snap, LEDs glow onto the enclosure, tubes warm up with the signal.
 - Cables are stiff: they go along with the gear and never swing.
 - Where left and right can differ, there are two cables and two sockets. Which
-  places those are follows from the effects and their settings (`app/stereo.rs`),
-  not from the sound.
+  places those are follows from which blocks are stereo (`app/stereo.rs`), not from
+  the sound.
 - The chain starts at an input box and ends at an output box. They are part of the
   board, not of the preset. Gear dropped on them goes first or last.
-- All designs are original. No manufacturer names, logos or trade dress.
+- Pedal designs are original. No maker's names or logos on any gear.
+- A NAM block looks like the kind of amp that was captured: its covering, cloth,
+  panel and knobs (`gear/amps`). What the file says about itself tells which, then
+  its name and folder. If nothing does, it is a head with glowing tubes.
 
 ### Artwork
 
@@ -118,7 +136,7 @@ The interface is a main feature, not a skin over the engine.
   a pedal shows its bare finish.
 - Lists show pictures of the gear, made with `render_board --pictures
   crates/tonebench-app/assets/gear`. Make them again when a design changes.
-- All art is original. No names, logos or look-alikes of real products.
+- All art is original. No names or logos, and no look-alikes of real pedals.
 
 ### Drag and drop
 

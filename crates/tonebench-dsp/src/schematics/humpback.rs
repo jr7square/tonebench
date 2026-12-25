@@ -10,7 +10,7 @@
 //! belongs to a later version. Three diodes in a row are one with three times the
 //! voltage, and bias voltages are fixed.
 
-use super::{Junction, RC4558, UA741};
+use super::{RC4558, SILICON, UA741, Junction};
 use crate::live::{self, Schematic, Stage, audio, pot};
 use crate::part::Part::{self, Capacitor as C, Input, Resistor as R, Supply};
 use crate::drive::knob;
@@ -53,7 +53,7 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
 };
 
 /// Three 1N914 in a row, after the usual model.
-const DIODES: Junction = Junction(2.52e-9, 3.0 * 1.752);
+const DIODES: Junction = Junction(SILICON.0, 3.0 * SILICON.1);
 
 fn amplifier(_: &[f64], parts: &mut Vec<Part>) {
     parts.extend([Input(1), Supply(2, 4.5), C(1, 3, 150e-9), R(3, 4, 56e3)]);

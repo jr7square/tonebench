@@ -12,7 +12,8 @@ See [the design and roadmap](docs/DESIGN.md).
 
 - Twenty-two effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
 - Eight of them follow the circuits of well-known pedals, checked against simulated schematics; the names and looks are ours
-- Stereo throughout: stereo chorus, echo and reverb stay wide even through an amp
+- Mono or stereo for every block
+- Captures look like the kind of amp they were made of
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
 - Six ready-made rigs with amp captures and cabinets to start from
 - Preset library with search, a set list, and `.tonebench` files that carry

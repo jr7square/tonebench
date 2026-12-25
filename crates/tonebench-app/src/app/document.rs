@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ViewportCommand};
+use tonebench_captures::about_nam;
 use tonebench_engine::{BlockId, Error, Preset};
 
 use super::{
@@ -22,6 +23,7 @@ use super::{
     sentence,
     session::Snapshot,
 };
+use crate::gear;
 
 /// The preset being edited.
 pub struct Document {
@@ -402,6 +404,7 @@ impl Shell {
         while let Some(done) = self.files.poll() {
             match done {
                 Done::Nothing => {}
+                Done::Recognised(file, look) => self.stage.set_look(file, look),
                 Done::Cancelled => {
                     self.document.after_saving = None;
                     self.document.given_up = None;
@@ -458,6 +461,18 @@ impl Shell {
         };
         if self.dialog_free(ctx) {
             self.dialog = Some(Dialog::Pick { id, need, folder });
+        }
+    }
+
+    /// Finds out what the gear in new captures looks like.
+    pub(super) fn recognise_captures(&mut self, ctx: &egui::Context) {
+        for file in self.stage.unknown_captures(self.session.chain()) {
+            self.files.alongside(ctx, move || {
+                // A capture that cannot be read may still have a telling name.
+                let about = about_nam(&file.path).unwrap_or_default();
+                let look = gear::recognise(&file.path, &about);
+                Done::Recognised(file, look)
+            });
         }
     }
 
