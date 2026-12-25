@@ -45,6 +45,7 @@ pictures!(
     "orrery",
     "overdrive",
     "phaser",
+    "reef",
     "reverb",
     "sandstone",
     "split",

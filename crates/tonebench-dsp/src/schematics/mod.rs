@@ -25,7 +25,7 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(cicada, comet, nautilus, sandstone,);
+pedals!(cicada, comet, nautilus, reef, sandstone,);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
@@ -149,7 +149,7 @@ mod tests {
     /// Pedals that squeal by themselves when knobs are turned a certain way, as the
     /// originals do. Two runs of an oscillator drift apart and its tone belongs to
     /// no note, so these knobs stay where the others may go anywhere.
-    const RESTLESS: &[(&str, &[(&str, f32)])] = &[];
+    const RESTLESS: &[(&str, &[(&str, f32)])] = &[("reef", &[("gate", 8.5), ("stab", 10.0)])];
 
     fn tamed(id: &str) -> &'static [(&'static str, f32)] {
         let found = RESTLESS.iter().find(|(name, _)| *name == id);
