@@ -22,8 +22,11 @@ macro_rules! pictures {
 }
 
 pictures!(
+    "beacon",
+    "breaker",
     "cab",
     "chorus",
+    "clipper",
     "compressor",
     "delay",
     "distortion",
@@ -39,14 +42,18 @@ pictures!(
     "mammoth",
     "monolith",
     "nam",
+    "narrows",
     "orrery",
     "overdrive",
     "phaser",
     "reverb",
     "sandstone",
+    "skylark",
     "split",
     "summit",
+    "tarn",
     "tremolo",
+    "updraft",
     "wah",
 );
 
