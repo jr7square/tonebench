@@ -24,6 +24,7 @@ macro_rules! pictures {
 pictures!(
     "cab",
     "chorus",
+    "cicada",
     "compressor",
     "delay",
     "distortion",

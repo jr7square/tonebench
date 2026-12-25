@@ -32,7 +32,7 @@ macro_rules! designs {
 }
 
 designs!(
-    chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain, gate, halcyon,
+    chorus, cicada, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain, gate, halcyon,
     honeycomb, keystone, mammoth, monolith, nautilus, orrery, overdrive, phaser, reverb, sandstone,
     summit, tremolo, wah,
 );
