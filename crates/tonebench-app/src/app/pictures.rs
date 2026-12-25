@@ -25,6 +25,7 @@ pictures!(
     "cab",
     "chorus",
     "cicada",
+    "comet",
     "compressor",
     "delay",
     "distortion",
