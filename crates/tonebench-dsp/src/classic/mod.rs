@@ -15,6 +15,7 @@ mod checks;
 mod compander;
 mod cremona;
 mod emerald;
+mod firefly;
 mod galilean;
 mod glasshouse;
 mod governor;
@@ -58,6 +59,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     glasshouse::DESCRIPTOR,
     waterlily::DESCRIPTOR,
     regatta::DESCRIPTOR,
+    firefly::DESCRIPTOR,
     galilean::DESCRIPTOR,
     cremona::DESCRIPTOR,
     capstan::DESCRIPTOR,

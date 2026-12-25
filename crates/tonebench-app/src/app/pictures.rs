@@ -44,6 +44,7 @@ pictures!(
     "escapement",
     "evergreen",
     "express",
+    "firefly",
     "flanger",
     "fuzz",
     "gain",
