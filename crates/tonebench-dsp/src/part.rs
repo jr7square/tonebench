@@ -7,7 +7,7 @@ pub(crate) type Node = usize;
 /// Thermal voltage at room temperature.
 pub(crate) const VT: f64 = 0.02585;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(not(test), expect(dead_code, reason = "no pedal has all of them yet"))]
 pub(crate) enum Part {
     Resistor(Node, Node, f64),
@@ -25,13 +25,13 @@ pub(crate) enum Part {
         saturation: f64,
         ideality: f64,
     },
-    /// Two equal diodes, one in each direction. Neighbours that make a pair become one
-    /// by themselves, because it is faster.
+    /// Two diodes, one in each direction, that may differ in ideality. Neighbours that
+    /// make a pair become one by themselves, because it is faster.
     Pair {
         a: Node,
         b: Node,
         saturation: f64,
-        ideality: f64,
+        ideality: [f64; 2],
     },
     /// Ebers-Moll in the transport form. `pnp` reverses all polarities.
     Transistor {
@@ -113,13 +113,12 @@ pub(crate) fn pair_up(parts: &mut Vec<Part>) {
         ) = (parts[at - 1], parts[at])
             && (from, to) == (b, a)
             && saturation.to_bits() == other_saturation.to_bits()
-            && ideality.to_bits() == other_ideality.to_bits()
         {
             parts[at - 1] = Part::Pair {
                 a,
                 b,
                 saturation,
-                ideality,
+                ideality: [ideality, other_ideality],
             };
             parts.remove(at);
         }

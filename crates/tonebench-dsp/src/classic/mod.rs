@@ -6,7 +6,6 @@
 //! was inspired by.
 
 mod analog;
-mod breakwater;
 mod bucket;
 mod candela;
 mod capstan;
@@ -19,6 +18,7 @@ mod firefly;
 mod galilean;
 mod glasshouse;
 mod governor;
+mod grotto;
 mod halcyon;
 mod honeycomb;
 mod keystone;
@@ -42,6 +42,7 @@ mod stillwater;
 mod summit;
 #[cfg(test)]
 mod testing;
+mod toucan;
 mod waterlily;
 
 use crate::{Descriptor, ParamSpec, Taper};
@@ -52,6 +53,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     halcyon::DESCRIPTOR,
     monolith::DESCRIPTOR,
     summit::DESCRIPTOR,
+    toucan::DESCRIPTOR,
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
@@ -68,7 +70,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     candela::DESCRIPTOR,
     governor::DESCRIPTOR,
     odeon::DESCRIPTOR,
-    breakwater::DESCRIPTOR,
+    grotto::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];
 

@@ -26,9 +26,9 @@ mod testing;
 
 // One per line and in order, so that additions rarely collide.
 pedals!(
-    beacon, branchline, breaker, cascade, cicada, clerestory, clipper, comet, escapement,
-    evergreen, express, humpback, luna, narrows, nautilus, reef, rotunda, sandstone, skylark, tarn,
-    updraft,
+    beacon, branchline, breaker, cascade, cicada, clerestory, clipper, comet, diapason, escapement,
+    evergreen, express, humpback, luna, meridian, metropolis, narrows, nautilus, polder, reef,
+    rotunda, sandstone, skylark, tarn, turbine, updraft,
 );
 
 /// A diode by its saturation current and ideality factor.
@@ -116,6 +116,14 @@ const UA741: Chip = Chip {
     reach: [1.5, 8.0],
 };
 
+/// The M5218 on 9 V: 7 MHz and 3 V/us (<https://www.datasheetcafe.com/m5218-pdf-11270/>,
+/// as quoted in December 2026). Its reach on so low a supply is assumed.
+const M5218: Chip = Chip {
+    bandwidth: 7e6,
+    slew: 3e6,
+    reach: [1.0, 8.0],
+};
+
 /// Half a 4558 on 9 V. Bandwidth and slew rate are the same as in Emerald; how close
 /// it gets to the rails is assumed.
 const RC4558: Chip = Chip {
@@ -153,23 +161,51 @@ impl Chip {
     }
 }
 
-/// A small NPN transistor of silicon by its current gain. The saturation current
-/// is assumed: it gives the usual 0.65 V at 1 mA.
-fn npn([collector, base, emitter]: [Node; 3], forward: f64) -> Part {
+/// A small transistor of silicon by its current gain. The saturation current is
+/// assumed: it gives the usual 0.65 V at 1 mA.
+fn transistor([collector, base, emitter]: [Node; 3], gain: f64, pnp: bool) -> Part {
     Part::Transistor {
         collector,
         base,
         emitter,
         saturation: 1.2e-14,
-        forward,
+        forward: gain,
         reverse: 4.0,
-        pnp: false,
+        pnp,
+    }
+}
+
+fn npn(nodes: [Node; 3], gain: f64) -> Part {
+    transistor(nodes, gain, false)
+}
+
+/// A series resonance to ground at `node`, which takes the numbers from `next` on for
+/// itself: a capacitor, and an op-amp that turns another one into a coil.
+struct Gyrator {
+    node: Node,
+    next: Node,
+    /// Holds the op-amp half way up its supply.
+    reference: Node,
+    chip: Chip,
+}
+
+impl Gyrator {
+    fn parts(self, outer: f64, series: f64, inner: f64, shunt: f64) -> [Part; 5] {
+        let [a, b, out] = [self.next, self.next + 1, self.next + 2];
+        [
+            Part::Capacitor(self.node, a, outer),
+            Part::Resistor(a, out, series),
+            Part::Capacitor(a, b, inner),
+            Part::Resistor(b, self.reference, shunt),
+            self.chip.part(b, out, out),
+        ]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Kind;
     use crate::live::distance_from_simulator;
     use crate::measure::{
         alias_level, chord, db, effect, loudness, run, sine, tone_level, treble_while,
@@ -277,14 +313,15 @@ mod tests {
                 if db(moving / all) < -70.0 {
                     continue;
                 }
-                // A fuzz pedal clips even this whisper, and its harmonics are up
+                // High gain clips even this whisper, and the harmonics are up
                 // there all the time. Moving the knob may not add to them.
                 let still = [0.0, 0.25, 0.5, 0.75, 1.0].map(|travel| treble(&|_| travel)[0]);
                 let still = still.into_iter().fold(0.0, f32::max);
-                // Knobs that shift the resting point make a little noise in the real
+                // Knobs of fuzz pedals that shift the resting point make a little noise in the real
                 // pedal too. It has to stay under -60 dB.
                 let level = db(moving);
-                expect(moving < 1.3 * still || level < -60.0, || {
+                let is_fuzz = crate::find_effect(id).is_some_and(|d| d.kind == Kind::Fuzz);
+                expect(moving < 1.3 * still || is_fuzz && level < -60.0, || {
                     let name = param.name;
                     format!("{id}, {name}: {level} dB, {} dB while still", db(still))
                 })?;
@@ -299,10 +336,18 @@ mod tests {
     fn cost() {
         let input = chord(0.3, 48_000.0);
         for (id, _) in SCHEMATICS {
-            let mut fx = effect(id, 48_000.0, &[]);
-            let start = std::time::Instant::now();
-            run(&mut *fx, &input);
-            let share = start.elapsed().as_secs_f32() * 48_000.0 / input.len() as f32;
+            // The best of a few for every hundredth of a second, because other programs
+            // get in the way.
+            let mut best = vec![f32::MAX; input.len().div_ceil(480)];
+            for _ in 0..12 {
+                let mut fx = effect(id, 48_000.0, &[]);
+                for (block, best) in input.chunks(480).zip(&mut best) {
+                    let start = std::time::Instant::now();
+                    run(&mut *fx, block);
+                    *best = best.min(start.elapsed().as_secs_f32());
+                }
+            }
+            let share = best.iter().sum::<f32>() * 48_000.0 / input.len() as f32;
             println!("{id}: {:.1} % of a core", share * 100.0);
         }
     }

@@ -29,6 +29,7 @@
 
 use std::f64::consts::PI;
 
+use super::audio_taper;
 use crate::control::Controls;
 use crate::drive::knob;
 use crate::lfo::Lfo;
@@ -123,10 +124,7 @@ struct Firefly {
 }
 
 fn map([speed, intensity]: [f32; 2]) -> [f32; 2] {
-    [
-        speed,
-        1.0 - (81.0_f32.powf(1.0 - intensity / 10.0) - 1.0) / 80.0,
-    ]
+    [speed, 1.0 - audio_taper(10.0 - intensity)]
 }
 
 impl Firefly {

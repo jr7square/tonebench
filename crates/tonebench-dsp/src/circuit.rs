@@ -246,7 +246,10 @@ fn stamp(
             ideality,
         } => {
             let mut any_held = false;
-            for (from, to, last) in [(a, b, &mut state.a), (b, a, &mut state.b)] {
+            for (from, to, ideality, last) in [
+                (a, b, ideality[0], &mut state.a),
+                (b, a, ideality[1], &mut state.b),
+            ] {
                 let (i, g, held) = junction(v(from) - v(to), last, saturation, ideality * VT);
                 m.conductance(from, to, g);
                 m.inject(from, to, i);
