@@ -1669,6 +1669,7 @@ pub(crate) fn play_fuzz(schematic: &'static Schematic, rate: f32) -> Box<dyn Eff
 
 /// The same as [`play`] with these stages at twice the rate, for diodes that turn an
 /// op-amp's already steep edges into far steeper ones, which would alias.
+/// One that is listed twice runs at four times the rate.
 pub(crate) fn play_finely(
     schematic: &'static Schematic,
     rate: f32,
@@ -1690,12 +1691,12 @@ fn play_at(
     let fine = f64::from(rate * oversampler.factor());
     let stages = schematic.stages.iter();
     let player_at = |(index, stage): (usize, &'static Stage)| -> Box<dyn Player> {
-        if halved.contains(&index) {
-            let (player, input) = (player(stage, &values, 2.0 * fine, pace), [0.0; 2]);
+        let times = halved.iter().filter(|&&stage| stage == index).count();
+        let rate = (0..times).fold(fine, |rate, _| 2.0 * rate);
+        (0..times).fold(player(stage, &values, rate, pace), |player, _| {
+            let input = [0.0; 2];
             Box::new(Halved { player, input })
-        } else {
-            player(stage, &values, fine, pace)
-        }
+        })
     };
     let mut live = Live {
         schematic,

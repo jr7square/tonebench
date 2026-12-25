@@ -32,7 +32,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
             Good for warm rhythm playing and for pushing an amp a little.",
     inspired_by: Some("Marshall Bluesbreaker (1991)"),
     params: &PARAMS,
-    create: |rate| live::play(&SCHEMATIC, rate),
+    // Its diodes clip what the first op-amp has already clipped.
+    create: |rate| live::play_finely(&SCHEMATIC, rate, &[1, 1]),
 };
 
 pub(super) static SCHEMATIC: Schematic = Schematic {
@@ -83,7 +84,7 @@ fn tone(knobs: &[f64], parts: &mut Vec<Part>) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::gain_within;
+    use super::super::testing::{gain_within, worst_alias};
     use super::*;
 
     /// What the resistors and capacitors of the schematic make with perfect op-amps.
@@ -99,5 +100,13 @@ mod tests {
         let soft = gain_within(&SCHEMATIC, 1, &[0.0, 5.0, 5.0], 1000.0);
         assert!((loud - 27.4).abs() < 0.3, "{loud}");
         assert!((soft - 6.1).abs() < 0.3, "{soft}");
+    }
+
+    #[test]
+    fn high_notes_do_not_alias() {
+        for gain in [6.0, 10.0] {
+            let level = worst_alias("branchline", &[("gain", gain)]);
+            assert!(level < -65.0, "{level} dB at gain {gain}");
+        }
     }
 }
