@@ -43,6 +43,7 @@ pictures!(
     "nam",
     "orrery",
     "overdrive",
+    "parabola",
     "phaser",
     "reverb",
     "ridgeline",

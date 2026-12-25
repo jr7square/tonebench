@@ -19,6 +19,7 @@ mod mammoth;
 mod medium;
 mod monolith;
 mod orrery;
+mod parabola;
 mod parts;
 #[cfg(test)]
 mod reference;
@@ -44,6 +45,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
     capstan::DESCRIPTOR,
+    parabola::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
     breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,

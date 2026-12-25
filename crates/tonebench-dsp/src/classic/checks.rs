@@ -11,6 +11,7 @@ const ALL: &[&str] = &[
     "stillwater",
     "breakwater",
     "capstan",
+    "parabola",
 ];
 
 fn peak(x: &[f32]) -> f32 {
@@ -175,6 +176,7 @@ fn aliases_stay_low() {
         ("stillwater", &[("level", 10.0), ("depth", 0.0)]),
         ("capstan", &[("volume", 0.0)]),
         ("breakwater", &[("dwell", 10.0), ("mixer", 10.0)]),
+        ("parabola", &[("echo", 0.0), ("reverb", 10.0)]),
     ];
     for &(id, settings) in cases {
         for hz in [1245.0, 4186.0] {
