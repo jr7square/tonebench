@@ -49,6 +49,7 @@ pictures!(
     "sandstone",
     "split",
     "summit",
+    "toucan",
     "tremolo",
     "turbine",
     "wah",

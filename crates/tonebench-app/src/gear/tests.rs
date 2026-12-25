@@ -420,11 +420,16 @@ fn only_real_switches_are_toggles() {
         };
         face.parts.iter().filter_map(param).collect()
     };
-    let nam = &tonebench_captures::EFFECTS[0];
-    let names: Vec<_> = toggles(face(nam))
-        .iter()
-        .map(|i| nam.params[*i].id)
-        .collect();
-    assert_eq!(names, ["normalize"]);
-    assert!(effects().all(|effect| toggles(face(effect)).is_empty()));
+    for effect in effects().chain([&tonebench_captures::EFFECTS[0]]) {
+        let names: Vec<_> = toggles(face(effect))
+            .iter()
+            .map(|i| effect.params[*i].id)
+            .collect();
+        let expected: &[&str] = match effect.id {
+            "nam" => &["normalize"],
+            "toucan" => &["range_high", "drive_down"],
+            _ => &[],
+        };
+        assert_eq!(names, expected, "{}", effect.id);
+    }
 }

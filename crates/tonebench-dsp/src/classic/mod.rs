@@ -21,6 +21,7 @@ mod stages;
 mod summit;
 #[cfg(test)]
 mod testing;
+mod toucan;
 
 use crate::Descriptor;
 
@@ -30,6 +31,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     halcyon::DESCRIPTOR,
     monolith::DESCRIPTOR,
     summit::DESCRIPTOR,
+    toucan::DESCRIPTOR,
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
