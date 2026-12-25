@@ -11,7 +11,7 @@ use super::{
     effects,
     files::{Dialog, Done, Overwrite, SaveError},
     sentence,
-    session::Block,
+    session::Snapshot,
 };
 
 /// The preset being edited.
@@ -25,7 +25,7 @@ pub struct Document {
     /// What to do once saved.
     after_saving: Option<Leave>,
     /// Work the player agreed to lose, while choosing what to open instead.
-    given_up: Option<Vec<Block>>,
+    given_up: Option<Snapshot>,
     /// Whether closing the window has been cleared.
     closing: bool,
 }
@@ -40,7 +40,7 @@ struct SavedFile {
 pub struct Save {
     path: PathBuf,
     preset: Preset,
-    chain: Vec<Block>,
+    snapshot: Snapshot,
 }
 
 impl Save {
@@ -144,7 +144,7 @@ impl Shell {
         let save = Save {
             path,
             preset: self.session.preset(&name),
-            chain: self.session.chain().to_vec(),
+            snapshot: self.session.snapshot().clone(),
         };
         self.start_writing(ctx, save, overwrite);
     }
@@ -208,7 +208,7 @@ impl Shell {
             }
             Leave::Open => {
                 if self.files_free(ctx) {
-                    self.document.given_up = Some(self.session.chain().to_vec());
+                    self.document.given_up = Some(self.session.snapshot().clone());
                     self.dialog = Some(Dialog::Open);
                 }
             }
@@ -277,7 +277,7 @@ impl Shell {
                 Done::Read(path, Ok((preset, text))) => {
                     let loaded = Loaded { path, text, preset };
                     let agreed = self.document.given_up.take();
-                    if agreed.is_some_and(|chain| chain == self.session.chain()) {
+                    if agreed.as_ref() == Some(self.session.snapshot()) {
                         self.load(ctx, loaded);
                     } else {
                         // Work went on while the file was being chosen.
@@ -376,7 +376,7 @@ impl Shell {
         };
         match result {
             Ok(text) => {
-                self.session.mark_saved(save.chain);
+                self.session.mark_saved(save.snapshot);
                 self.document.name = save.preset.name;
                 self.document.file = Some(SavedFile {
                     path: save.path,

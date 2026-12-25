@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use tonebench_dsp::{Descriptor, find_effect};
-use tonebench_engine::{Controller, FileKind, Processor, engine_with_files};
+use tonebench_engine::{Controller, FileKind, Processor, SPLIT, engine_with_files};
 
 /// Effects that are loaded from files.
 static FILE_KINDS: &[FileKind] = &[
@@ -37,14 +37,17 @@ pub fn engine(sample_rate: f32, max_block: usize) -> (Controller, Processor) {
 /// All effects.
 pub fn all() -> impl Iterator<Item = &'static Descriptor> {
     let from_files = FILE_KINDS.iter().map(|kind| kind.descriptor);
-    tonebench_dsp::effects().chain(from_files)
+    (tonebench_dsp::effects().chain(from_files)).chain([&SPLIT])
 }
 
 /// Finds an effect by identifier.
 #[must_use]
 pub fn find(id: &str) -> Option<&'static Descriptor> {
-    let mut kinds = FILE_KINDS.iter().map(|kind| kind.descriptor);
-    kinds.find(|effect| effect.id == id).or(find_effect(id))
+    let mut others = FILE_KINDS
+        .iter()
+        .map(|kind| kind.descriptor)
+        .chain([&SPLIT]);
+    others.find(|effect| effect.id == id).or(find_effect(id))
 }
 
 /// The file an effect needs, if any.

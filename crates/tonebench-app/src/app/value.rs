@@ -2,9 +2,31 @@
 
 use tonebench_dsp::ParamSpec;
 
+use super::notes::{Note, can_follow};
+
+/// Whether a parameter is either off or on.
+#[must_use]
+pub fn is_switch(spec: &ParamSpec) -> bool {
+    matches!(spec.id, "invert_b" | "normalize")
+}
+
+fn is_pan(spec: &ParamSpec) -> bool {
+    matches!(spec.id, "pan_a" | "pan_b")
+}
+
 /// Formats a value with its unit, as precisely as is useful.
 #[must_use]
 pub fn format(spec: &ParamSpec, value: f32) -> String {
+    if is_switch(spec) {
+        return if value < 0.5 { "Off" } else { "On" }.to_owned();
+    }
+    if is_pan(spec) {
+        return match (value.abs().round(), value < 0.0) {
+            (0.0, _) => "Center".to_owned(),
+            (amount, true) => format!("{amount} L"),
+            (amount, false) => format!("{amount} R"),
+        };
+    }
     match spec.unit {
         "dB" => {
             // Adding zero turns -0.0 into 0.0.
@@ -38,6 +60,23 @@ fn significant(value: f32) -> String {
     }
 }
 
+/// Something a player typed for a parameter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Entry {
+    /// A value.
+    Value(f32),
+    /// A note length to follow.
+    Note(Note),
+}
+
+/// Reads a value or, if the parameter can follow the tempo, a note length.
+#[must_use]
+pub fn parse_entry(spec: &ParamSpec, text: &str) -> Option<Entry> {
+    let note = text.parse().ok().filter(|_| can_follow(spec));
+    note.map(Entry::Note)
+        .or_else(|| parse(spec, text).map(Entry::Value))
+}
+
 /// Reads what a player types, such as `3.5k`, `-6 dB`, `1,2 s` or `440`. The
 /// result is within the parameter's range.
 #[must_use]
@@ -47,6 +86,12 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
         .replace(',', ".")
         .replace('\u{2212}', "-")
         .to_lowercase();
+    match text.as_str() {
+        "off" if is_switch(spec) => return Some(0.0),
+        "on" if is_switch(spec) => return Some(1.0),
+        "c" | "center" | "centre" if is_pan(spec) => return Some(0.0),
+        _ => {}
+    }
     let split = text
         .find(|c: char| !(c.is_ascii_digit() || "+-. ".contains(c)))
         .unwrap_or(text.len());
@@ -60,6 +105,8 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
         ("s" | "sec", "ms") => 1000.0,
         ("ms", "s") => 0.001,
         ("\u{b0}", "deg") => 1.0,
+        ("l" | "left", "%") if is_pan(spec) => -1.0,
+        ("r" | "right", "%") if is_pan(spec) => 1.0,
         _ => return None,
     };
     let value = number * factor;
@@ -124,10 +171,39 @@ mod tests {
     }
 
     #[test]
+    fn mixer_settings_read_like_a_desk() {
+        let find = |id| {
+            let mut params = tonebench_engine::SPLIT.params.iter();
+            params.find(|spec| spec.id == id).unwrap()
+        };
+        let pan = find("pan_a");
+        for (value, text) in [(-100.0, "100 L"), (0.0, "Center"), (35.0, "35 R")] {
+            assert_eq!(format(pan, value), text);
+            assert_eq!(parse(pan, text), Some(value));
+        }
+        assert_eq!(parse(pan, "-20"), Some(-20.0));
+        assert_eq!(format(find("invert_b"), 1.0), "On");
+    }
+
+    #[test]
+    fn note_lengths_can_be_typed_only_where_they_make_sense() {
+        let delay = tonebench_dsp::find_effect("delay").unwrap().params;
+        let [time, feedback] = [&delay[0], &delay[1]];
+        let dotted = Some(Entry::Note(Note::DOTTED_EIGHTH));
+        assert_eq!(parse_entry(time, "1/8."), dotted);
+        assert_eq!(parse_entry(time, "250"), Some(Entry::Value(250.0)));
+        assert_eq!(parse_entry(feedback, "1/8."), None);
+    }
+
+    #[test]
     fn every_formatted_value_can_be_typed_back() {
         for spec in crate::app::effects::all().flat_map(|effect| effect.params) {
-            for travel in [0.0, 0.21, 0.5, 0.83, 1.0] {
-                let value = spec.from_travel(travel);
+            for travel in [0.0_f32, 0.21, 0.5, 0.83, 1.0] {
+                let value = if is_switch(spec) {
+                    travel.round()
+                } else {
+                    spec.from_travel(travel)
+                };
                 let text = format(spec, value);
                 let read = parse(spec, &text).unwrap_or(f32::NAN);
                 let error = (spec.to_travel(read) - spec.to_travel(value)).abs();

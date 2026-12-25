@@ -5,7 +5,7 @@ use eframe::egui::{
     Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use tonebench_dsp::Descriptor;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
     Shell, effects,
@@ -25,19 +25,51 @@ const ROW_HEIGHT: f32 = 58.0;
 #[derive(Default)]
 pub struct Drawer {
     search: String,
-    /// The block to replace, instead of adding another.
-    swap: Option<BlockId>,
+    goal: Goal,
     /// Whether the search field has yet to be given the keyboard.
     grab_focus: bool,
 }
 
+/// What is chosen in the drawer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Goal {
+    /// More gear.
+    #[default]
+    Add,
+    /// A replacement for this block.
+    Swap(BlockId),
+    /// Something to play alongside this block.
+    Parallel {
+        /// The block.
+        with: BlockId,
+        /// Whether to pan one left and the other right.
+        spread: bool,
+    },
+}
+
+impl Goal {
+    /// The block it is about.
+    fn block(self) -> Option<BlockId> {
+        match self {
+            Self::Add => None,
+            Self::Swap(id) | Self::Parallel { with: id, .. } => Some(id),
+        }
+    }
+
+    /// Whether it is the same but for its options.
+    fn is_like(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+            && self.block() == other.block()
+    }
+}
+
 impl Shell {
-    pub(super) fn toggle_drawer(&mut self, swap: Option<BlockId>) {
+    pub(super) fn toggle_drawer(&mut self, goal: Goal) {
         self.drawer = match &self.drawer {
-            Some(drawer) if drawer.swap == swap => None,
+            Some(drawer) if drawer.goal.is_like(goal) => None,
             _ => Some(Drawer {
                 search: String::new(),
-                swap,
+                goal,
                 grab_focus: true,
             }),
         };
@@ -97,6 +129,8 @@ impl Shell {
                 button(ui, Icon::Undo, "Undo", main(Key::Z), undo, Command::Undo);
                 let keys = shortcut(command_shift, Key::Z);
                 button(ui, Icon::Redo, "Redo", keys, redo, Command::Redo);
+                divider(ui);
+                self.tempo_controls(ui, &plain(Key::B));
                 let left = ui.cursor().left();
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -168,17 +202,17 @@ impl Shell {
     }
 
     pub(super) fn drawer(&mut self, ui: &mut Ui) {
-        let swapped = (self.drawer.as_ref())
-            .and_then(|drawer| drawer.swap)
+        let about = (self.drawer.as_ref())
+            .and_then(|drawer| drawer.goal.block())
             .map(|id| self.session.block(id).map(|block| block.effect));
-        if matches!(swapped, Some(None)) {
-            // The block to replace is gone.
+        if matches!(about, Some(None)) {
+            // The block it is about is gone.
             self.drawer = None;
         }
         let Some(drawer) = &mut self.drawer else {
             return;
         };
-        let swapped = swapped.flatten();
+        let (about_id, about) = about.flatten().map_or(("", ""), |e| (e.id, e.name));
         let mut close = false;
         let mut chosen = None;
         let mut picked_up = None;
@@ -196,12 +230,16 @@ impl Shell {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(2.0);
-                    match swapped {
-                        Some(effect) => {
+                    match drawer.goal {
+                        Goal::Swap(_) => {
                             ui.heading("Swap");
-                            ui.weak(format!("Replaces {}", effect.name));
+                            ui.weak(format!("Replaces {about}"));
                         }
-                        None => {
+                        Goal::Parallel { .. } => {
+                            ui.heading("In parallel");
+                            ui.weak(format!("Plays alongside {about}"));
+                        }
+                        Goal::Add => {
                             ui.heading("Gear");
                             ui.weak("Click, or drag onto the board");
                         }
@@ -212,6 +250,13 @@ impl Shell {
                 });
             });
             ui.add_space(6.0);
+            if let Goal::Parallel { spread, .. } = &mut drawer.goal {
+                ui.horizontal(|ui| {
+                    ui.add_space(6.0);
+                    ui.checkbox(spread, "Pan one left, one right");
+                });
+                ui.add_space(4.0);
+            }
             let search = search_field(ui, &mut drawer.search);
             if std::mem::take(&mut drawer.grab_focus) {
                 search.request_focus();
@@ -221,7 +266,12 @@ impl Shell {
                 close = true;
             }
             ui.add_space(4.0);
-            let matches = matching(&drawer.search, swapped);
+            let matches = matching(&drawer.search, |effect| match drawer.goal {
+                Goal::Add => true,
+                Goal::Swap(_) => effect.id != about_id && effect.id != SPLIT.id,
+                Goal::Parallel { .. } => effect.id != SPLIT.id,
+            });
+            let adding = drawer.goal == Goal::Add;
             if entered {
                 chosen = matches.first().copied();
             }
@@ -232,11 +282,11 @@ impl Shell {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for effect in matches {
-                    let row = gear_row(ui, effect, swapped.is_none());
+                    let row = gear_row(ui, effect, adding);
                     if row.clicked() {
                         chosen = Some(effect);
                     }
-                    if row.drag_started() && swapped.is_none() {
+                    if row.drag_started() && adding {
                         picked_up = Some(effect);
                     }
                 }
@@ -246,32 +296,37 @@ impl Shell {
         let line = Stroke::new(1.0, style::LINE);
         ui.painter().vline(rect.right(), rect.y_range(), line);
 
-        let swap = drawer.swap;
+        let goal = drawer.goal;
         if close {
             self.drawer = None;
         }
         if let Some(effect) = picked_up {
             self.pick_up(ui.ctx(), effect);
         }
-        match (chosen, swap) {
-            (Some(effect), Some(id)) => {
+        match (chosen, goal) {
+            (Some(effect), Goal::Swap(id)) => {
                 self.session.commit();
                 self.session.replace(id, effect);
                 self.session.commit();
                 self.drawer = None;
                 self.choose_file(ui.ctx(), id);
             }
-            (Some(effect), None) => self.add_after_selection(ui.ctx(), effect, None),
+            (Some(effect), Goal::Parallel { with, spread }) => {
+                self.drawer = None;
+                self.add_in_parallel(ui.ctx(), with, effect, spread);
+            }
+            (Some(effect), Goal::Add) => self.add_after_selection(ui.ctx(), effect, None),
             (None, _) => {}
         }
     }
 }
 
-/// Effects whose names contain every word of `search`, by name.
-fn matching(search: &str, except: Option<&Descriptor>) -> Vec<&'static Descriptor> {
+/// Effects that are `wanted` and whose names contain every word of `search`, by
+/// name.
+fn matching(search: &str, wanted: impl Fn(&Descriptor) -> bool) -> Vec<&'static Descriptor> {
     let search = search.to_lowercase();
     let mut found: Vec<_> = effects::all()
-        .filter(|effect| except.is_none_or(|except| except.id != effect.id))
+        .filter(|effect| wanted(effect))
         .filter(|effect| {
             let name = effect.name.to_lowercase();
             search.split_whitespace().all(|word| name.contains(word))
@@ -331,6 +386,7 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     let left = rect.left() + 66.0;
     let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
     let controls = match (effects::file_need(effect), effect.params.len()) {
+        _ if effect.id == SPLIT.id => "Two paths side by side".to_owned(),
         (Some(need), _) => format!("Plays a .{} file", need.extension),
         (None, 1) => "1 control".to_owned(),
         (None, count) => format!("{count} controls"),
@@ -425,18 +481,14 @@ mod tests {
     #[test]
     fn search_matches_words_in_any_order() {
         let names = |search| -> Vec<_> {
-            let found = matching(search, None);
+            let found = matching(search, |_| true);
             found.iter().map(|effect| effect.id).collect()
         };
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
         assert_eq!(names("").len(), effects::all().count());
-        let eq = tonebench_dsp::find_effect("eq");
-        assert!(
-            matching("parametric", eq)
-                .iter()
-                .all(|effect| effect.id != "eq")
-        );
+        assert!(names("split").contains(&SPLIT.id));
+        assert!(matching("parametric", |effect| effect.id != "eq").is_empty());
     }
 }

@@ -5,34 +5,51 @@
 //! many attempts that takes, so nothing is lost and only the latest value of a
 //! moving control is sent.
 
+#[cfg(test)]
+mod tests;
+
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
+use serde::de::Error as _;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{
-    BlockId, Controller, Error, FileStatus, Levels, MAX_BLOCKS, Preset, PresetBlock, PresetFile,
-    Processor, engine,
+    BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, Place, Preset, PresetBlock,
+    PresetError, PresetFile, SPLIT, Side,
 };
 
-use super::effects;
+use super::{
+    effects,
+    lanes::{self, Fix, Routed},
+    notes::{self, Note, Synced},
+    value,
+};
 
 /// Most undo steps kept.
 const HISTORY: usize = 256;
 /// Travel closer than this to a known value means that value, so that undoing a
 /// turn by hand or resetting a knob is exact.
 const SNAP: f32 = 1e-5;
+/// Tempos that can be chosen, in beats per minute.
+pub const TEMPOS: std::ops::RangeInclusive<f32> = 30.0..=300.0;
+/// Tempo of a new preset, and of old ones without a tempo.
+pub const DEFAULT_TEMPO: f32 = 120.0;
 
 /// A block as the player wants it.
 #[derive(Clone, Debug)]
 pub struct Block {
     /// Identifies the block, also across undo and before the engine has it.
     pub id: BlockId,
+    /// The path it is directly in.
+    pub lane: Lane,
     /// What it does.
     pub effect: &'static Descriptor,
     /// Parameter values, in descriptor order.
     pub values: Vec<f32>,
+    /// Note lengths of parameters that follow the tempo, in descriptor order.
+    pub notes: Vec<Option<Note>>,
     /// Whether it is switched off.
     pub bypassed: bool,
     /// The capture or impulse response it uses.
@@ -52,16 +69,32 @@ impl Block {
     fn new(id: BlockId, effect: &'static Descriptor) -> Self {
         Self {
             id,
+            lane: Lane::Main,
             effect,
+            notes: vec![None; effect.params.len()],
             values: effect.params.iter().map(|spec| spec.default).collect(),
             bypassed: false,
             file: None,
         }
     }
 
+    /// Works out the values that follow the tempo.
+    fn retune(&mut self, tempo: f32) {
+        for ((value, note), spec) in (self.values.iter_mut())
+            .zip(&self.notes)
+            .zip(self.effect.params)
+        {
+            if let Some(note) = note {
+                *value = notes::sync(spec, *note, tempo).value;
+            }
+        }
+    }
+
+    /// Whether it is the same apart from its identity and place.
     fn sounds_like(&self, other: &Self) -> bool {
         self.effect.id == other.effect.id
             && self.values == other.values
+            && self.notes == other.notes
             && self.bypassed == other.bypassed
             && self.file == other.file
     }
@@ -69,40 +102,71 @@ impl Block {
 
 impl PartialEq for Block {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.sounds_like(other)
+        self.id == other.id && self.lane == other.lane && self.sounds_like(other)
     }
 }
 
-/// Mints identifiers. They can only come from an engine, and the playing
-/// engine hands them out too late: a busy engine would leave a new block without
-/// one, and undoing a removal would change it.
-struct Ids {
-    controller: Controller,
-    processor: Processor,
+impl Routed for Block {
+    fn id(&self) -> BlockId {
+        self.id
+    }
+
+    fn lane(&self) -> Lane {
+        self.lane
+    }
+
+    fn is_split(&self) -> bool {
+        self.effect.id == SPLIT.id
+    }
 }
 
-impl Ids {
-    fn next(&mut self) -> Result<BlockId, Error> {
-        let effect = tonebench_dsp::effects()
-            .next()
-            .map_or("", |effect| effect.id);
-        let id = self.controller.insert(effect, 0)?;
-        self.controller.remove(id)?;
-        self.processor.settle();
-        Ok(id)
+/// Everything that undo restores and presets save.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    /// The chain, from input to output. A split is followed by its lane A and
+    /// then its lane B.
+    chain: Vec<Block>,
+    tempo: f32,
+}
+
+impl Snapshot {
+    /// Whether it is the same music, even if blocks were removed and added
+    /// again in the meantime.
+    fn sounds_like(&self, other: &Self) -> bool {
+        let lane = |chain: &[Block], lane| match lane {
+            Lane::Main => None,
+            Lane::Branch(split, side) => Some((lanes::find(chain, split), side)),
+        };
+        self.tempo == other.tempo
+            && self.chain.len() == other.chain.len()
+            && (self.chain.iter().zip(&other.chain)).all(|(a, b)| {
+                a.sounds_like(b) && lane(&self.chain, a.lane) == lane(&other.chain, b.lane)
+            })
+    }
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            chain: Vec::new(),
+            tempo: DEFAULT_TEMPO,
+        }
     }
 }
 
 /// An editable chain connected to an engine.
 pub struct Session {
     controller: Controller,
-    ids: Ids,
-    chain: Vec<Block>,
-    /// The chain at the end of the last undo step.
-    committed: Vec<Block>,
-    saved: Vec<Block>,
-    undo: Vec<Vec<Block>>,
-    redo: Vec<Vec<Block>>,
+    /// How many identifiers have been given out. The engine's own come too
+    /// late: a busy engine would leave a new block without one, and undoing a
+    /// removal would change it.
+    ids: u32,
+    now: Snapshot,
+    /// How things were at the end of the last undo step.
+    committed: Snapshot,
+    saved: Snapshot,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
     /// The engine's identifiers by ours.
     links: HashMap<BlockId, BlockId>,
     choices: u64,
@@ -137,16 +201,12 @@ impl Session {
     /// Starts with an empty chain.
     #[must_use]
     pub fn new(controller: Controller) -> Self {
-        let (ids, processor) = engine(48_000.0, 1);
         Self {
             controller,
-            ids: Ids {
-                controller: ids,
-                processor,
-            },
-            chain: Vec::new(),
-            committed: Vec::new(),
-            saved: Vec::new(),
+            ids: 0,
+            now: Snapshot::default(),
+            committed: Snapshot::default(),
+            saved: Snapshot::default(),
             undo: Vec::new(),
             redo: Vec::new(),
             links: HashMap::new(),
@@ -180,86 +240,278 @@ impl Session {
         self.controller.take_levels()
     }
 
-    /// The chain, from input to output.
+    /// The chain, from input to output. A split is followed by its lane A and
+    /// then its lane B.
     #[must_use]
     pub fn chain(&self) -> &[Block] {
-        &self.chain
+        &self.now.chain
+    }
+
+    /// The chain and tempo as they are now.
+    #[must_use]
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.now
     }
 
     /// Finds a block.
     #[must_use]
     pub fn block(&self, id: BlockId) -> Option<&Block> {
-        self.chain.iter().find(|block| block.id == id)
+        self.chain().iter().find(|block| block.id == id)
     }
 
-    /// Position of a block in the chain.
+    fn block_mut(&mut self, id: BlockId) -> Option<&mut Block> {
+        self.now.chain.iter_mut().find(|block| block.id == id)
+    }
+
+    /// Position of a block in the list returned by [`Self::chain`].
     #[must_use]
     pub fn index(&self, id: BlockId) -> Option<usize> {
-        self.chain.iter().position(|block| block.id == id)
+        lanes::find(self.chain(), id)
     }
 
     /// Whether another block fits.
     #[must_use]
     pub fn has_room(&self) -> bool {
-        self.chain.len() < MAX_BLOCKS
+        self.has_room_for(1)
+    }
+
+    /// Whether this many more blocks fit.
+    #[must_use]
+    pub fn has_room_for(&self, count: usize) -> bool {
+        self.chain().len() + count <= MAX_BLOCKS
     }
 
     /// Reserves an identifier for a block that is about to be inserted.
-    pub fn new_id(&mut self) -> Result<BlockId, Error> {
-        self.ids.next()
+    pub fn new_id(&mut self) -> BlockId {
+        self.ids += 1;
+        BlockId::new(self.ids)
     }
 
-    /// Adds a block at `index`, or at the end if `index` is past it.
+    /// Adds a block. An index past the end of its lane means the end.
     pub fn insert(
         &mut self,
         id: BlockId,
         effect: &'static Descriptor,
-        index: usize,
+        to: impl Into<Place>,
     ) -> Result<(), Error> {
         if !self.has_room() {
             return Err(Error::ChainFull);
         }
-        let index = index.min(self.chain.len());
-        self.chain.insert(index, Block::new(id, effect));
+        let to = to.into();
+        let index = lanes::position(self.chain(), to).ok_or(Error::UnknownBlock)?;
+        let mut block = Block::new(id, effect);
+        block.lane = to.lane;
+        self.now.chain.insert(index, block);
         Ok(())
     }
 
-    /// Removes a block.
+    /// Removes a block. What is in the lanes of a split stays, in series.
     pub fn remove(&mut self, id: BlockId) {
-        self.chain.retain(|block| block.id != id);
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let lane = self.now.chain.remove(index).lane;
+        for block in &mut self.now.chain {
+            if matches!(block.lane, Lane::Branch(split, _) if split == id) {
+                block.lane = lane;
+            }
+        }
     }
 
-    /// Moves a block so that it ends up at `index`.
-    pub fn move_to(&mut self, id: BlockId, index: usize) {
-        if let Some(from) = self.index(id) {
-            let block = self.chain.remove(from);
-            self.chain.insert(index.min(self.chain.len()), block);
+    /// Moves a block, with everything in its lanes, so that it ends up at `to`.
+    /// Does nothing if that is inside itself or does not exist.
+    pub fn move_to(&mut self, id: BlockId, to: impl Into<Place>) {
+        let to = to.into();
+        let Some(from) = self.index(id) else {
+            return;
+        };
+        let span = lanes::span(self.chain(), from);
+        let mut rest = self.now.chain.clone();
+        let mut moved: Vec<_> = rest.drain(span).collect();
+        let Some(index) = lanes::position(&rest, to) else {
+            return;
+        };
+        moved[0].lane = to.lane;
+        rest.splice(index..index, moved);
+        self.now.chain = rest;
+    }
+
+    /// Adds a copy of a block, with everything in its lanes, after it. Returns
+    /// the copy.
+    pub fn duplicate(&mut self, id: BlockId) -> Result<BlockId, Error> {
+        let index = self.index(id).ok_or(Error::UnknownBlock)?;
+        let span = lanes::span(self.chain(), index);
+        if !self.has_room_for(span.len()) {
+            return Err(Error::ChainFull);
+        }
+        let mut copies = self.chain()[span.clone()].to_vec();
+        let names: HashMap<_, _> = (copies.iter())
+            .map(|block| (block.id, self.new_id()))
+            .collect();
+        for copy in &mut copies {
+            copy.id = names[&copy.id];
+            if let Lane::Branch(split, _) = &mut copy.lane
+                && let Some(name) = names.get(split)
+            {
+                *split = *name;
+            }
+        }
+        self.now.chain.splice(span.end..span.end, copies);
+        Ok(names[&id])
+    }
+
+    /// Adds gear that plays alongside a block. That puts the block, with
+    /// everything in its lanes, into lane A of a new split and the new one into
+    /// lane B, unless the block already has an empty lane next to it. With
+    /// `spread`, the lanes are panned left and right.
+    pub fn insert_beside(
+        &mut self,
+        id: BlockId,
+        effect: &'static Descriptor,
+        spread: bool,
+    ) -> Result<BlockId, Error> {
+        let place = lanes::place(self.chain(), id).ok_or(Error::UnknownBlock)?;
+        let count = |lane| lanes::children(self.chain(), lane).count();
+        let waiting = match place.lane {
+            Lane::Branch(split, side) => {
+                let free = Lane::Branch(split, lanes::other(side));
+                (count(place.lane) == 1 && count(free) == 0).then_some((split, free))
+            }
+            Lane::Main => None,
+        };
+        if !self.has_room_for(if waiting.is_some() { 1 } else { 2 }) {
+            return Err(Error::ChainFull);
+        }
+        let (split, lane) = match waiting {
+            Some(waiting) => waiting,
+            None => {
+                let split = self.new_id();
+                self.insert(split, &SPLIT, place)?;
+                let lane = Lane::Branch(split, Side::A);
+                self.move_to(id, Place { lane, index: 0 });
+                (split, Lane::Branch(split, Side::B))
+            }
+        };
+        if spread {
+            self.set_spread(split, true);
+        }
+        let new = self.new_id();
+        self.insert(new, effect, Place { lane, index: 0 })?;
+        Ok(new)
+    }
+
+    /// Exchanges the lanes of a split. Levels and panning go with the gear, so
+    /// that it sounds the same.
+    pub fn swap_lanes(&mut self, id: BlockId) {
+        let Some(at) = self.index(id).filter(|at| self.chain()[*at].is_split()) else {
+            return;
+        };
+        let span = lanes::span(self.chain(), at);
+        let first_b = lanes::children(self.chain(), Lane::Branch(id, Side::B)).next();
+        let first_b = first_b.unwrap_or(span.end);
+        self.now.chain[at + 1..span.end].rotate_left(first_b - at - 1);
+        for block in &mut self.now.chain[span] {
+            if let Lane::Branch(split, side) = &mut block.lane
+                && *split == id
+            {
+                *side = lanes::other(*side);
+            }
+        }
+        for [a, b] in [["level_a", "level_b"], ["pan_a", "pan_b"]] {
+            if let (Some(a), Some(b)) = (split_param(a), split_param(b)) {
+                self.now.chain[at].values.swap(a, b);
+            }
+        }
+    }
+
+    /// Whether the lanes of a split are panned to opposite sides.
+    #[must_use]
+    pub fn is_spread(&self, id: BlockId) -> bool {
+        let split = self.block(id).filter(|block| block.is_split());
+        let pan = |param| Some(split?.values[split_param(param)?]);
+        matches!((pan("pan_a"), pan("pan_b")), (Some(a), Some(b)) if a * b < 0.0)
+    }
+
+    /// Pans the lanes of a split fully left and right, or both to the middle.
+    pub fn set_spread(&mut self, id: BlockId, spread: bool) {
+        for (param, side) in [("pan_a", -100.0), ("pan_b", 100.0)] {
+            if let Some(param) = split_param(param) {
+                self.set_value(id, param, if spread { side } else { 0.0 });
+            }
         }
     }
 
     /// Exchanges a block's effect, keeping its bypass state and the values of
-    /// parameters both effects have, like [`Controller::replace`].
+    /// parameters both effects have, like [`Controller::replace`]. A split can
+    /// not be exchanged, because its lanes hold gear.
     pub fn replace(&mut self, id: BlockId, effect: &'static Descriptor) {
-        let Some(block) = self.chain.iter_mut().find(|block| block.id == id) else {
+        let tempo = self.now.tempo;
+        let Some(block) = self.block_mut(id) else {
             return;
         };
-        if block.effect.id == effect.id {
+        if block.effect.id == effect.id || block.is_split() || effect.id == SPLIT.id {
             return;
         }
         let mut new = Block::new(id, effect);
+        new.lane = block.lane;
         new.bypassed = block.bypassed;
-        for (value, spec) in new.values.iter_mut().zip(effect.params) {
+        for (index, spec) in effect.params.iter().enumerate() {
             let old = block.effect.params.iter().position(|p| p.id == spec.id);
             if let Some(old) = old {
-                *value = spec.clamp(block.values[old]);
+                new.values[index] = spec.clamp(block.values[old]);
+                new.notes[index] = block.notes[old].filter(|_| notes::can_follow(spec));
             }
         }
+        new.retune(tempo);
         *block = new;
+    }
+
+    /// Beats per minute.
+    #[must_use]
+    pub fn tempo(&self) -> f32 {
+        self.now.tempo
+    }
+
+    /// Sets the tempo, limited to [`TEMPOS`], and everything that follows it.
+    pub fn set_tempo(&mut self, tempo: f32) {
+        let tempo = sane_tempo(tempo);
+        if tempo != self.now.tempo {
+            self.now.tempo = tempo;
+            for block in &mut self.now.chain {
+                block.retune(tempo);
+            }
+        }
+    }
+
+    /// Whether anything follows the tempo.
+    #[must_use]
+    pub fn uses_tempo(&self) -> bool {
+        (self.chain().iter()).any(|block| block.notes.iter().any(Option::is_some))
+    }
+
+    /// The note length a parameter follows, and what became of it.
+    #[must_use]
+    pub fn note(&self, id: BlockId, param: usize) -> Option<(Note, Synced)> {
+        let block = self.block(id)?;
+        let note = (*block.notes.get(param)?)?;
+        let synced = notes::sync(&block.effect.params[param], note, self.now.tempo);
+        Some((note, synced))
+    }
+
+    /// Makes a parameter follow the tempo, or stay where it is.
+    pub fn set_note(&mut self, id: BlockId, param: usize, note: Option<Note>) {
+        let tempo = self.now.tempo;
+        if let Some(block) = self.block_mut(id)
+            && (block.effect.params.get(param)).is_some_and(notes::can_follow)
+        {
+            block.notes[param] = note;
+            block.retune(tempo);
+        }
     }
 
     /// Switches a block off or on.
     pub fn set_bypassed(&mut self, id: BlockId, bypassed: bool) {
-        if let Some(block) = self.chain.iter_mut().find(|block| block.id == id) {
+        if let Some(block) = self.block_mut(id) {
             block.bypassed = bypassed;
         }
     }
@@ -267,7 +519,7 @@ impl Session {
     /// Chooses the file of a block that needs one.
     pub fn set_file(&mut self, id: BlockId, path: &Path) {
         let file = self.choose(path.to_owned());
-        if let Some(block) = self.chain.iter_mut().find(|block| block.id == id)
+        if let Some(block) = self.block_mut(id)
             && effects::file_need(block.effect).is_some()
         {
             block.file = Some(file);
@@ -300,23 +552,37 @@ impl Session {
         Some(status)
     }
 
-    /// Sets a parameter, clamped to its range.
+    /// Sets a parameter, clamped to its range. It no longer follows the tempo.
     pub fn set_value(&mut self, id: BlockId, param: usize, value: f32) {
-        if let Some(block) = self.chain.iter_mut().find(|block| block.id == id)
+        if let Some(block) = self.block_mut(id)
             && let Some(spec) = block.effect.params.get(param)
         {
             block.values[param] = spec.clamp(value);
+            block.notes[param] = None;
         }
     }
 
-    /// Sets a parameter from knob travel.
+    /// Sets a parameter from knob travel. One that follows the tempo goes to
+    /// the nearest note length.
     pub fn set_travel(&mut self, id: BlockId, param: usize, travel: f32) {
-        let Some(spec) = self.block(id).and_then(|b| b.effect.params.get(param)) else {
+        let Some(block) = self.block(id) else {
             return;
         };
-        let before = self
-            .committed
-            .iter()
+        let Some(spec) = block.effect.params.get(param) else {
+            return;
+        };
+        if block.notes[param].is_some() {
+            let note = notes::nearest(spec, spec.from_travel(travel), self.now.tempo);
+            if note.is_some() {
+                self.set_note(id, param, note);
+            }
+            return;
+        }
+        if value::is_switch(spec) {
+            self.set_value(id, param, travel.round());
+            return;
+        }
+        let before = (self.committed.chain.iter())
             .find(|block| block.id == id && block.effect.params.len() > param)
             .map(|block| block.values[param]);
         let value = [before, Some(spec.default)]
@@ -327,12 +593,49 @@ impl Session {
         self.set_value(id, param, value);
     }
 
+    /// Turns a control by some travel, or to the next note length or position
+    /// if it has steps.
+    pub fn turn(&mut self, id: BlockId, param: usize, by: f32) {
+        let Some(block) = self.block(id) else {
+            return;
+        };
+        let (Some(spec), up) = (block.effect.params.get(param), by > 0.0) else {
+            return;
+        };
+        if let Some(note) = block.notes[param] {
+            let note = notes::next(spec, note, self.now.tempo, up);
+            self.set_note(id, param, Some(note));
+        } else if value::is_switch(spec) {
+            self.set_value(id, param, f32::from(up));
+        } else {
+            let travel = spec.to_travel(block.values[param]) + by;
+            self.set_travel(id, param, travel.clamp(0.0, 1.0));
+        }
+    }
+
+    /// Puts a control back to its default, which is a note length if it follows
+    /// the tempo.
+    pub fn reset(&mut self, id: BlockId, param: usize) {
+        let Some(block) = self.block(id) else {
+            return;
+        };
+        let Some(spec) = block.effect.params.get(param) else {
+            return;
+        };
+        if block.notes[param].is_some() {
+            let note = notes::first_choice(block.effect, spec, spec.default, self.now.tempo);
+            self.set_note(id, param, Some(note));
+        } else {
+            self.set_value(id, param, spec.default);
+        }
+    }
+
     /// Makes everything since the last call one undo step.
     pub fn commit(&mut self) {
-        if self.chain == self.committed {
+        if self.now == self.committed {
             return;
         }
-        let before = std::mem::replace(&mut self.committed, self.chain.clone());
+        let before = std::mem::replace(&mut self.committed, self.now.clone());
         self.undo.push(before);
         if self.undo.len() > HISTORY {
             self.undo.remove(0);
@@ -343,21 +646,21 @@ impl Session {
     /// Whether there is something to undo.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty() || self.chain != self.committed
+        !self.undo.is_empty() || self.now != self.committed
     }
 
     /// Whether there is something to redo.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty() && self.chain == self.committed
+        !self.redo.is_empty() && self.now == self.committed
     }
 
     /// Goes back one step.
     pub fn undo(&mut self) {
         self.commit();
         if let Some(previous) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.chain, previous));
-            self.committed.clone_from(&self.chain);
+            self.redo.push(std::mem::replace(&mut self.now, previous));
+            self.committed.clone_from(&self.now);
         }
     }
 
@@ -365,84 +668,132 @@ impl Session {
     pub fn redo(&mut self) {
         self.commit();
         if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.chain, next));
-            self.committed.clone_from(&self.chain);
+            self.undo.push(std::mem::replace(&mut self.now, next));
+            self.committed.clone_from(&self.now);
         }
     }
 
     /// Replaces the chain with a preset and starts a new history. Nothing
     /// changes on error.
     pub fn load(&mut self, preset: &Preset) -> Result<(), Error> {
-        if preset.blocks.len() > MAX_BLOCKS {
-            return Err(Error::ChainFull);
-        }
-        let mut chain = Vec::with_capacity(preset.blocks.len());
-        for source in &preset.blocks {
-            let effect = effects::find(&source.effect)
-                .ok_or_else(|| Error::UnknownEffect(source.effect.clone()))?;
-            let mut block = Block::new(self.ids.next()?, effect);
-            block.bypassed = source.bypassed;
-            for (param, value) in &source.params {
-                let index = effect
-                    .params
-                    .iter()
-                    .position(|spec| spec.id == param)
-                    .ok_or_else(|| Error::UnknownParam {
-                        effect: effect.id,
-                        param: param.clone(),
-                    })?;
-                block.values[index] = effect.params[index].clamp(*value);
-            }
-            if let Some(file) = &source.file {
-                if effects::file_need(effect).is_none() {
-                    return Err(Error::NoFile(effect.id));
-                }
-                let chosen = self.choose(file.path.clone());
-                if let Some(hash) = &file.sha256 {
-                    self.hashes.insert(chosen.choice, hash.clone());
-                }
-                block.file = Some(chosen);
-            }
-            chain.push(block);
-        }
-        self.chain = chain;
-        self.committed.clone_from(&self.chain);
-        self.saved.clone_from(&self.chain);
+        let mut chain = Vec::new();
+        let tempo = preset.tempo.map_or(DEFAULT_TEMPO, sane_tempo);
+        self.read_lane(&preset.blocks, Lane::Main, tempo, &mut chain)?;
+        self.now = Snapshot { chain, tempo };
+        self.committed.clone_from(&self.now);
+        self.saved.clone_from(&self.now);
         self.undo.clear();
         self.redo.clear();
         self.reload = true;
         Ok(())
     }
 
-    /// Captures the chain as a preset.
-    #[must_use]
-    pub fn preset(&self, name: &str) -> Preset {
-        let blocks = self.chain.iter().map(|block| PresetBlock {
-            effect: block.effect.id.to_owned(),
-            bypassed: block.bypassed,
-            file: block.file.as_ref().map(|file| PresetFile {
-                path: file.path.clone(),
-                sha256: self.hashes.get(&file.choice).cloned(),
-            }),
-            params: (block.effect.params.iter().zip(&block.values))
-                .map(|(spec, value)| (spec.id.to_owned(), *value))
-                .collect(),
-            ..PresetBlock::default()
-        });
-        Preset::new(name, blocks.collect())
+    fn read_lane(
+        &mut self,
+        sources: &[PresetBlock],
+        lane: Lane,
+        tempo: f32,
+        chain: &mut Vec<Block>,
+    ) -> Result<(), Error> {
+        for source in sources {
+            if chain.len() == MAX_BLOCKS {
+                return Err(Error::ChainFull);
+            }
+            let mut block = self.read_block(source)?;
+            block.lane = lane;
+            block.retune(tempo);
+            let id = block.id;
+            if !block.is_split() && !(source.a.is_empty() && source.b.is_empty()) {
+                return Err(invalid(format!("`{}` has no lanes", source.effect)));
+            }
+            chain.push(block);
+            self.read_lane(&source.a, Lane::Branch(id, Side::A), tempo, chain)?;
+            self.read_lane(&source.b, Lane::Branch(id, Side::B), tempo, chain)?;
+        }
+        Ok(())
     }
 
-    /// Whether the chain differs from what was last saved or loaded.
+    fn read_block(&mut self, source: &PresetBlock) -> Result<Block, Error> {
+        let effect = effects::find(&source.effect)
+            .ok_or_else(|| Error::UnknownEffect(source.effect.clone()))?;
+        let mut block = Block::new(self.new_id(), effect);
+        block.bypassed = source.bypassed;
+        let find = |param: &String| {
+            let index = effect.params.iter().position(|spec| spec.id == param);
+            index.ok_or_else(|| Error::UnknownParam {
+                effect: effect.id,
+                param: param.clone(),
+            })
+        };
+        for (param, value) in &source.params {
+            let index = find(param)?;
+            block.values[index] = effect.params[index].clamp(*value);
+        }
+        for (param, note) in &source.notes {
+            let index = find(param)?;
+            if !notes::can_follow(&effect.params[index]) {
+                return Err(invalid(format!("`{param}` cannot follow the tempo")));
+            }
+            let note = note
+                .parse()
+                .map_err(|error| invalid(format!("`{note}` is {error}")))?;
+            block.notes[index] = Some(note);
+        }
+        if let Some(file) = &source.file {
+            if effects::file_need(effect).is_none() {
+                return Err(Error::NoFile(effect.id));
+            }
+            let chosen = self.choose(file.path.clone());
+            if let Some(hash) = &file.sha256 {
+                self.hashes.insert(chosen.choice, hash.clone());
+            }
+            block.file = Some(chosen);
+        }
+        Ok(block)
+    }
+
+    /// Captures the chain and tempo as a preset.
+    #[must_use]
+    pub fn preset(&self, name: &str) -> Preset {
+        let mut preset = Preset::new(name, self.write_lane(Lane::Main));
+        preset.tempo = Some(self.now.tempo);
+        preset
+    }
+
+    fn write_lane(&self, lane: Lane) -> Vec<PresetBlock> {
+        let blocks = self.chain().iter().filter(|block| block.lane == lane);
+        blocks
+            .map(|block| {
+                let params = || block.effect.params.iter().map(|spec| spec.id.to_owned());
+                let notes = params().zip(&block.notes);
+                PresetBlock {
+                    effect: block.effect.id.to_owned(),
+                    bypassed: block.bypassed,
+                    file: block.file.as_ref().map(|file| PresetFile {
+                        path: file.path.clone(),
+                        sha256: self.hashes.get(&file.choice).cloned(),
+                    }),
+                    params: params().zip(block.values.iter().copied()).collect(),
+                    notes: notes
+                        .filter_map(|(param, note)| Some((param, note.as_ref()?.to_string())))
+                        .collect::<BTreeMap<_, _>>(),
+                    a: self.write_lane(Lane::Branch(block.id, Side::A)),
+                    b: self.write_lane(Lane::Branch(block.id, Side::B)),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether anything differs from what was last saved or loaded.
     #[must_use]
     pub fn is_modified(&self) -> bool {
-        self.chain.len() != self.saved.len()
-            || !(self.chain.iter().zip(&self.saved)).all(|(a, b)| a.sounds_like(b))
+        !self.now.sounds_like(&self.saved)
     }
 
     /// Records what has been written to disk, which may be older than the
-    /// current chain.
-    pub fn mark_saved(&mut self, chain: Vec<Block>) {
-        self.saved = chain;
+    /// current state.
+    pub fn mark_saved(&mut self, saved: Snapshot) {
+        self.saved = saved;
     }
 
     /// Frees effects the engine has finished with and puts loaded files to
@@ -489,8 +840,23 @@ impl Session {
     /// Whether the engine holds the same chain.
     #[cfg(test)]
     pub fn is_synced(&self) -> bool {
-        self.controller.preset("") == self.preset("")
+        self.controller.preset("").blocks == self.engine_blocks()
             && self.gains == [self.controller.input_gain(), self.controller.output_gain()]
+    }
+
+    /// The chain as the engine should have it. It knows nothing about notes.
+    #[cfg(test)]
+    fn engine_blocks(&self) -> Vec<PresetBlock> {
+        let mut blocks = self.preset("").blocks;
+        fn strip(blocks: &mut [PresetBlock]) {
+            for block in blocks {
+                block.notes.clear();
+                strip(&mut block.a);
+                strip(&mut block.b);
+            }
+        }
+        strip(&mut blocks);
+        blocks
     }
 
     fn sent(&mut self, retired: bool) {
@@ -510,11 +876,11 @@ impl Session {
         }
         if self.reload {
             self.controller.load(&self.preset(""))?;
-            let ids = self.chain.iter().map(|block| block.id);
+            let ids = self.chain().iter().map(|block| block.id);
             self.links = ids
                 .zip(self.controller.blocks().iter().map(|block| block.id()))
                 .collect();
-            let files = self.chain.iter();
+            let files = self.chain().iter();
             self.loaded = files
                 .filter_map(|block| Some((block.id, block.file.as_ref()?.choice)))
                 .collect();
@@ -525,8 +891,8 @@ impl Session {
         }
         self.reconcile_removals()?;
         self.reconcile_order()?;
-        for index in 0..self.chain.len() {
-            let block = self.chain[index].clone();
+        for index in 0..self.chain().len() {
+            let block = self.chain()[index].clone();
             let id = self.links[&block.id];
             let find = |controller: &Controller| {
                 let mut blocks = controller.blocks().iter();
@@ -577,43 +943,38 @@ impl Session {
     }
 
     fn reconcile_removals(&mut self) -> Result<(), Error> {
-        let gone: Vec<_> = (self.links.iter())
-            .filter(|(ours, _)| self.chain.iter().all(|block| block.id != **ours))
-            .map(|(ours, engine)| (*ours, *engine))
-            .collect();
-        for (ours, engine) in gone {
+        let engine: Vec<_> = self.controller.blocks().iter().map(|b| b.id()).collect();
+        // The contents of a split go before the split, which would let them out.
+        for engine in engine.into_iter().rev() {
+            let ours = self.links.iter().find(|(_, linked)| **linked == engine);
+            let ours = ours.map(|(ours, _)| *ours);
+            if ours.is_some_and(|ours| self.index(ours).is_some()) {
+                continue;
+            }
             self.controller.remove(engine)?;
-            self.links.remove(&ours);
-            self.loaded.remove(&ours);
+            if let Some(ours) = ours {
+                self.links.remove(&ours);
+                self.loaded.remove(&ours);
+            }
             self.sent(true);
         }
         Ok(())
     }
 
-    /// Inserts missing blocks and orders the rest. After each round of the
-    /// loop, everything up to `index` is in place.
+    /// Inserts missing blocks and puts the rest in their places. After each
+    /// round of the loop, everything up to `index` is in place.
     fn reconcile_order(&mut self) -> Result<(), Error> {
-        for index in 0..self.chain.len() {
-            let block = &self.chain[index];
-            let Some(&wanted) = self.links.get(&block.id) else {
-                let id = self.controller.insert(block.effect.id, index)?;
-                self.links.insert(block.id, id);
-                self.sent(false);
-                continue;
-            };
+        for index in 0..self.chain().len() {
+            let link = |id| self.links.get(&id).copied();
             let engine = self.controller.blocks();
-            if engine[index].id() == wanted {
-                continue;
-            }
-            // Moving the block that is in the way is a single change when one
-            // block was dragged towards the end.
-            let in_the_way = engine[index].id();
-            let follows = engine.get(index + 1).is_some_and(|b| b.id() == wanted);
-            let target = (self.chain.iter())
-                .position(|block| self.links.get(&block.id) == Some(&in_the_way));
-            match target {
-                Some(target) if follows => self.controller.move_to(in_the_way, target)?,
-                _ => self.controller.move_to(wanted, index)?,
+            match lanes::fix(self.chain(), engine, index, link) {
+                None => continue,
+                Some(Fix::Insert(place)) => {
+                    let block = &self.now.chain[index];
+                    let id = self.controller.insert(block.effect.id, place)?;
+                    self.links.insert(block.id, id);
+                }
+                Some(Fix::Move(id, place)) => self.controller.move_to(id, place)?,
             }
             self.sent(false);
         }
@@ -621,290 +982,19 @@ impl Session {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn split_param(id: &str) -> Option<usize> {
+    SPLIT.params.iter().position(|spec| spec.id == id)
+}
 
-    fn session() -> (Session, Processor) {
-        let (controller, processor) = effects::engine(48_000.0, 64);
-        (Session::new(controller), processor)
+fn sane_tempo(tempo: f32) -> f32 {
+    if tempo.is_finite() {
+        // Finer than anyone can hear, and short to read and save.
+        ((tempo * 10.0).round() / 10.0).clamp(*TEMPOS.start(), *TEMPOS.end())
+    } else {
+        DEFAULT_TEMPO
     }
+}
 
-    fn add(session: &mut Session, effect: &str) -> BlockId {
-        let id = session.new_id().unwrap();
-        let effect = effects::find(effect).unwrap();
-        session.insert(id, effect, usize::MAX).unwrap();
-        id
-    }
-
-    fn ids(chain: &[Block]) -> Vec<BlockId> {
-        chain.iter().map(|block| block.id).collect()
-    }
-
-    /// What the engine plays, in the same form as a preset.
-    fn engine_preset(session: &Session) -> Preset {
-        session.controller.preset("x")
-    }
-
-    #[test]
-    fn busy_engine_catches_up_without_losing_anything() {
-        let (mut session, mut processor) = session();
-        let first = add(&mut session, "gain");
-        let second = add(&mut session, "eq");
-        let mut was_busy = false;
-        for i in 0..4000 {
-            session.set_value(first, 0, -(i as f32) / 100.0);
-            was_busy |= session.sync_engine().unwrap().busy;
-        }
-        assert!(was_busy, "the queue never filled up");
-        session.move_to(second, 0);
-        session.set_bypassed(second, true);
-        let third = add(&mut session, "gain");
-        session.set_value(third, 0, 3.0);
-        assert!(session.sync_engine().unwrap().busy);
-        assert_eq!(ids(session.chain()), [second, first, third]);
-        assert_ne!(engine_preset(&session), session.preset("x"));
-
-        processor.settle();
-        assert!(!session.sync_engine().unwrap().busy);
-        assert_eq!(engine_preset(&session), session.preset("x"));
-        assert_eq!(session.chain()[1].values[0], -39.99);
-        assert_eq!(session.sync_engine().unwrap(), Progress::default());
-    }
-
-    #[test]
-    fn engine_follows_arbitrary_edits() {
-        let (mut session, mut processor) = session();
-        let mut seed = 7_u32;
-        let mut random = move |below: usize| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as usize % below
-        };
-        for round in 0..3000 {
-            let len = session.chain().len();
-            let picked = (len > 0).then(|| session.chain()[random(len)].id);
-            match (random(9), picked) {
-                (0 | 1, _) if len < MAX_BLOCKS => {
-                    let id = session.new_id().unwrap();
-                    let effect = effects::find(["gain", "eq"][random(2)]).unwrap();
-                    session.insert(id, effect, random(len + 1)).unwrap();
-                }
-                (2, Some(id)) => session.remove(id),
-                (3, Some(id)) => session.move_to(id, random(len)),
-                (4, Some(id)) => {
-                    session.replace(id, effects::find(["gain", "eq"][random(2)]).unwrap());
-                }
-                (5, Some(id)) => session.set_travel(id, 0, random(100) as f32 / 99.0),
-                (6, Some(id)) => session.set_bypassed(id, random(2) == 0),
-                (7, _) => session.undo(),
-                (8, _) => session.redo(),
-                _ => {}
-            }
-            session.commit();
-            if random(3) == 0 {
-                session.sync_engine().unwrap();
-            }
-            if round % 5 == 0 {
-                processor.settle();
-                assert!(!session.sync_engine().unwrap().busy);
-                assert_eq!(engine_preset(&session), session.preset("x"));
-            }
-        }
-    }
-
-    #[test]
-    fn dragging_one_block_is_one_engine_change() {
-        for (from, to) in [(0, 3), (3, 0), (1, 2)] {
-            let (mut session, mut processor) = session();
-            for _ in 0..4 {
-                add(&mut session, "gain");
-            }
-            session.sync_engine().unwrap();
-            let id = session.chain()[from].id;
-            session.move_to(id, to);
-            // Leave room in the queue for exactly one command.
-            let engine_id = session.links[&id];
-            processor.settle();
-            let mut capacity = 0;
-            while session.controller.set_bypassed(engine_id, false).is_ok() {
-                capacity += 1;
-            }
-            processor.settle();
-            for _ in 1..capacity {
-                session.controller.set_bypassed(engine_id, false).unwrap();
-            }
-            assert!(!session.sync_engine().unwrap().busy, "{from} to {to}");
-            assert_eq!(engine_preset(&session), session.preset("x"));
-        }
-    }
-
-    #[test]
-    fn a_gesture_is_one_undo_step_and_undo_restores_removed_blocks() {
-        let (mut session, _processor) = session();
-        let id = add(&mut session, "eq");
-        session.commit();
-        for i in 0..50 {
-            session.set_travel(id, 1, i as f32 / 50.0);
-        }
-        session.commit();
-        session.commit();
-        let turned = session.chain().to_vec();
-        session.remove(id);
-        session.commit();
-
-        session.undo();
-        assert_eq!(session.chain(), turned);
-        session.undo();
-        assert_eq!(session.chain()[0].values[1], 120.0);
-        session.undo();
-        assert!(session.chain().is_empty() && !session.can_undo());
-        session.redo();
-        session.redo();
-        assert_eq!(session.chain(), turned);
-        session.set_bypassed(id, true);
-        session.commit();
-        assert!(!session.can_redo());
-    }
-
-    #[test]
-    fn undo_during_a_gesture_reverts_that_gesture() {
-        let (mut session, _processor) = session();
-        let id = add(&mut session, "gain");
-        session.commit();
-        session.set_travel(id, 0, 0.1);
-        assert!(session.can_undo());
-        session.undo();
-        assert_eq!(session.chain()[0].values, [0.0]);
-    }
-
-    #[test]
-    fn returning_a_knob_to_where_it_was_changes_nothing() {
-        let (mut session, _processor) = session();
-        let id = add(&mut session, "eq");
-        session.set_value(id, 1, 333.3);
-        session.commit();
-        session.mark_saved(session.chain().to_vec());
-        let spec = session.chain()[0].effect.params[1];
-        session.set_travel(id, 1, 0.9);
-        assert!(session.is_modified());
-        session.set_travel(id, 1, spec.to_travel(333.3));
-        assert!(!session.is_modified());
-        let steps = session.undo.len();
-        session.commit();
-        assert_eq!(session.undo.len(), steps);
-        session.set_travel(id, 1, spec.to_travel(spec.default));
-        assert_eq!(session.chain()[0].values[1], spec.default);
-    }
-
-    #[test]
-    fn another_engine_takes_over_the_chain_and_history() {
-        let (mut session, _processor) = session();
-        let id = add(&mut session, "eq");
-        session.commit();
-        session.set_value(id, 1, 200.0);
-        session.commit();
-        session.sync_engine().unwrap();
-
-        let (controller, _processor) = engine(96_000.0, 64);
-        session.connect(controller);
-        assert!(!session.sync_engine().unwrap().busy);
-        assert_eq!(engine_preset(&session), session.preset("x"));
-        session.undo();
-        assert!(!session.sync_engine().unwrap().busy);
-        assert_eq!(engine_preset(&session), session.preset("x"));
-        assert_eq!(session.block(id).unwrap().values[1], 120.0);
-    }
-
-    fn capture(name: &str) -> PathBuf {
-        let fixtures = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tonebench-captures/tests/fixtures"
-        );
-        Path::new(fixtures).join(name)
-    }
-
-    fn finish_loading(session: &mut Session, processor: &mut Processor) {
-        session.sync_engine().unwrap();
-        while session.collect() {
-            processor.settle();
-            std::thread::yield_now();
-        }
-        processor.settle();
-        assert!(!session.sync_engine().unwrap().busy);
-    }
-
-    #[test]
-    fn files_follow_undo_swaps_and_reloads() {
-        let (mut session, mut processor) = session();
-        let id = add(&mut session, "nam");
-        assert_eq!(session.file_status(id), None);
-        session.commit();
-        session.set_file(id, &capture("lstm.nam"));
-        session.commit();
-        assert_eq!(session.file_status(id), Some(FileStatus::Loading));
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(session.file_status(id), Some(FileStatus::Ready));
-        let complete = session.preset("x");
-        assert!(complete.blocks[0].file.as_ref().unwrap().sha256.is_some());
-
-        session.undo();
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(engine_preset(&session), session.preset("x"));
-        assert_eq!(session.preset("x").blocks[0].file, None);
-
-        session.redo();
-        session.replace(id, effects::find("cab").unwrap());
-        session.commit();
-        finish_loading(&mut session, &mut processor);
-        session.undo();
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(session.preset("x"), complete);
-        assert_eq!(engine_preset(&session), complete);
-
-        session.set_file(id, Path::new("/nowhere/lost.nam"));
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(session.file_status(id), Some(FileStatus::Missing));
-    }
-
-    #[test]
-    fn a_file_that_changed_is_noticed_even_after_removal_and_undo() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("amp.nam");
-        std::fs::copy(capture("lstm.nam"), &path).unwrap();
-        let (mut session, mut processor) = session();
-        let id = add(&mut session, "nam");
-        session.set_file(id, &path);
-        session.commit();
-        finish_loading(&mut session, &mut processor);
-
-        session.remove(id);
-        session.commit();
-        finish_loading(&mut session, &mut processor);
-        std::fs::copy(capture("wavenet.nam"), &path).unwrap();
-        session.undo();
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(session.file_status(id), Some(FileStatus::Changed));
-        // Choosing it again accepts it.
-        session.set_file(id, &path);
-        finish_loading(&mut session, &mut processor);
-        assert_eq!(session.file_status(id), Some(FileStatus::Ready));
-    }
-
-    #[test]
-    fn a_bad_preset_leaves_the_chain_alone() {
-        let (mut session, _processor) = session();
-        add(&mut session, "gain");
-        let before = session.chain().to_vec();
-        for (effect, param) in [("nope", "gain"), ("gain", "nope")] {
-            let block = PresetBlock {
-                effect: effect.to_owned(),
-                bypassed: false,
-                file: None,
-                params: [(param.to_owned(), 0.0)].into(),
-                ..PresetBlock::default()
-            };
-            assert!(session.load(&Preset::new("bad", vec![block])).is_err());
-            assert_eq!(session.chain(), before);
-        }
-    }
+fn invalid(problem: String) -> Error {
+    PresetError::from(toml::de::Error::custom(problem)).into()
 }

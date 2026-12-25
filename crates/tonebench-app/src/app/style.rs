@@ -162,6 +162,18 @@ pub enum Icon {
     Search,
     /// Close.
     Close,
+    /// Another copy.
+    Copy,
+    /// Gear next to other gear.
+    Parallel,
+    /// A path that divides.
+    Split,
+    /// Exchange two lanes.
+    SwapLanes,
+    /// Pan apart.
+    Spread,
+    /// Pan to the middle.
+    Gather,
 }
 
 /// Paints an icon in the middle of `rect`.
@@ -255,6 +267,48 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
         Icon::Search => {
             painter.circle_stroke(at(10.5, 10.5), 6.5 * SIZE / 24.0, stroke);
             line(&[(15.3, 15.3), (20.5, 20.5)]);
+        }
+        Icon::Copy => {
+            outline(&[(9.0, 8.0), (20.0, 8.0), (20.0, 21.0), (9.0, 21.0)]);
+            line(&[
+                (5.5, 16.0),
+                (4.0, 16.0),
+                (4.0, 3.0),
+                (15.0, 3.0),
+                (15.0, 4.5),
+            ]);
+        }
+        Icon::Parallel => {
+            outline(&[(8.0, 3.0), (16.0, 3.0), (16.0, 9.5), (8.0, 9.5)]);
+            line(&[(8.0, 6.2), (3.0, 6.2), (3.0, 17.8), (7.0, 17.8)]);
+            line(&[(16.0, 6.2), (21.0, 6.2), (21.0, 17.8), (17.0, 17.8)]);
+            line(&[(12.0, 14.3), (12.0, 21.3)]);
+            line(&[(8.5, 17.8), (15.5, 17.8)]);
+        }
+        Icon::Split => {
+            line(&[(2.5, 12.0), (8.0, 12.0), (13.0, 6.0), (21.0, 6.0)]);
+            line(&[(8.0, 12.0), (13.0, 18.0), (21.0, 18.0)]);
+            line(&[(18.0, 3.0), (21.0, 6.0), (18.0, 9.0)]);
+            line(&[(18.0, 15.0), (21.0, 18.0), (18.0, 21.0)]);
+        }
+        Icon::SwapLanes => {
+            line(&[(8.0, 4.0), (8.0, 20.0)]);
+            line(&[(4.0, 8.0), (8.0, 4.0), (12.0, 8.0)]);
+            line(&[(16.0, 4.0), (16.0, 20.0)]);
+            line(&[(12.0, 16.0), (16.0, 20.0), (20.0, 16.0)]);
+        }
+        Icon::Spread | Icon::Gather => {
+            line(&[(12.0, 5.0), (12.0, 19.0)]);
+            for side in [-1.0, 1.0] {
+                let at = |x: f32, y: f32| (12.0 + side * x, y);
+                let (tip, back) = if icon == Icon::Spread {
+                    (10.0, 6.5)
+                } else {
+                    (3.0, 6.5)
+                };
+                line(&[at(3.0, 12.0), at(10.0, 12.0)]);
+                line(&[at(back, 8.5), at(tip, 12.0), at(back, 15.5)]);
+            }
         }
         Icon::Close => {
             line(&[(6.0, 6.0), (18.0, 18.0)]);
