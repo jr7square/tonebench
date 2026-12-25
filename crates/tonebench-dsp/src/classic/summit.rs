@@ -31,7 +31,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("tone", "Tone", 5.0),
-    knob("level", "Level", 5.0),
+    knob("level", "Level", 3.25),
     knob("dist", "Dist", 5.0),
 ];
 

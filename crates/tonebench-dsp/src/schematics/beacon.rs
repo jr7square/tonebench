@@ -42,7 +42,7 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
         parts: booster,
         output: 7,
     }],
-    gain: 1.528,
+    gain: 0.859,
 };
 
 fn booster(knobs: &[f64], parts: &mut Vec<Part>) {

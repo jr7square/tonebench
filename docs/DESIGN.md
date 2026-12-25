@@ -77,9 +77,27 @@ Pedals that follow well-known ones are made in one of two ways.
 
 Each cites the published schematic or analysis it follows and says what it leaves
 out or assumes. `circuit.rs` is a separate, slow simulator that tests compare the
-circuits with. None has been compared with a real pedal. Names and looks are ours. The description names the pedal that one was
-inspired by, which says where the circuit comes from and nothing more: Tonebench is
+circuits with. Three were compared with recordings of the real pedals, and the spring
+reverb with one of a real tank (see below). Names and looks are ours. The description
+names the pedal that one was inspired by, which says where the circuit comes from and nothing more: Tonebench is
 not affiliated with or endorsed by any maker.
+
+### Compared with real gear
+
+Clean notes and the same notes through real pedals come from EGFxSet
+(zenodo.org/records/7044411), notes through a real spring tank and a real plate from
+zenodo.org/records/3746119, both CC BY 4.0. They are not part of this repository. With
+the knobs where they were in the recordings and the best input level, the spectrum of
+the notes in half-octave steps from 140 Hz to 3 kHz differs by (root mean square):
+
+| Ours | Real | Difference |
+|---|---|---|
+| Emerald | Ibanez Tube Screamer Mini | 0.5 dB |
+| Meridian | Boss BD-2 | 0.9 dB |
+| Monolith | Pro Co RAT2 | 1.3 dB |
+
+Default volumes are set so that a guitar with peaks between -9 and -16 dB is about as
+loud with a pedal as without (`measure::boost`).
 
 ## Tempo and tuner
 
@@ -124,6 +142,9 @@ The interface is a main feature, not a skin over the engine.
 - A NAM block looks like the kind of amp that was captured: its covering, cloth,
   panel and knobs (`gear/amps`). What the file says about itself tells which, then
   its name and folder. If nothing does, it is a head with glowing tubes.
+- Its knobs are those of an amp: gain, bass, mid, treble and volume. The tone controls
+  follow the capture, which has the amp's own ones baked in, and leave its sound
+  alone while they point straight up. Gain is how hard the capture is driven.
 
 ### Artwork
 

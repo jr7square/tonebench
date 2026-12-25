@@ -41,7 +41,7 @@ use crate::oversample::{Frame, Oversampler};
 use crate::wide::Wide;
 use crate::{Descriptor, Effect, Kind, ParamSpec};
 
-static PARAMS: [ParamSpec; 2] = [knob("fuzz", "Fuzz", 7.0), knob("volume", "Volume", 7.0)];
+static PARAMS: [ParamSpec; 2] = [knob("fuzz", "Fuzz", 7.0), knob("volume", "Volume", 5.75)];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "honeycomb",
@@ -439,7 +439,7 @@ mod tests {
     use super::super::testing::{Comparison, print_cost};
     use super::*;
     use crate::circuit::{Circuit, Node, Part};
-    use crate::measure::{alias_level, chord, db, effect, loudness, run, sine, tone_level};
+    use crate::measure::{NORMAL, alias_level, boost, db, effect, run, sine, tone_level};
 
     const RATE: f32 = 48_000.0;
     /// Both bases and collectors, the second emitter, and the output.
@@ -638,11 +638,8 @@ mod tests {
 
     #[test]
     fn defaults_keep_the_loudness() {
-        let input = chord(0.3, RATE);
-        let output = run(&mut *effect("honeycomb", RATE, &[]), &input);
-        let change = loudness(&output, RATE) - loudness(&input, RATE);
-        println!("{change} dB");
-        assert!(change.abs() < 1.0, "{change} dB");
+        let change = boost("honeycomb", &[]);
+        assert!(NORMAL.contains(&change), "{change} dB");
     }
 
     #[test]

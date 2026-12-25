@@ -4,7 +4,9 @@ use std::f64::consts::TAU;
 
 use crate::circuit::{Circuit, Node, Part};
 use crate::drive::VOLTS;
-use crate::measure::{alias_level, chord, db, effect, loudness, roughness_while_moving, run, sine};
+use crate::measure::{
+    NORMAL, alias_level, boost, chord, db, effect, loudness, roughness_while_moving, run, sine,
+};
 
 const RATE: f32 = 48_000.0;
 /// Simulation steps per sample.
@@ -207,11 +209,9 @@ fn aliases_are_60_db_below_the_note() {
 /// The default settings are about as loud as the bypassed signal.
 #[test]
 fn defaults_are_at_unity_loudness() {
-    let input = chord(0.3, RATE);
-    let dry = loudness(&input, RATE);
     for (id, _) in LOUDEST {
-        let change = loudness(&run(&mut *effect(id, RATE, &[]), &input), RATE) - dry;
-        assert!(change.abs() < 0.5, "{id}: {change} dB");
+        let change = boost(id, &[]);
+        assert!(NORMAL.contains(&change), "{id}: {change} dB");
     }
 }
 

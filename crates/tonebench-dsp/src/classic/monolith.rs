@@ -28,7 +28,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 3] = [
     knob("distortion", "Distortion", 5.0),
     knob("filter", "Filter", 4.0),
-    knob("volume", "Volume", 6.0),
+    knob("volume", "Volume", 4.75),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

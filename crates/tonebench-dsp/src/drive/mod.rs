@@ -103,11 +103,11 @@ mod tests {
     #[test]
     fn loudness_stays_put_over_the_drive_range() {
         let input = chord(0.3, RATE);
-        let dry = loudness(&input, RATE);
         for (id, drive) in DRIVES {
+            let default = loudness(&run(&mut *effect(id, RATE, &[]), &input), RATE);
             for setting in [0.0, 1.0, 3.0, 5.0, 7.0, 10.0] {
                 let mut fx = effect(id, RATE, &[(drive, setting)]);
-                let change = loudness(&run(&mut *fx, &input), RATE) - dry;
+                let change = loudness(&run(&mut *fx, &input), RATE) - default;
                 assert!(change.abs() < 1.5, "{id} at {setting}: {change} dB");
             }
         }

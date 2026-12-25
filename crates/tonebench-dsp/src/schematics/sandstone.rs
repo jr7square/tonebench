@@ -16,7 +16,7 @@ use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
     knob("distortion", "Distortion", 6.0),
-    knob("output", "Output", 6.0),
+    knob("output", "Output", 5.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

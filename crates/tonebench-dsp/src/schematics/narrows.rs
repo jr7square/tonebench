@@ -16,7 +16,7 @@ use crate::live::{self, Schematic, Stage, audio, pot};
 use crate::part::Part::{self, Capacitor as C, Input, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec};
 
-static PARAMS: [ParamSpec; 2] = [knob("gain", "Gain", 7.0), knob("level", "Level", 6.0)];
+static PARAMS: [ParamSpec; 2] = [knob("gain", "Gain", 7.0), knob("level", "Level", 5.0)];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "narrows",

@@ -46,7 +46,7 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
             output: 9,
         },
     ],
-    gain: 1.514,
+    gain: 0.603,
 };
 
 /// Two transistors in one case. The analysis reckons with a gain of 5000 for both.

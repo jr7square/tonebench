@@ -35,7 +35,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 3] = [
     knob("sustain", "Sustain", 5.0),
     knob("tone", "Tone", 5.0),
-    knob("volume", "Volume", 5.0),
+    knob("volume", "Volume", 3.25),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -765,7 +765,7 @@ mod tests {
     use super::super::testing::Comparison;
     use super::*;
     use crate::circuit::{Circuit, Node, Part};
-    use crate::measure::{alias_level, chord, db, effect, loudness, run, sine, tone_level};
+    use crate::measure::{NORMAL, alias_level, boost, db, effect, run, sine, tone_level};
 
     const RATE: f32 = 48_000.0;
     const OUT: Node = 24;
@@ -991,11 +991,8 @@ mod tests {
 
     #[test]
     fn defaults_keep_the_loudness() {
-        let input = chord(0.3, RATE);
-        let output = run(&mut *effect("mammoth", RATE, &[]), &input);
-        let change = loudness(&output, RATE) - loudness(&input, RATE);
-        println!("{change} dB");
-        assert!(change.abs() < 1.0, "{change} dB");
+        let change = boost("mammoth", &[]);
+        assert!(NORMAL.contains(&change), "{change} dB");
     }
 
     #[test]

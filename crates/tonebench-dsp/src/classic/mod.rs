@@ -96,7 +96,7 @@ fn audio_taper(knob: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use crate::measure::{
-        alias_level, chord, db, effect, loudness, roughness_while_moving, run, sine,
+        NORMAL, alias_level, boost, db, effect, roughness_while_moving, run, sine,
     };
 
     const RATE: f32 = 48_000.0;
@@ -119,11 +119,9 @@ mod tests {
 
     #[test]
     fn overdrives_are_as_loud_as_the_input_by_default() {
-        let input = chord(0.3, RATE);
         for id in ["emerald", "halcyon"] {
-            let output = run(&mut *effect(id, RATE, &[]), &input);
-            let change = loudness(&output, RATE) - loudness(&input, RATE);
-            assert!(change.abs() < 0.5, "{id}: {change} dB");
+            let change = boost(id, &[]);
+            assert!(NORMAL.contains(&change), "{id}: {change} dB");
         }
     }
 

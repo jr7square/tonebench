@@ -19,7 +19,7 @@ use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
     knob("fuzz", "Fuzz", 7.0),
-    knob("volume", "Volume", 6.0),
+    knob("volume", "Volume", 4.75),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

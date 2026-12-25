@@ -87,7 +87,7 @@ const LOOP: f32 = 1.1;
 /// Volts that almost saturate the tape.
 const TAPE: f32 = 0.9;
 /// The tank is driven gently and made loud again.
-const TANK: [f32; 2] = [2.0, 0.55];
+const TANK: [f32; 2] = [2.0, 0.2];
 
 /// Of everything, so that the pedal's default is as loud as none.
 const TRIM: f32 = 0.77;
@@ -155,7 +155,7 @@ impl Parabola {
             pivot: (OnePole::coefficient(PIVOT_HZ, rate), OnePole::default()),
             drive: Bend::new(rate, 40.0, |x| x / (1.0 + x * x).sqrt()),
             springs: Springs::new(rate),
-            tank: Analog::high_pass(250.0, rate),
+            tank: Analog::high_pass(900.0, rate),
         }
     }
 

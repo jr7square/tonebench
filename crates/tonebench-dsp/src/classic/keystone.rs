@@ -40,7 +40,7 @@ const fn knob(id: &'static str, name: &'static str, default: f32) -> ParamSpec {
 }
 
 static PARAMS: [ParamSpec; 2] = [
-    knob("output", "Output", 7.0),
+    knob("output", "Output", 6.25),
     knob("sensitivity", "Sensitivity", 5.0),
 ];
 
@@ -488,7 +488,7 @@ mod tests {
     use super::*;
     use crate::circuit::{Circuit, Node, Part};
     use crate::measure::{
-        alias_level, chord, db, effect, loudness, roughness_while_moving, run, sine, tone_level,
+        NORMAL, alias_level, boost, db, effect, roughness_while_moving, run, sine, tone_level,
     };
 
     const RATE: f32 = 48_000.0;
@@ -722,12 +722,11 @@ mod tests {
 
     #[test]
     fn is_about_as_loud_as_the_bypassed_signal() {
-        let input = chord(0.3, RATE);
-        for sensitivity in [0.0, 5.0, 10.0] {
-            let mut fx = effect("keystone", RATE, &[("sensitivity", sensitivity)]);
-            let change = loudness(&run(&mut *fx, &input), RATE) - loudness(&input, RATE);
-            let limit = if sensitivity == 5.0 { 0.5 } else { 2.0 };
-            assert!(change.abs() < limit, "{sensitivity}: {change} dB");
+        let change = boost("keystone", &[]);
+        assert!(NORMAL.contains(&change), "{change} dB");
+        for sensitivity in [0.0, 10.0] {
+            let other = boost("keystone", &[("sensitivity", sensitivity)]);
+            assert!((other - change).abs() < 6.0, "{sensitivity}: {other} dB");
         }
     }
 

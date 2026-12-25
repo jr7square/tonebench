@@ -5,7 +5,7 @@ use crate::{Coefficients, Kind, Svf, find_effect};
 
 const RATE: f32 = 48_000.0;
 /// Those whose output is wide although both inputs are the same.
-const WIDE: &[&str] = &["odeon"];
+const WIDE: &[&str] = &["grotto", "odeon", "parabola"];
 const ALL: &[&str] = &[
     "ridgeline",
     "stillwater",

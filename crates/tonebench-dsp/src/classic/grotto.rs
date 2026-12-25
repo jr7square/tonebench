@@ -10,8 +10,13 @@
 //! What limits the drive is the core of the tank's coil. R. Elliott measured where:
 //! about 250 mA for one of 8 ohms (sound-au.com/articles/reverb.htm, read in
 //! December 2026). With 2.3 mA/V of a 6K6 and the 53:1 of a transformer from 22.8k to
-//! 8 ohms, 2 V at the grid are enough for that. Those two numbers are typical, not
-//! from the schematic, and so are the triodes' gains.
+//! 8 ohms, 2 V at the grid would be enough for that. Those two numbers are typical,
+//! not from the schematic, and so are the triodes' gains. With all of them every note
+//! would saturate the springs even with Dwell far down, so that soft playing drowned
+//! in reverb. Four times as much leaves Dwell a range to work in.
+//!
+//! The tank's own sound, measured on a real one, falls with frequency, which the small
+//! capacitor before Mixer makes up for.
 //!
 //! Assumed: how loud the tank comes back, as its data only gives an order of
 //! magnitude, and that the core saturates as gently as most. Left out: distortion
@@ -28,7 +33,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
     knob("dwell", "Dwell", 3.0),
-    knob("mixer", "Mixer", 4.5),
+    knob("mixer", "Mixer", 4.0),
     knob("tone", "Tone", 6.0),
 ];
 
@@ -47,9 +52,9 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 /// and one without a capacitor at its cathode.
 const DRIVE: f32 = 4.2 * 22.0;
 /// Volts at that grid which saturate the core.
-const SATURATION: f32 = 2.0;
+const SATURATION: f32 = 8.0;
 /// Volts at the last plate from the saturated tank.
-const RETURN: f32 = 2.1;
+const RETURN: f32 = 1.4;
 
 /// 39k of the plate and a 50k pot into 10 nF.
 const TONE_HZ: f32 = 179.0;

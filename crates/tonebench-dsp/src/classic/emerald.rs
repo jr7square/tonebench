@@ -27,7 +27,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 3] = [
     knob("drive", "Drive", 5.0),
     knob("tone", "Tone", 5.0),
-    knob("level", "Level", 5.0),
+    knob("level", "Level", 4.5),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

@@ -24,7 +24,7 @@ use crate::{Descriptor, Kind, ParamSpec, Taper};
 static PARAMS: [ParamSpec; 4] = [
     knob("drive", "Drive", 5.0),
     knob("tone", "Tone", 5.0),
-    knob("volume", "Volume", 5.0),
+    knob("volume", "Volume", 4.5),
     ParamSpec {
         id: "high_peak",
         name: "High Peak",

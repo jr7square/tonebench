@@ -22,7 +22,7 @@ static PARAMS: [ParamSpec; 5] = [
     knob("bass", "Bass", 5.0),
     knob("middle", "Middle", 6.0),
     knob("treble", "Treble", 5.0),
-    knob("level", "Level", 7.0),
+    knob("level", "Level", 6.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

@@ -4,18 +4,27 @@
 //! above which next to nothing passes, so every echo is a chirp. As in J. Parker,
 //! "Efficient Dispersion Generation Structures for Spring Reverb Emulation",
 //! EURASIP Journal on Advances in Signal Processing 2011, 646134, a chain of
-//! stretched all-pass filters with a delay stands for a trip along the spring.
-//! His suggestion to leave out the second, wide-band series of echoes, at least 30
-//! dB lower, is followed. The amount of dispersion is not his but follows from the
-//! equation of motion in J. Parker and S. Bilbao, "Spring Reverberation: A Physical
-//! Perspective", DAFx-09.
+//! stretched all-pass filters with a delay stands for a trip along the spring. The
+//! amount of dispersion is not his but follows from the equation of motion in J.
+//! Parker and S. Bilbao, "Spring Reverberation: A Physical Perspective", DAFx-09.
 //!
 //! The tank is a 4AB3C1B, as in Fender's reissue of 1963's unit: two springs of 33
 //! and 41 ms and a decay of 2.75 to 4 seconds ("Spring Reverb Tanks Explained &
-//! Compared", music-electronics-forum.com/filedata/fetch?id=837607). Its
-//! transition frequencies are not published. They are assumed near the 4 kHz that
-//! J. Abel and D. Berners show for its smaller brother, US patent 8391504. All
-//! were read in December 2026.
+//! Compared", music-electronics-forum.com/filedata/fetch?id=837607).
+//!
+//! What a tank sounds like was measured on a real one, an Accutronics 4EB2C1B, from
+//! 1122 notes played through it (M. Martinez Ramirez, E. Benetos, J. Reiss, "Modeling
+//! plate and spring reverberation using a DSP-informed deep neural network",
+//! zenodo.org/records/3746119, CC BY 4.0). Its answer to a click shows:
+//! - chirps that bend towards a transition frequency of about 6.5 kHz;
+//! - a level that falls by 6 dB per octave from 300 Hz on;
+//! - a wash of noise that fills the time between the chirps at once and outlasts them
+//!   in the treble. Waves are scattered all along a spring; a small network of
+//!   delays stands for that here.
+//!
+//! The dimensions of the two tanks differ, so only these traits were taken over.
+//!
+//! All sources were read in December 2026.
 
 use std::array::from_fn;
 
@@ -26,21 +35,88 @@ use crate::{Coefficients, Svf};
 /// Trips to the end and back, both springs, both channels.
 const LANES: usize = 8;
 type Lanes = [f32; LANES];
+/// One for each side of the first spring, then of the second.
+type Lanes4 = [usize; 4];
 
-const SECTIONS: usize = 140;
+const SECTIONS: usize = 222;
 /// Coefficient of the all-pass filters, fitted to the equation of motion.
 const DISPERSION: f64 = 0.66;
 /// Seconds for a low note from one end to the other.
 const TRIP: [f64; 2] = [0.033, 0.041];
+/// Left and right have a tank each, and no two are quite alike.
+const TANKS: [[f64; 2]; 2] = [[1.0, 1.0], [1.031, 0.973]];
 /// Where waves become slowest, in hertz.
-const TRANSITION: [f64; 2] = [3900.0, 4250.0];
+const TRANSITION: [f64; 2] = [6400.0, 6750.0];
 /// Seconds to fall by 60 dB: the middle of the tank's range.
 const DECAY: f64 = 3.2;
 /// Treble needs longer for a trip, so it has to lose more on each for all of it to
 /// fade together, as it is assumed to. Corner of a low-pass filter that does so.
 const DAMPING: f32 = 7500.0;
+/// Next to nothing is left above, although the filters would let it through.
+const TOP: f32 = 5600.0;
+/// From here on the level falls, and what brings it back to about one at 1 kHz.
+const TILT: f32 = 300.0;
+const GAIN: f32 = 3.5;
 /// The poles of a Butterworth filter of eighth order.
 const STEEP: [f32; 4] = [0.5098, 0.6013, 0.9, 2.5629];
+
+/// Lines of the wash, half of them for each side.
+const LINES: usize = 8;
+/// Their lengths in seconds.
+const SCATTER: [f64; LINES] = [
+    0.009_31, 0.013_27, 0.017_93, 0.023_11, 0.029_47, 0.035_83, 0.041_57, 0.047_29,
+];
+/// Seconds in which the wash falls by 60 dB, and the corner of what it loses besides.
+const WASH_DECAY: f64 = 1.6;
+const WASH_DAMPING: f32 = 14_000.0;
+/// How much is scattered.
+const WASH: f32 = 0.24;
+/// Long waves hardly notice what scatters short ones.
+const WASH_FROM: f32 = 1100.0;
+
+/// Scattered waves: a network of delays with a Householder matrix between them.
+struct Wash {
+    line: Vec<[f32; LINES]>,
+    at: usize,
+    lengths: [usize; LINES],
+    loss: [f32; LINES],
+    damping: f32,
+    damped: [f32; LINES],
+}
+
+impl Wash {
+    fn new(rate: f32) -> Self {
+        let lengths = SCATTER.map(|seconds| (seconds * f64::from(rate)).round() as usize);
+        Self {
+            line: vec![[0.0; LINES]; lengths[LINES - 1].next_power_of_two()],
+            at: 0,
+            lengths,
+            loss: SCATTER.map(|seconds| 10.0_f64.powf(-3.0 * seconds / WASH_DECAY) as f32),
+            damping: OnePole::coefficient(WASH_DAMPING, rate),
+            damped: [0.0; LINES],
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.fill([0.0; LINES]);
+        self.damped = [0.0; LINES];
+    }
+
+    #[inline]
+    fn tick(&mut self, input: [f32; LINES]) -> Frame {
+        let mask = self.line.len() - 1;
+        let late: [f32; LINES] =
+            from_fn(|i| self.line[self.at.wrapping_sub(self.lengths[i]) & mask][i]);
+        let change: [f32; LINES] = from_fn(|i| self.damping * (late[i] - self.damped[i]));
+        let kept: [f32; LINES] = from_fn(|i| self.damped[i] + change[i]);
+        self.damped = from_fn(|i| flush(kept[i] + change[i]));
+        let kept: [f32; LINES] = from_fn(|i| self.loss[i] * kept[i]);
+        let shared = kept.iter().sum::<f32>() * 2.0 / LINES as f32;
+        self.line[self.at & mask] = from_fn(|i| flush(input[i] + kept[i] - shared));
+        self.at = self.at.wrapping_add(1);
+        from_fn(|side| late[side] - late[side + 2] + late[side + 4] - late[side + 6])
+    }
+}
 
 pub(super) struct Springs {
     /// One row of all sections for every sample of the stretched delays.
@@ -53,12 +129,16 @@ pub(super) struct Springs {
     /// What is on its way, without its dispersion.
     line: Vec<Lanes>,
     at: usize,
-    lengths: [usize; 2],
+    lengths: Lanes4,
     loss: [f32; 2],
     damping: f32,
     damped: Lanes,
     top: [Coefficients; 4],
     steep: [[Svf; 4]; 2],
+    wash: Wash,
+    /// Bass on its way into the wash, of each spring.
+    long: (f32, [OnePole; 2]),
+    tilt: (f32, OnePole),
 }
 
 impl Springs {
@@ -72,21 +152,28 @@ impl Springs {
         });
         // The chain delays low notes too.
         let chain = |k: f64| SECTIONS as f64 * k * (1.0 - DISPERSION) / (1.0 + DISPERSION);
-        let lengths: [usize; 2] =
-            from_fn(|i| (TRIP[i] * precise - chain(stretch[i])).round() as usize);
+        let lengths: Lanes4 = from_fn(|lane| {
+            let (side, spring) = (lane % 2, lane / 2);
+            let trip = TRIP[spring] * TANKS[side][spring] * precise;
+            (trip - chain(stretch[spring])).round() as usize
+        });
+        let longest = lengths.iter().fold(0, |most, length| most.max(*length));
         Self {
             rows: vec![[[0.0; LANES]; SECTIONS]; whole],
             row: 0,
             fraction: from_fn(|lane| fraction[lane / 2 % 2]),
             before: Box::new([[[0.0; LANES]; 2]; SECTIONS]),
-            line: vec![[0.0; LANES]; lengths[1].next_power_of_two()],
+            line: vec![[0.0; LANES]; longest.next_power_of_two()],
             at: 0,
             lengths,
             loss: TRIP.map(|trip| 10.0_f64.powf(-3.0 * trip / DECAY) as f32),
             damping: OnePole::coefficient(DAMPING, rate),
             damped: [0.0; LANES],
-            top: STEEP.map(|q| Coefficients::low_pass(TRANSITION[1] as f32, q, rate)),
+            top: STEEP.map(|q| Coefficients::low_pass(TOP, q, rate)),
             steep: [[Svf::default(); 4]; 2],
+            wash: Wash::new(rate),
+            long: (OnePole::coefficient(WASH_FROM, rate), Default::default()),
+            tilt: (OnePole::coefficient(TILT, rate), OnePole::default()),
         }
     }
 
@@ -96,19 +183,32 @@ impl Springs {
         self.line.fill([0.0; LANES]);
         self.damped = [0.0; LANES];
         self.steep = [[Svf::default(); 4]; 2];
+        self.wash.reset();
+        self.long.1 = Default::default();
+        self.tilt.1 = OnePole::default();
     }
 
     #[inline]
     pub(super) fn tick(&mut self, input: Frame) -> Frame {
         let x = self.trips(input);
+        let [first, second] = &mut self.long.1;
+        let [a, b] = [
+            first.high(self.long.0, [x[0], x[1]]),
+            second.high(self.long.0, [x[2], x[3]]),
+        ];
+        let short = [a[0], a[1], b[0], b[1]];
+        let wash = self.wash.tick(from_fn(|i| short[i % 4]));
         // The springs are assumed to pull in opposite directions, so that their bass
         // does not add up.
-        from_fn(|i| {
+        let heard: Frame = from_fn(|i| {
             self.steep[i]
                 .iter_mut()
                 .zip(&self.top)
-                .fold(x[i] - x[i + 2], |y, (filter, top)| filter.tick(top, y))
-        })
+                .fold(x[i] - x[i + 2] + WASH * wash[i], |y, (filter, top)| {
+                    filter.tick(top, y)
+                })
+        });
+        self.tilt.1.low(self.tilt.0, heard).map(|x| GAIN * x)
     }
 
     /// What arrives at the ends.
@@ -117,7 +217,7 @@ impl Springs {
         let mask = self.line.len() - 1;
         // Lanes: forth on both springs, left and right of each, then back.
         let mut x: Lanes = from_fn(|lane| {
-            let length = self.lengths[lane / 2 % 2];
+            let length = self.lengths[lane % 4];
             self.line[self.at.wrapping_sub(length) & mask][lane]
         });
         let a = DISPERSION as f32;

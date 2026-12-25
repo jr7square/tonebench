@@ -22,7 +22,7 @@ use crate::part::Part::{self, Capacitor as C, Input, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 4] = [
-    knob("level", "Level", 5.0),
+    knob("level", "Level", 3.75),
     knob("low", "Low", 7.0),
     knob("high", "High", 7.0),
     knob("dist", "Dist", 8.0),

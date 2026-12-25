@@ -19,7 +19,7 @@ use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
     knob("over_drive", "Over Drive", 6.0),
-    knob("level", "Level", 6.0),
+    knob("level", "Level", 4.25),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

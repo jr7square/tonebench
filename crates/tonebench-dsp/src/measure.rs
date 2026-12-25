@@ -55,6 +55,27 @@ pub(crate) fn chord(peak: f32, rate: f32) -> Vec<f32> {
     (0..len).map(|i| notes.iter().map(|n| n[i]).sum()).collect()
 }
 
+/// How much louder an effect makes a guitar that is played normally, in dB. Real
+/// notes, recorded straight from a guitar, are about this loud when their peaks are
+/// between -9 and -16 dB (EGFxSet, zenodo.org/records/7044411). Distortion evens out
+/// levels, so against a louder input a pedal would seem quieter than it is.
+pub(crate) fn boost(id: &str, settings: &[(&str, f32)]) -> f32 {
+    const RATE: f32 = 48_000.0;
+    // A chord, then a tune further up, for pedals that favour some notes.
+    let mut input = chord(0.13, RATE);
+    for hz in [293.7, 392.0, 587.3, 659.3] {
+        input.extend(pluck(hz, 0.13, 0.6, RATE, 16_000));
+    }
+    let output = run(&mut *effect(id, RATE, settings), &input);
+    let change = loudness(&output, RATE) - loudness(&input, RATE);
+    println!("{id}: {change:.1} dB");
+    change
+}
+
+/// What [`boost`] may be at the default settings: the pedal can be heard, but does
+/// not jump out.
+pub(crate) const NORMAL: std::ops::Range<f32> = -2.5..4.0;
+
 /// Creates an effect with parameters set by identifier, already settled.
 pub(crate) fn effect(id: &str, rate: f32, settings: &[(&str, f32)]) -> Box<dyn Effect> {
     let descriptor = find_effect(id).expect("effect exists");

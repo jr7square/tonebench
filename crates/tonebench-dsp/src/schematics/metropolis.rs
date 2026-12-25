@@ -22,7 +22,7 @@ use crate::part::{
 use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 6] = [
-    knob("level", "Level", 5.0),
+    knob("level", "Level", 4.5),
     knob("high", "High", 5.0),
     knob("low", "Low", 6.0),
     knob("middle", "Middle", 4.0),

@@ -22,7 +22,7 @@ use crate::drive::knob;
 use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
-    knob("level", "Level", 6.0),
+    knob("level", "Level", 4.5),
     knob("attack", "Attack", 7.0),
 ];
 

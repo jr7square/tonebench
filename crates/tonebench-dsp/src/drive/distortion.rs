@@ -37,7 +37,11 @@ static PARAMS: [ParamSpec; 5] = [
         taper: Taper::Linear,
     },
     knob("tone", "Tone", 5.0),
-    LEVEL,
+    ParamSpec {
+        // A distorted sound lasts, which makes it seem louder than what went in.
+        default: -4.0,
+        ..LEVEL
+    },
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

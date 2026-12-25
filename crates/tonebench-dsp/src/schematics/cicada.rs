@@ -22,7 +22,7 @@ use crate::drive::knob;
 use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
-    knob("volume", "Volume", 6.0),
+    knob("volume", "Volume", 4.0),
     knob("attack", "Attack", 7.0),
 ];
 

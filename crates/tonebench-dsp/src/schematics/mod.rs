@@ -205,11 +205,11 @@ impl Gyrator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Kind;
     use crate::live::distance_from_simulator;
     use crate::measure::{
-        alias_level, chord, db, effect, loudness, run, sine, tone_level, treble_while,
+        NORMAL, alias_level, boost, chord, db, effect, run, sine, tone_level, treble_while,
     };
+    use crate::{Kind, find_effect};
 
     /// Runs a check for every pedal at the same time and reports all that fail.
     fn for_all(check: impl Fn(&str, &'static live::Schematic) -> Result<(), String> + Sync) {
@@ -259,15 +259,13 @@ mod tests {
     }
 
     #[test]
-    fn all_are_as_loud_as_the_input_by_default() {
-        let input = chord(0.3, 48_000.0);
-        for_all(|id, schematic| {
-            let output = run(&mut *effect(id, 48_000.0, &[]), &input);
-            let change = loudness(&output, 48_000.0) - loudness(&input, 48_000.0);
-            let gain = schematic.gain * 10.0_f64.powf(f64::from(-change) / 20.0);
-            expect(change.abs() < 0.5, || {
-                format!("{id}: {change} dB, so its gain should be {gain:.3}")
-            })
+    fn none_jumps_out_by_default() {
+        for_all(|id, _| {
+            // A boost would be of no use otherwise.
+            let boosts = find_effect(id).is_some_and(|effect| effect.kind == Kind::Boost);
+            let range = NORMAL.start..NORMAL.end + if boosts { 4.0 } else { 0.0 };
+            let change = boost(id, &[]);
+            expect(range.contains(&change), || format!("{id}: {change} dB"))
         });
     }
 

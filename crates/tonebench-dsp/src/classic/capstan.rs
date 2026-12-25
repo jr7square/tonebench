@@ -37,7 +37,7 @@ const RANGE: [f32; 2] = [80.0, 800.0];
 static PARAMS: [ParamSpec; 3] = [
     time("Echo Delay", [RANGE[0], 375.0, RANGE[1]]),
     knob("sustain", "Echo Sustain", 4.0),
-    knob("volume", "Echo Volume", 4.0),
+    knob("volume", "Echo Volume", 2.5),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
