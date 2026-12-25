@@ -3598,6 +3598,7 @@ dependencies = [
  "thiserror 2.0.24",
  "toml",
  "tonebench-audio",
+ "tonebench-captures",
  "tonebench-dsp",
  "tonebench-engine",
 ]

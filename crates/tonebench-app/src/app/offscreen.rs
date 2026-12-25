@@ -354,9 +354,10 @@ pub fn bench(size: [u32; 2], scale: f32, preset: Option<PathBuf>) -> Result<()> 
     match preset {
         Some(preset) => harness.shell.open(&harness.ctx, preset),
         None => {
-            let effects: Vec<_> = tonebench_dsp::effects().collect();
-            for effect in effects.iter().cycle().take(8) {
-                harness.shell.add_after_selection(&harness.ctx, effect);
+            for effect in tonebench_dsp::effects().take(8) {
+                harness
+                    .shell
+                    .add_after_selection(&harness.ctx, effect, None);
             }
         }
     }

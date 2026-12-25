@@ -3,11 +3,12 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, ViewportCommand};
-use tonebench_engine::Preset;
+use tonebench_engine::{BlockId, Preset};
 
 use super::{
     Shell,
     audio_panel::AudioPanel,
+    effects,
     files::{Dialog, Done, Overwrite, SaveError},
     sentence,
     session::Block,
@@ -38,8 +39,7 @@ struct SavedFile {
 /// A preset to write.
 pub struct Save {
     path: PathBuf,
-    name: String,
-    text: String,
+    preset: Preset,
     chain: Vec<Block>,
 }
 
@@ -141,27 +141,17 @@ impl Shell {
             self.document.after_saving = None;
             return;
         }
-        match self.session.preset(&name).to_toml() {
-            Ok(text) => {
-                let chain = self.session.chain().to_vec();
-                self.start_writing(
-                    ctx,
-                    Save {
-                        path,
-                        name,
-                        text,
-                        chain,
-                    },
-                    overwrite,
-                );
-            }
-            Err(error) => self.saving_failed(ctx, &error),
-        }
+        let save = Save {
+            path,
+            preset: self.session.preset(&name),
+            chain: self.session.chain().to_vec(),
+        };
+        self.start_writing(ctx, save, overwrite);
     }
 
     fn start_writing(&mut self, ctx: &egui::Context, save: Save, overwrite: Overwrite) {
         self.files
-            .write(ctx, save.path.clone(), save.text.clone(), overwrite);
+            .write(ctx, save.path.clone(), save.preset.clone(), overwrite);
         self.document.saving = Some(save);
     }
 
@@ -283,6 +273,7 @@ impl Shell {
                     let name = stem(&path);
                     self.write_to(ctx, path, name, overwrite);
                 }
+                Done::Picked(id, path) => self.use_file(ctx, id, &path),
                 Done::Read(path, Ok((preset, text))) => {
                     let loaded = Loaded { path, text, preset };
                     let agreed = self.document.given_up.take();
@@ -297,29 +288,106 @@ impl Shell {
                     let name = stem(&path);
                     self.notify(ctx, format!("Cannot open {name}. {}", sentence(&error)));
                 }
-                Done::Wrote(_, result) => self.finish_saving(ctx, result),
+                Done::Wrote(result) => self.finish_saving(ctx, result),
             }
         }
     }
 
-    fn finish_saving(&mut self, ctx: &egui::Context, result: Result<(), SaveError>) {
+    /// Asks for the file of a block that needs one.
+    pub(super) fn choose_file(&mut self, ctx: &egui::Context, id: BlockId) {
+        let Some(block) = self.session.block(id) else {
+            return;
+        };
+        let Some(need) = effects::file_need(block.effect) else {
+            return;
+        };
+        let folder = match &block.file {
+            Some(file) => file.path.parent().map(Path::to_owned),
+            None => self.store.settings.files.clone(),
+        };
+        if self.files_free(ctx) {
+            self.dialog = Some(Dialog::Pick { id, need, folder });
+        }
+    }
+
+    pub(super) fn use_file(&mut self, ctx: &egui::Context, id: BlockId, path: &Path) {
+        self.session.commit();
+        self.session.set_file(id, path);
+        self.session.commit();
+        self.remember_folder(path);
+        ctx.request_repaint();
+    }
+
+    /// The next file is probably near this one.
+    pub(super) fn remember_folder(&mut self, path: &Path) {
+        let folder = path.parent().map(Path::to_owned);
+        if folder != self.store.settings.files {
+            self.store.settings.files = folder;
+            self.store.save();
+        }
+    }
+
+    /// Takes in files dragged from elsewhere: presets are opened, and
+    /// captures go to the pedal under the pointer or into a new one.
+    pub(super) fn take_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        self.take_files(ctx, dropped.iter().map(|file| file.path()));
+    }
+
+    pub(super) fn take_files<'a>(
+        &mut self,
+        ctx: &egui::Context,
+        paths: impl Iterator<Item = &'a Path>,
+    ) {
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        for path in paths {
+            if path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("toml"))
+            {
+                if self.files_free(ctx) {
+                    self.files.read(ctx, path.to_owned());
+                }
+                return;
+            }
+            let Some(effect) = effects::for_file(path) else {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                self.notify(ctx, format!("{name} is not a capture, cabinet or preset"));
+                continue;
+            };
+            let under_pointer = pointer.and_then(|at| {
+                let mut blocks = self.session.chain().iter();
+                let block = blocks.find(|block| {
+                    let rect = self.stage.block_rect(block.id);
+                    rect.is_some_and(|rect| rect.contains(at))
+                })?;
+                (block.effect.id == effect.id).then_some(block.id)
+            });
+            match under_pointer {
+                Some(id) => self.use_file(ctx, id, path),
+                None => self.add_after_selection(ctx, effect, Some(path)),
+            }
+        }
+    }
+
+    fn finish_saving(&mut self, ctx: &egui::Context, result: Result<String, SaveError>) {
         let Some(save) = self.document.saving.take() else {
             return;
         };
         match result {
-            Ok(()) => {
+            Ok(text) => {
                 self.session.mark_saved(save.chain);
-                self.document.name = save.name;
+                self.document.name = save.preset.name;
                 self.document.file = Some(SavedFile {
                     path: save.path,
-                    text: save.text,
+                    text,
                 });
                 if let Some(leave) = self.document.after_saving.take() {
                     self.leave(ctx, leave);
                 }
             }
             Err(SaveError::WouldOverwrite) => self.popup = Some(Popup::Overwrite(save)),
-            Err(SaveError::Io(error)) => self.saving_failed(ctx, &error),
+            Err(error) => self.saving_failed(ctx, &error),
         }
     }
 }

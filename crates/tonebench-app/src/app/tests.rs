@@ -2,19 +2,19 @@
 
 use std::{
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command as Process, Stdio},
     time::{Duration, Instant},
 };
 
 use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, pos2, vec2};
 use tonebench_audio::{Config, Connection};
-use tonebench_dsp::find_effect;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, FileStatus};
 
 use super::{
     audio::State,
     files::{Dialog, Done},
+    meters::Advice,
     offscreen::Harness,
     settings::PortChoice,
 };
@@ -22,12 +22,12 @@ use super::{
 const SCALE: f32 = 1.6;
 
 fn harness(effects: &[&str]) -> Harness {
-    let mut harness = Harness::new([1920, 1200], SCALE);
+    let mut harness = Harness::new([1920, 1800], SCALE);
     harness.settle().unwrap();
     for id in effects {
-        let effect = find_effect(id).unwrap();
+        let effect = super::effects::find(id).unwrap();
         let ctx = harness.ctx.clone();
-        harness.shell.add_after_selection(&ctx, effect);
+        harness.shell.add_after_selection(&ctx, effect, None);
     }
     harness.settle().unwrap();
     harness
@@ -264,6 +264,69 @@ fn unsaved_work_survives_closing_and_other_files_survive_saving() {
     assert_eq!(other.shell.document.name, "rhythm");
 }
 
+fn capture() -> PathBuf {
+    let fixtures = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tonebench-captures/tests/fixtures"
+    );
+    Path::new(fixtures).join("lstm.nam")
+}
+
+#[test]
+fn a_capture_is_chosen_saved_and_opened_again() {
+    let mut harness = harness(&["gain"]);
+    click(&mut harness, "NAM Capture");
+    let Some(Dialog::Pick { id, need, .. }) = harness.shell.take_dialog() else {
+        panic!("did not ask for a file");
+    };
+    assert_eq!(need.extension, "nam");
+    harness.shell.files.answer(Done::Picked(id, capture()));
+    let ready = |h: &Harness| h.shell.session.file_status(id) == Some(FileStatus::Ready);
+    wait_until(&mut harness, "capture", ready);
+    harness.settle().unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("amp.toml");
+    command(&mut harness, Key::S);
+    save_as(&mut harness, &path);
+    let mut other = self::harness(&[]);
+    let ctx = other.ctx.clone();
+    other.shell.open(&ctx, path);
+    other.settle().unwrap();
+    let file = other.shell.session.chain()[1].file.clone().unwrap();
+    assert!(file.path.canonicalize().unwrap() == capture().canonicalize().unwrap());
+
+    // The name on the gear leads back to the dialog, without picking it up.
+    let tape = find(&harness, "lstm");
+    press(&mut harness, tape);
+    assert!(!harness.shell.stage.is_dragging());
+    release(&mut harness, tape);
+    assert!(matches!(
+        harness.shell.take_dialog(),
+        Some(Dialog::Pick { .. })
+    ));
+}
+
+#[test]
+fn files_dropped_from_the_desktop_become_gear_in_one_step() {
+    let mut harness = harness(&["gain"]);
+    let ctx = harness.ctx.clone();
+    let files = [capture(), "/nowhere/lost.wav".into(), "song.mp3".into()];
+    let files = files.iter().map(PathBuf::as_path);
+    harness.shell.take_files(&ctx, files);
+    harness.frame();
+    assert_eq!(chain(&harness), ["gain", "nam", "cab"]);
+    let cab = id(&harness, 2);
+    wait_until(&mut harness, "answer", |h| {
+        h.shell.session.file_status(cab) == Some(FileStatus::Missing)
+    });
+    assert!(harness.shell.take_dialog().is_none());
+    find(&harness, "Not found: lost");
+    command(&mut harness, Key::Z);
+    command(&mut harness, Key::Z);
+    assert_eq!(chain(&harness), ["gain"]);
+}
+
 #[test]
 fn nothing_is_drawn_while_nothing_happens() {
     let mut harness = harness(&["gain", "chorus", "reverb"]);
@@ -384,7 +447,7 @@ fn play_live(server: &str) {
         output: None,
     });
     let device = device.map_err(|error| error.to_string()).unwrap();
-    let device = device.start(Box::new(|left, _| left.fill(0.5)));
+    let device = device.start(Box::new(|left, _| left.fill(0.3)));
     let mut harness = harness(&["gain", "chorus"]);
     key(&mut harness, Key::A);
     wait_until(&mut harness, "ports", |h| h.shell.audio.ports.is_some());
@@ -392,7 +455,7 @@ fn play_live(server: &str) {
     key(&mut harness, Key::Escape);
 
     harness.shell.store.settings.ports = Some(PortChoice {
-        input: "device:out_right".to_owned(),
+        input: "device:out_left".to_owned(),
         output: ["device:input", "device:input"].map(str::to_owned),
     });
     let ctx = harness.ctx.clone();
@@ -406,6 +469,8 @@ fn play_live(server: &str) {
     assert_eq!(stats.format.sample_rate, 48_000);
     assert_eq!(stats.format.buffer_size, 128, "the wanted buffer");
     assert!(harness.shell.silent.is_none());
+    let loud = |h: &Harness| h.shell.meters.advice() == Advice::Right;
+    wait_until(&mut harness, "input level", loud);
     in_sync(&mut harness);
 
     let status = Process::new("pw-metadata")

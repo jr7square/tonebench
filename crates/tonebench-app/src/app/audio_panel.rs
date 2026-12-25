@@ -5,16 +5,17 @@ use eframe::egui::{
     Ui, WidgetInfo, pos2, vec2,
 };
 use tonebench_audio::{Event, Port, Ports, Stats};
-use tonebench_engine::engine;
 
 use super::{
     Shell,
     audio::{Report, State},
     document::{Leave, Popup},
+    effects::engine,
     latency::Request,
+    meters::{self, Meters},
     overlay::popup_frame,
     sentence,
-    settings::{BUFFERS, FIRST_LEVEL, LEVELS, PortChoice},
+    settings::{BUFFERS, FIRST_OUTPUT_GAIN, INPUT_GAINS, OUTPUT_GAINS, PortChoice},
     silent::{self, Silent},
     style::{self, Icon, icon_button, paint_button},
 };
@@ -55,6 +56,18 @@ impl Shell {
         }
     }
 
+    pub(super) fn apply_gains(&mut self) {
+        let settings = &self.store.settings;
+        (self.session).set_gains(settings.input_gain, settings.output_gain);
+    }
+
+    pub(super) fn watch_levels(&mut self, ctx: &egui::Context, now: f64) {
+        if self.audio.state == State::Live {
+            let levels = self.session.take_levels();
+            ctx.request_repaint_after_secs(self.meters.update(levels, now));
+        }
+    }
+
     fn audio_failed(&mut self, ctx: &egui::Context, reason: String) {
         self.go_silent();
         self.audio.stop(ctx);
@@ -78,6 +91,10 @@ impl Shell {
                     let rate = format.sample_rate as f32;
                     let (controller, processor) = engine(rate, silent::BLOCK);
                     self.session.connect(controller);
+                    // Before the first sound, or it would be too loud.
+                    self.apply_gains();
+                    self.sync_engine(ctx, ctx.input(|i| i.time));
+                    self.meters = Meters::default();
                     self.silent = None;
                     self.audio.play(ctx, processor, rate);
                 }
@@ -145,34 +162,34 @@ impl Shell {
             State::Failed(reason) => reason,
         };
         let clicked = response.on_hover_text(hint).clicked();
-        if self.audio.state != State::Off {
-            ui.add_space(6.0);
-            self.level(ui);
+        if self.audio.state == State::Live {
+            ui.add_space(8.0);
+            self.levels(ui);
         }
         if clicked {
             self.open_audio_panel(ui.ctx());
         }
     }
 
-    fn level(&mut self, ui: &mut Ui) {
-        let level = &mut self.store.settings.level;
-        let text = if *level <= *LEVELS.start() {
-            "Muted".to_owned()
-        } else {
-            format!("{level:.0} dB")
+    /// Meters and gains, from right to left.
+    fn levels(&mut self, ui: &mut Ui) {
+        // Whatever is left after the values, names and a bit of preset name.
+        let width = ((ui.available_width() - 330.0) / 2.0).clamp(24.0, 110.0);
+        let advice = self.meters.advice().text();
+        let settings = &mut self.store.settings;
+        let output = &self.meters.output;
+        let gain = &mut settings.output_gain;
+        let output = meters::show(ui, "Out", output, gain, OUTPUT_GAINS, width, false)
+            .on_hover_text("Drag to change how loud everything is, or click to type");
+        ui.add_space(8.0);
+        let input = &self.meters.input;
+        let gain = &mut settings.input_gain;
+        let input =
+            meters::show(ui, "In", input, gain, INPUT_GAINS, width, true).on_hover_text(advice);
+        let done = |response: &egui::Response| {
+            response.drag_stopped() || response.changed() && !response.dragged()
         };
-        let label = RichText::new(text).size(12.0).color(style::MUTED);
-        ui.add_sized(vec2(46.0, 20.0), egui::Label::new(label));
-        ui.spacing_mut().slider_width = 96.0;
-        let slider = egui::Slider::new(level, LEVELS)
-            .show_value(false)
-            .trailing_fill(true);
-        let response = ui.add(slider).on_hover_text("Output level");
-        let response = response.accessible_name("Output level");
-        if response.changed() {
-            self.audio.set_level(*level);
-        }
-        if response.drag_stopped() || response.changed() && !response.dragged() {
+        if done(&input) || done(&output) {
             self.store.save();
         }
     }
@@ -240,8 +257,8 @@ impl Shell {
                 let new = self.store.settings.ports.as_ref();
                 if old.as_ref().map(|old| &old.output) != new.map(|new| &new.output) {
                     // Other headphones may be much louder.
-                    self.store.settings.level = FIRST_LEVEL;
-                    self.audio.set_level(FIRST_LEVEL);
+                    let gain = &mut self.store.settings.output_gain;
+                    *gain = gain.min(FIRST_OUTPUT_GAIN);
                 }
                 self.store.save();
                 self.start_audio(ctx);

@@ -9,9 +9,11 @@ pub mod audio;
 mod audio_panel;
 mod chrome;
 mod document;
+pub mod effects;
 pub mod files;
 pub mod keys;
 pub mod latency;
+pub mod meters;
 pub mod offscreen;
 mod overlay;
 pub mod pointer;
@@ -20,26 +22,33 @@ pub mod settings;
 pub mod silent;
 pub mod stage;
 pub mod style;
+mod tape;
 #[cfg(test)]
 mod tests;
 pub mod value;
 pub mod view;
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use eframe::{
     egui::{self, Id, Pos2, Rect, Ui, ViewportCommand},
     egui_wgpu,
 };
 use tonebench_dsp::Descriptor;
-use tonebench_engine::{BlockId, Error, MAX_BLOCKS, engine};
+use tonebench_engine::{BlockId, Error, MAX_BLOCKS};
 
 use self::{
     audio::Audio,
     chrome::Drawer,
     document::{Document, Popup},
+    effects::engine,
     files::{Dialog, Files},
     keys::Command,
+    meters::Meters,
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
     session::Session,
@@ -55,6 +64,8 @@ const LONGEST_STEP: f64 = 0.1;
 const FIRST_STEP: f64 = 1.0 / 60.0;
 /// Wait before trying a busy engine again.
 const RETRY_SECONDS: f32 = 0.005;
+/// Time between looks at files that are being loaded.
+const LOADING_SECONDS: f32 = 0.03;
 /// Wait before freeing removed effects, by when they have faded out.
 const COLLECT_SECONDS: f64 = 0.2;
 /// How long a message stays.
@@ -65,10 +76,13 @@ pub struct Shell {
     session: Session,
     store: Store,
     audio: Audio,
+    meters: Meters,
     /// Runs the engine while there is no live audio.
     silent: Option<Silent>,
     stage: Stage,
     pointer: Pointer,
+    /// Where the tapes of the last frame are, which are not part of the board.
+    tapes: Vec<Rect>,
     files: Files,
     document: Document,
     drawer: Option<Drawer>,
@@ -127,11 +141,13 @@ impl Shell {
         stage.set_reduced_motion(store.settings.reduced_motion);
         Self {
             session: Session::new(controller),
-            audio: Audio::new(store.settings.level),
+            audio: Audio::default(),
+            meters: Meters::default(),
             silent: Some(Silent::start(processor)),
             store,
             stage,
             pointer: Pointer::default(),
+            tapes: Vec::new(),
             files: Files::default(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
@@ -171,6 +187,8 @@ impl Shell {
         self.poll_files(&ctx);
         self.poll_audio(&ctx);
         self.guard_closing(&ctx);
+        self.take_dropped_files(&ctx);
+        self.watch_levels(&ctx, now);
 
         // The board goes behind the chrome, but is drawn once this frame's
         // input has been handled.
@@ -186,6 +204,7 @@ impl Shell {
         self.handle_carry(&ctx, clear);
         self.apply_intents(&ctx);
         self.stage.show(self.session.chain());
+        self.apply_gains();
         self.sync_engine(&ctx, now);
 
         let elapsed = match self.last_frame {
@@ -235,12 +254,16 @@ impl Shell {
             }
             Err(error) => self.notify(ctx, format!("The engine refused a change: {error}")),
         }
+        if self.session.collect() {
+            // Loaded files are handed over by looking again.
+            if let Some(silent) = &self.silent {
+                silent.wake();
+            }
+            ctx.request_repaint_after_secs(LOADING_SECONDS);
+        }
         // Removed effects can be large, so do not keep them until the next edit.
         match self.collect_at {
-            Some(at) if now >= at => {
-                self.session.collect();
-                self.collect_at = None;
-            }
+            Some(at) if now >= at => self.collect_at = None,
             Some(at) => ctx.request_repaint_after_secs((at - now) as f32),
             None => {}
         }
@@ -253,6 +276,7 @@ impl Shell {
         let is_board = |position: Pos2| {
             !blocked
                 && clear.contains(position)
+                && !self.tapes.iter().any(|tape| tape.contains(position))
                 && ctx.layer_id_at(position).is_none_or(|top| top == layer)
         };
         let (events, fine) = ctx.input(|i| (i.events.clone(), i.modifiers.shift));
@@ -291,7 +315,7 @@ impl Shell {
             match intent {
                 Intent::Insert { index } => {
                     if let Some((id, effect)) = self.stage.take_dropped() {
-                        self.add(ctx, id, effect, index);
+                        self.add(ctx, id, effect, index, None);
                     }
                 }
                 Intent::Move { id, index } => self.session.move_to(id, index),
@@ -319,11 +343,25 @@ impl Shell {
         }
     }
 
-    fn add(&mut self, ctx: &egui::Context, id: BlockId, effect: &'static Descriptor, index: usize) {
+    fn add(
+        &mut self,
+        ctx: &egui::Context,
+        id: BlockId,
+        effect: &'static Descriptor,
+        index: usize,
+        file: Option<&Path>,
+    ) {
         self.session.commit();
         if let Err(error) = self.session.insert(id, effect, index) {
             self.notify(ctx, sentence(&error));
             return;
+        }
+        match file {
+            Some(file) => {
+                self.session.set_file(id, file);
+                self.remember_folder(file);
+            }
+            None => self.choose_file(ctx, id),
         }
         self.session.commit();
         self.selected = Some(id);
@@ -331,13 +369,19 @@ impl Shell {
         ctx.request_repaint();
     }
 
-    /// Adds an effect after the selected block, or at the end.
-    fn add_after_selection(&mut self, ctx: &egui::Context, effect: &'static Descriptor) {
+    /// Adds an effect after the selected block, or at the end. If it needs a
+    /// file and none is given, asks for one.
+    fn add_after_selection(
+        &mut self,
+        ctx: &egui::Context,
+        effect: &'static Descriptor,
+        file: Option<&Path>,
+    ) {
         let index = (self.selected)
             .and_then(|id| self.session.index(id))
             .map_or(MAX_BLOCKS, |index| index + 1);
         match self.session.new_id() {
-            Ok(id) => self.add(ctx, id, effect, index),
+            Ok(id) => self.add(ctx, id, effect, index, file),
             Err(error) => self.notify(ctx, sentence(&error)),
         }
     }
@@ -469,6 +513,11 @@ impl Shell {
                     self.session
                         .move_to(id, index.saturating_add_signed(places));
                     self.reveal = Some(id);
+                }
+            }
+            Command::File => {
+                if let Some(id) = block {
+                    self.choose_file(ctx, id);
                 }
             }
             Command::Bypass => {

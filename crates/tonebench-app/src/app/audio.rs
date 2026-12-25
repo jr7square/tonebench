@@ -7,7 +7,6 @@
 use std::{
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU32, Ordering::Relaxed},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::Duration,
@@ -15,22 +14,23 @@ use std::{
 
 use eframe::egui;
 use tonebench_audio::{Callback, Config, Connection, Error, Event, Format, Ports, Stats, Stream};
-use tonebench_dsp::{Ramp, db_to_gain};
+use tonebench_dsp::Ramp;
 use tonebench_engine::Processor;
 
-use super::settings::{LEVELS, PortChoice};
+use super::settings::PortChoice;
 
 /// Name shown to other audio software.
 const CLIENT: &str = "Tonebench";
 /// Time between health checks.
 const CHECK: Duration = Duration::from_millis(250);
-/// Time over which the output level moves, also when audio starts.
-const FADE_SECONDS: f32 = 0.05;
+/// Time over which audio fades in.
+const FADE_SECONDS: f32 = 0.2;
 
 /// Where live audio stands.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
     /// Not in use.
+    #[default]
     Off,
     /// Connecting.
     Starting,
@@ -62,6 +62,7 @@ enum Job {
 }
 
 /// Handle to the audio thread.
+#[derive(Default)]
 pub struct Audio {
     /// Current state.
     pub state: State,
@@ -72,27 +73,9 @@ pub struct Audio {
     /// Number of the latest attempt to connect.
     attempt: u64,
     stats: Arc<Mutex<Option<Stats>>>,
-    /// Bits of the output gain.
-    level: Arc<AtomicU32>,
 }
 
 impl Audio {
-    /// Prepares without contacting any server.
-    #[must_use]
-    pub fn new(level: f32) -> Self {
-        let audio = Self {
-            state: State::Off,
-            ports: None,
-            jobs: None,
-            reports: None,
-            attempt: 0,
-            stats: Arc::default(),
-            level: Arc::default(),
-        };
-        audio.set_level(level);
-        audio
-    }
-
     /// Asks which ports there are.
     pub fn list(&mut self, ctx: &egui::Context) {
         self.send(ctx, Job::List);
@@ -113,7 +96,7 @@ impl Audio {
     /// Plays an engine made for the format in [`Report::Opened`].
     pub fn play(&mut self, ctx: &egui::Context, processor: Processor, sample_rate: f32) {
         self.state = State::Live;
-        let callback = callback(processor, sample_rate, self.level.clone());
+        let callback = callback(processor, sample_rate);
         self.send(ctx, Job::Play(self.attempt, callback));
     }
 
@@ -124,16 +107,6 @@ impl Audio {
         if self.jobs.is_some() {
             self.send(ctx, Job::Stop);
         }
-    }
-
-    /// Sets the output level in decibels.
-    pub fn set_level(&self, level: f32) {
-        let gain = if level <= *LEVELS.start() {
-            0.0
-        } else {
-            db_to_gain(level.min(*LEVELS.end()))
-        };
-        self.level.store(gain.to_bits(), Relaxed);
     }
 
     /// Health of the running stream.
@@ -275,17 +248,16 @@ impl Worker {
     }
 }
 
-/// Runs the engine and the output level on the audio thread.
-fn callback(mut processor: Processor, sample_rate: f32, level: Arc<AtomicU32>) -> Callback {
-    let mut gain = Ramp::new(0.0, (sample_rate * FADE_SECONDS) as u32);
+/// Runs the engine on the audio thread, starting gently.
+fn callback(mut processor: Processor, sample_rate: f32) -> Callback {
+    let mut fade = Ramp::new(0.0, (sample_rate * FADE_SECONDS) as u32);
+    fade.set(1.0);
     Box::new(move |left, right| {
         processor.process(left, right);
-        let target = f32::from_bits(level.load(Relaxed));
-        if target != gain.target() {
-            gain.set(target);
-        }
         for (l, r) in left.iter_mut().zip(right) {
-            let gain = gain.tick();
+            // Squared, so that it is still silent while the engine moves to
+            // the player's output gain.
+            let gain = fade.tick().powi(2);
             *l = safe(*l * gain);
             *r = safe(*r * gain);
         }
@@ -306,21 +278,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn output_level_fades_in_and_is_limited() {
-        let (_controller, processor) = tonebench_engine::engine(48_000.0, 64);
-        let audio = Audio::new(-20.0);
-        let mut play = callback(processor, 48_000.0, audio.level.clone());
+    fn output_fades_in_and_is_limited() {
+        let (_controller, mut processor) = tonebench_engine::engine(48_000.0, 64);
+        processor.set_safety(false);
+        let mut play = callback(processor, 48_000.0);
         let mut run = |input: f32| {
-            let (mut left, mut right) = (vec![input; 4800], vec![f32::NAN; 4800]);
+            let (mut left, mut right) = (vec![input; 9600], vec![f32::NAN; 9600]);
             play(&mut left, &mut right);
             assert!(right.iter().all(|sample| *sample == 0.0));
             left
         };
-        let start = run(1.0);
-        assert!(start[0] < 0.001 && start.is_sorted());
-        assert!((start[4799] - 0.1).abs() < 1e-4);
-        assert_eq!(run(1e9)[4799], 1.0);
-        audio.set_level(-60.0);
-        assert_eq!(run(1.0)[4799], 0.0);
+        let start = run(0.5);
+        // The engine's gain takes up to 20 ms.
+        assert!(start[960] < 0.01 && start.is_sorted());
+        assert!((start[9599] - 0.5).abs() < 1e-3);
+        assert_eq!(run(1e9)[9599], 1.0);
     }
 }

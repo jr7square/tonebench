@@ -5,12 +5,18 @@
 //! many attempts that takes, so nothing is lost and only the latest value of a
 //! moving control is sent.
 
-use std::collections::HashMap;
-
-use tonebench_dsp::{Descriptor, effects, find_effect};
-use tonebench_engine::{
-    BlockId, Controller, Error, MAX_BLOCKS, Preset, PresetBlock, Processor, engine,
+use std::{
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
 };
+
+use tonebench_dsp::Descriptor;
+use tonebench_engine::{
+    BlockId, Controller, Error, FileStatus, Levels, MAX_BLOCKS, Preset, PresetBlock, PresetFile,
+    Processor, engine,
+};
+
+use super::effects;
 
 /// Most undo steps kept.
 const HISTORY: usize = 256;
@@ -29,6 +35,17 @@ pub struct Block {
     pub values: Vec<f32>,
     /// Whether it is switched off.
     pub bypassed: bool,
+    /// The capture or impulse response it uses.
+    pub file: Option<ChosenFile>,
+}
+
+/// A file as chosen on one occasion. Choosing it again makes another, because
+/// its contents may have changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChosenFile {
+    /// Where it is.
+    pub path: PathBuf,
+    choice: u64,
 }
 
 impl Block {
@@ -38,6 +55,7 @@ impl Block {
             effect,
             values: effect.params.iter().map(|spec| spec.default).collect(),
             bypassed: false,
+            file: None,
         }
     }
 
@@ -45,6 +63,7 @@ impl Block {
         self.effect.id == other.effect.id
             && self.values == other.values
             && self.bypassed == other.bypassed
+            && self.file == other.file
     }
 }
 
@@ -64,7 +83,9 @@ struct Ids {
 
 impl Ids {
     fn next(&mut self) -> Result<BlockId, Error> {
-        let effect = effects().next().map_or("", |effect| effect.id);
+        let effect = tonebench_dsp::effects()
+            .next()
+            .map_or("", |effect| effect.id);
         let id = self.controller.insert(effect, 0)?;
         self.controller.remove(id)?;
         self.processor.settle();
@@ -84,6 +105,17 @@ pub struct Session {
     redo: Vec<Vec<Block>>,
     /// The engine's identifiers by ours.
     links: HashMap<BlockId, BlockId>,
+    choices: u64,
+    /// Expected contents of chosen files, by choice.
+    hashes: HashMap<u64, String>,
+    /// Choices whose contents turned out to be different.
+    changed: HashSet<u64>,
+    /// The choice the engine has for each of our blocks.
+    loaded: HashMap<BlockId, u64>,
+    /// Whether files the engine was sent have yet to be checked.
+    loading: bool,
+    /// Input and output gain in decibels.
+    gains: [f32; 2],
     /// Whether to replace the engine's chain in one go.
     reload: bool,
     progress: Progress,
@@ -118,6 +150,12 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             links: HashMap::new(),
+            choices: 0,
+            hashes: HashMap::new(),
+            changed: HashSet::new(),
+            loaded: HashMap::new(),
+            loading: false,
+            gains: [0.0; 2],
             reload: false,
             progress: Progress::default(),
         }
@@ -129,6 +167,17 @@ impl Session {
         self.controller = controller;
         self.links.clear();
         self.reload = true;
+    }
+
+    /// Sets the gain before the chain and after it, in decibels. They are not
+    /// part of the preset or its history.
+    pub fn set_gains(&mut self, input: f32, output: f32) {
+        self.gains = [input, output];
+    }
+
+    /// Levels since the last call.
+    pub fn take_levels(&mut self) -> Levels {
+        self.controller.take_levels()
     }
 
     /// The chain, from input to output.
@@ -215,6 +264,42 @@ impl Session {
         }
     }
 
+    /// Chooses the file of a block that needs one.
+    pub fn set_file(&mut self, id: BlockId, path: &Path) {
+        let file = self.choose(path.to_owned());
+        if let Some(block) = self.chain.iter_mut().find(|block| block.id == id)
+            && effects::file_need(block.effect).is_some()
+        {
+            block.file = Some(file);
+        }
+    }
+
+    fn choose(&mut self, path: PathBuf) -> ChosenFile {
+        self.choices += 1;
+        ChosenFile {
+            // Keeps it valid if the working directory changes.
+            path: std::path::absolute(&path).unwrap_or(path),
+            choice: self.choices,
+        }
+    }
+
+    /// How a block's file is doing, if it has one.
+    #[must_use]
+    pub fn file_status(&self, id: BlockId) -> Option<FileStatus> {
+        let file = self.block(id)?.file.as_ref()?;
+        if self.loaded.get(&id) != Some(&file.choice) {
+            return Some(FileStatus::Loading);
+        }
+        let engine = self.links.get(&id)?;
+        let mut blocks = self.controller.blocks().iter();
+        let block = blocks.find(|block| block.id() == *engine)?;
+        let status = block.file()?.status().clone();
+        if status == FileStatus::Ready && self.changed.contains(&file.choice) {
+            return Some(FileStatus::Changed);
+        }
+        Some(status)
+    }
+
     /// Sets a parameter, clamped to its range.
     pub fn set_value(&mut self, id: BlockId, param: usize, value: f32) {
         if let Some(block) = self.chain.iter_mut().find(|block| block.id == id)
@@ -293,7 +378,7 @@ impl Session {
         }
         let mut chain = Vec::with_capacity(preset.blocks.len());
         for source in &preset.blocks {
-            let effect = find_effect(&source.effect)
+            let effect = effects::find(&source.effect)
                 .ok_or_else(|| Error::UnknownEffect(source.effect.clone()))?;
             let mut block = Block::new(self.ids.next()?, effect);
             block.bypassed = source.bypassed;
@@ -307,6 +392,16 @@ impl Session {
                         param: param.clone(),
                     })?;
                 block.values[index] = effect.params[index].clamp(*value);
+            }
+            if let Some(file) = &source.file {
+                if effects::file_need(effect).is_none() {
+                    return Err(Error::NoFile(effect.id));
+                }
+                let chosen = self.choose(file.path.clone());
+                if let Some(hash) = &file.sha256 {
+                    self.hashes.insert(chosen.choice, hash.clone());
+                }
+                block.file = Some(chosen);
             }
             chain.push(block);
         }
@@ -325,6 +420,10 @@ impl Session {
         let blocks = self.chain.iter().map(|block| PresetBlock {
             effect: block.effect.id.to_owned(),
             bypassed: block.bypassed,
+            file: block.file.as_ref().map(|file| PresetFile {
+                path: file.path.clone(),
+                sha256: self.hashes.get(&file.choice).cloned(),
+            }),
             params: (block.effect.params.iter().zip(&block.values))
                 .map(|(spec, value)| (spec.id.to_owned(), *value))
                 .collect(),
@@ -345,9 +444,33 @@ impl Session {
         self.saved = chain;
     }
 
-    /// Frees effects the engine has finished with.
-    pub fn collect(&mut self) {
+    /// Frees effects the engine has finished with and puts loaded files to
+    /// use. Returns whether files are still being loaded.
+    pub fn collect(&mut self) -> bool {
         self.controller.collect();
+        if self.loading {
+            self.check_contents();
+            self.loading = self.controller.is_loading();
+        }
+        self.loading
+    }
+
+    /// Learns the contents of files chosen for the first time, and compares
+    /// the others with what is expected of them.
+    fn check_contents(&mut self) {
+        let engine = self.controller.preset("");
+        for (block, source) in self.controller.blocks().iter().zip(engine.blocks) {
+            let Some(hash) = source.file.and_then(|file| file.sha256) else {
+                continue;
+            };
+            let ours = (self.links.iter()).find(|(_, engine)| **engine == block.id());
+            if let Some(choice) = ours.and_then(|(ours, _)| self.loaded.get(ours)) {
+                let expected = self.hashes.entry(*choice).or_insert_with(|| hash.clone());
+                if !expected.eq_ignore_ascii_case(&hash) {
+                    self.changed.insert(*choice);
+                }
+            }
+        }
     }
 
     /// Brings the engine to the same state as the chain, or as close as it can
@@ -366,6 +489,7 @@ impl Session {
     #[cfg(test)]
     pub fn is_synced(&self) -> bool {
         self.controller.preset("") == self.preset("")
+            && self.gains == [self.controller.input_gain(), self.controller.output_gain()]
     }
 
     fn sent(&mut self, retired: bool) {
@@ -374,12 +498,26 @@ impl Session {
     }
 
     fn reconcile(&mut self) -> Result<(), Error> {
+        let [input, output] = self.gains;
+        if self.controller.input_gain() != input {
+            self.controller.set_input_gain(input)?;
+            self.sent(false);
+        }
+        if self.controller.output_gain() != output {
+            self.controller.set_output_gain(output)?;
+            self.sent(false);
+        }
         if self.reload {
             self.controller.load(&self.preset(""))?;
             let ids = self.chain.iter().map(|block| block.id);
             self.links = ids
                 .zip(self.controller.blocks().iter().map(|block| block.id()))
                 .collect();
+            let files = self.chain.iter();
+            self.loaded = files
+                .filter_map(|block| Some((block.id, block.file.as_ref()?.choice)))
+                .collect();
+            self.loading = true;
             self.reload = false;
             self.sent(true);
             return Ok(());
@@ -396,9 +534,11 @@ impl Session {
             let mut engine = find(&self.controller).ok_or(Error::UnknownBlock)?;
             if engine.effect().id != block.effect.id {
                 self.controller.replace(id, block.effect.id)?;
+                self.loaded.remove(&block.id);
                 self.sent(true);
                 engine = find(&self.controller).ok_or(Error::UnknownBlock)?;
             }
+            self.reconcile_file(id, &block)?;
             if engine.is_bypassed() != block.bypassed {
                 self.controller.set_bypassed(id, block.bypassed)?;
                 self.sent(false);
@@ -415,6 +555,26 @@ impl Session {
         Ok(())
     }
 
+    fn reconcile_file(&mut self, id: BlockId, block: &Block) -> Result<(), Error> {
+        let loaded = self.loaded.get(&block.id).copied();
+        match &block.file {
+            Some(file) if loaded != Some(file.choice) => {
+                self.controller.set_file(id, &file.path)?;
+                self.loaded.insert(block.id, file.choice);
+                self.loading = true;
+                self.sent(true);
+            }
+            None if loaded.is_some() => {
+                // Starts again without a file; values are kept.
+                self.controller.replace(id, block.effect.id)?;
+                self.loaded.remove(&block.id);
+                self.sent(true);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn reconcile_removals(&mut self) -> Result<(), Error> {
         let gone: Vec<_> = (self.links.iter())
             .filter(|(ours, _)| self.chain.iter().all(|block| block.id != **ours))
@@ -423,6 +583,7 @@ impl Session {
         for (ours, engine) in gone {
             self.controller.remove(engine)?;
             self.links.remove(&ours);
+            self.loaded.remove(&ours);
             self.sent(true);
         }
         Ok(())
@@ -464,13 +625,13 @@ mod tests {
     use super::*;
 
     fn session() -> (Session, Processor) {
-        let (controller, processor) = engine(48_000.0, 64);
+        let (controller, processor) = effects::engine(48_000.0, 64);
         (Session::new(controller), processor)
     }
 
     fn add(session: &mut Session, effect: &str) -> BlockId {
         let id = session.new_id().unwrap();
-        let effect = find_effect(effect).unwrap();
+        let effect = effects::find(effect).unwrap();
         session.insert(id, effect, usize::MAX).unwrap();
         id
     }
@@ -524,13 +685,13 @@ mod tests {
             match (random(9), picked) {
                 (0 | 1, _) if len < MAX_BLOCKS => {
                     let id = session.new_id().unwrap();
-                    let effect = find_effect(["gain", "eq"][random(2)]).unwrap();
+                    let effect = effects::find(["gain", "eq"][random(2)]).unwrap();
                     session.insert(id, effect, random(len + 1)).unwrap();
                 }
                 (2, Some(id)) => session.remove(id),
                 (3, Some(id)) => session.move_to(id, random(len)),
                 (4, Some(id)) => {
-                    session.replace(id, find_effect(["gain", "eq"][random(2)]).unwrap());
+                    session.replace(id, effects::find(["gain", "eq"][random(2)]).unwrap());
                 }
                 (5, Some(id)) => session.set_travel(id, 0, random(100) as f32 / 99.0),
                 (6, Some(id)) => session.set_bypassed(id, random(2) == 0),
@@ -653,6 +814,81 @@ mod tests {
         assert_eq!(session.block(id).unwrap().values[1], 120.0);
     }
 
+    fn capture(name: &str) -> PathBuf {
+        let fixtures = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tonebench-captures/tests/fixtures"
+        );
+        Path::new(fixtures).join(name)
+    }
+
+    fn finish_loading(session: &mut Session, processor: &mut Processor) {
+        session.sync_engine().unwrap();
+        while session.collect() {
+            processor.settle();
+            std::thread::yield_now();
+        }
+        processor.settle();
+        assert!(!session.sync_engine().unwrap().busy);
+    }
+
+    #[test]
+    fn files_follow_undo_swaps_and_reloads() {
+        let (mut session, mut processor) = session();
+        let id = add(&mut session, "nam");
+        assert_eq!(session.file_status(id), None);
+        session.commit();
+        session.set_file(id, &capture("lstm.nam"));
+        session.commit();
+        assert_eq!(session.file_status(id), Some(FileStatus::Loading));
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(session.file_status(id), Some(FileStatus::Ready));
+        let complete = session.preset("x");
+        assert!(complete.blocks[0].file.as_ref().unwrap().sha256.is_some());
+
+        session.undo();
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(engine_preset(&session), session.preset("x"));
+        assert_eq!(session.preset("x").blocks[0].file, None);
+
+        session.redo();
+        session.replace(id, effects::find("cab").unwrap());
+        session.commit();
+        finish_loading(&mut session, &mut processor);
+        session.undo();
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(session.preset("x"), complete);
+        assert_eq!(engine_preset(&session), complete);
+
+        session.set_file(id, Path::new("/nowhere/lost.nam"));
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(session.file_status(id), Some(FileStatus::Missing));
+    }
+
+    #[test]
+    fn a_file_that_changed_is_noticed_even_after_removal_and_undo() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("amp.nam");
+        std::fs::copy(capture("lstm.nam"), &path).unwrap();
+        let (mut session, mut processor) = session();
+        let id = add(&mut session, "nam");
+        session.set_file(id, &path);
+        session.commit();
+        finish_loading(&mut session, &mut processor);
+
+        session.remove(id);
+        session.commit();
+        finish_loading(&mut session, &mut processor);
+        std::fs::copy(capture("wavenet.nam"), &path).unwrap();
+        session.undo();
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(session.file_status(id), Some(FileStatus::Changed));
+        // Choosing it again accepts it.
+        session.set_file(id, &path);
+        finish_loading(&mut session, &mut processor);
+        assert_eq!(session.file_status(id), Some(FileStatus::Ready));
+    }
+
     #[test]
     fn a_bad_preset_leaves_the_chain_alone() {
         let (mut session, _processor) = session();
@@ -662,6 +898,7 @@ mod tests {
             let block = PresetBlock {
                 effect: effect.to_owned(),
                 bypassed: false,
+                file: None,
                 params: [(param.to_owned(), 0.0)].into(),
             };
             assert!(session.load(&Preset::new("bad", vec![block])).is_err());

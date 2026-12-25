@@ -17,6 +17,7 @@ pub fn format(spec: &ParamSpec, value: f32) -> String {
         }
         "Hz" if value >= 999.5 => format!("{} kHz", significant(value / 1000.0)),
         "ms" if value >= 999.5 => format!("{} s", significant(value / 1000.0)),
+        "deg" => format!("{}\u{b0}", significant(value)),
         "" => significant(value),
         unit => format!("{} {unit}", significant(value)),
     }
@@ -58,6 +59,7 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
         ("k" | "khz", "hz") => 1000.0,
         ("s" | "sec", "ms") => 1000.0,
         ("ms", "s") => 0.001,
+        ("\u{b0}", "deg") => 1.0,
         _ => return None,
     };
     let value = number * factor;
@@ -96,6 +98,7 @@ mod tests {
             ("ms", 1250.0, "1.25 s"),
             ("%", 45.0, "45.0 %"),
             ("%", 100.0, "100 %"),
+            ("deg", 90.0, "90.0\u{b0}"),
             ("", 0.8, "0.80"),
             ("", -0.001, "0.00"),
         ];
@@ -122,7 +125,7 @@ mod tests {
 
     #[test]
     fn every_formatted_value_can_be_typed_back() {
-        for spec in tonebench_dsp::effects().flat_map(|effect| effect.params) {
+        for spec in crate::app::effects::all().flat_map(|effect| effect.params) {
             for travel in [0.0, 0.21, 0.5, 0.83, 1.0] {
                 let value = spec.from_travel(travel);
                 let text = format(spec, value);

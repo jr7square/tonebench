@@ -41,6 +41,8 @@ pub enum Command {
     Bypass,
     /// Choose a replacement for the selected block.
     Swap,
+    /// Choose the file of the selected block.
+    File,
     /// Remove the selected block.
     Remove,
     /// Clear the selection.
@@ -87,6 +89,7 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::A => Some(Command::Audio),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
+        Key::F => Some(Command::File),
         Key::Delete | Key::Backspace => Some(Command::Remove),
         Key::Escape => Some(Command::Deselect),
         _ => None,
@@ -156,6 +159,7 @@ pub const HELP: [(&str, &[Shortcut]); 4] = [
             (&["CMD+\u{2190}", "CMD+\u{2192}"], "Move along the chain"),
             (&["G"], "Add gear"),
             (&["S"], "Swap"),
+            (&["F"], "Choose its capture or cabinet"),
             (&["Del"], "Remove"),
         ],
     ),

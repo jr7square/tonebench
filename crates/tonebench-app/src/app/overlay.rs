@@ -197,6 +197,7 @@ impl Shell {
             self.empty_board(&ctx, clear);
             return;
         }
+        self.tapes(ui, clear);
         if self.stage.is_dragging() {
             return;
         }
@@ -248,7 +249,13 @@ impl Shell {
         let bypassed = block.bypassed;
         let middle = rect.center().x;
         let below = rect.bottom() + GAP + 7.0;
-        let top = below.min(clear.bottom() - HEIGHT - GAP);
+        let lowest = clear.bottom() - HEIGHT - GAP;
+        let above = rect.top() - HEIGHT - GAP - 7.0;
+        let top = if below > lowest && above >= clear.top() {
+            above
+        } else {
+            below.min(lowest)
+        };
         if rect.bottom() < clear.top() || rect.top() > clear.bottom() {
             return;
         }

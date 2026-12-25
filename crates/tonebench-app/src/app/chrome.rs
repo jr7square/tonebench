@@ -4,11 +4,11 @@ use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, Frame, Key, Layout, Margin, Modifiers, Panel, Rect,
     Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
-use tonebench_dsp::{Descriptor, effects};
+use tonebench_dsp::Descriptor;
 use tonebench_engine::BlockId;
 
 use super::{
-    Shell,
+    Shell, effects,
     keys::{Command, shortcut},
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
@@ -259,8 +259,9 @@ impl Shell {
                 self.session.replace(id, effect);
                 self.session.commit();
                 self.drawer = None;
+                self.choose_file(ui.ctx(), id);
             }
-            (Some(effect), None) => self.add_after_selection(ui.ctx(), effect),
+            (Some(effect), None) => self.add_after_selection(ui.ctx(), effect, None),
             (None, _) => {}
         }
     }
@@ -269,7 +270,7 @@ impl Shell {
 /// Effects whose names contain every word of `search`, by name.
 fn matching(search: &str, except: Option<&Descriptor>) -> Vec<&'static Descriptor> {
     let search = search.to_lowercase();
-    let mut found: Vec<_> = effects()
+    let mut found: Vec<_> = effects::all()
         .filter(|effect| except.is_none_or(|except| except.id != effect.id))
         .filter(|effect| {
             let name = effect.name.to_lowercase();
@@ -329,9 +330,10 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     thumbnail(ui.painter(), picture, gear::face(effect));
     let left = rect.left() + 66.0;
     let painter = ui.painter().with_clip_rect(rect.shrink(4.0));
-    let controls = match effect.params.len() {
-        1 => "1 control".to_owned(),
-        count => format!("{count} controls"),
+    let controls = match (effects::file_need(effect), effect.params.len()) {
+        (Some(need), _) => format!("Plays a .{} file", need.extension),
+        (None, 1) => "1 control".to_owned(),
+        (None, count) => format!("{count} controls"),
     };
     let middle = rect.center().y;
     painter.text(
@@ -429,7 +431,7 @@ mod tests {
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
-        assert_eq!(names("").len(), effects().count());
+        assert_eq!(names("").len(), effects::all().count());
         let eq = tonebench_dsp::find_effect("eq");
         assert!(
             matching("parametric", eq)

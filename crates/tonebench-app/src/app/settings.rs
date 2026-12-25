@@ -2,6 +2,7 @@
 
 use std::{
     fs, io,
+    ops::RangeInclusive,
     path::PathBuf,
     sync::mpsc::{Sender, channel},
     thread::JoinHandle,
@@ -9,14 +10,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::files::{self, Overwrite};
+use super::files;
 
 /// Buffer sizes offered, in samples.
 pub const BUFFERS: [u32; 4] = [64, 128, 256, 512];
-/// Output level range in decibels. The bottom is silence.
-pub const LEVELS: std::ops::RangeInclusive<f32> = -60.0..=0.0;
-/// Output level until the player raises it, quiet enough for any headphones.
-pub const FIRST_LEVEL: f32 = -36.0;
+/// Input gains offered, in decibels.
+pub const INPUT_GAINS: RangeInclusive<f32> = -24.0..=24.0;
+/// Output gains offered, in decibels.
+pub const OUTPUT_GAINS: RangeInclusive<f32> = -60.0..=12.0;
+/// Output gain until the player raises it, quiet enough for any headphones.
+pub const FIRST_OUTPUT_GAIN: f32 = -30.0;
 
 /// Everything that is remembered.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,10 +29,14 @@ pub struct Settings {
     pub reduced_motion: bool,
     /// Samples per audio callback to ask the server for.
     pub buffer: u32,
-    /// Output level in decibels.
-    pub level: f32,
+    /// Gain before the chain in decibels.
+    pub input_gain: f32,
+    /// Gain after the chain in decibels.
+    pub output_gain: f32,
     /// Where to record and play. Absent until the player has chosen.
     pub ports: Option<PortChoice>,
+    /// Where the last capture or impulse response was.
+    pub files: Option<PathBuf>,
 }
 
 /// Chosen audio ports, by [`tonebench_audio::Port::id`].
@@ -46,8 +53,10 @@ impl Default for Settings {
         Self {
             reduced_motion: false,
             buffer: 128,
-            level: FIRST_LEVEL,
+            input_gain: 0.0,
+            output_gain: FIRST_OUTPUT_GAIN,
             ports: None,
+            files: None,
         }
     }
 }
@@ -58,11 +67,15 @@ impl Settings {
         if !BUFFERS.contains(&settings.buffer) {
             settings.buffer = Self::default().buffer;
         }
-        settings.level = if settings.level.is_finite() {
-            settings.level.clamp(*LEVELS.start(), *LEVELS.end())
-        } else {
-            FIRST_LEVEL
+        let limit = |gain: f32, range: RangeInclusive<f32>, otherwise| {
+            if gain.is_finite() {
+                gain.clamp(*range.start(), *range.end())
+            } else {
+                otherwise
+            }
         };
+        settings.input_gain = limit(settings.input_gain, INPUT_GAINS, 0.0);
+        settings.output_gain = limit(settings.output_gain, OUTPUT_GAINS, FIRST_OUTPUT_GAIN);
         Ok(settings)
     }
 }
@@ -134,7 +147,7 @@ impl Writer {
                 while let Ok(newer) = texts.try_recv() {
                     text = newer;
                 }
-                if let Err(error) = files::write(&path, &text, &Overwrite::Always) {
+                if let Err(error) = files::replace(&path, &text) {
                     eprintln!("cannot save {}: {error}", path.display());
                 }
             }
@@ -192,8 +205,10 @@ mod tests {
 
     #[test]
     fn odd_values_cannot_make_it_loud() {
-        let settings = Settings::from_toml("level = nan\nbuffer = 7\nnew_option = 1").unwrap();
+        let settings =
+            Settings::from_toml("output_gain = nan\nbuffer = 7\nnew_option = 1").unwrap();
         assert_eq!(settings, Settings::default());
-        assert_eq!(Settings::from_toml("level = 40.0").unwrap().level, 0.0);
+        let settings = Settings::from_toml("output_gain = 90.0").unwrap();
+        assert_eq!(settings.output_gain, 12.0);
     }
 }
