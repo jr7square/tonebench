@@ -49,6 +49,7 @@ pictures!(
     "skylark",
     "split",
     "summit",
+    "tarn",
     "tremolo",
     "wah",
 );

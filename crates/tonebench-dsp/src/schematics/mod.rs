@@ -25,7 +25,7 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(beacon, clipper, sandstone, skylark,);
+pedals!(beacon, clipper, sandstone, skylark, tarn,);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
