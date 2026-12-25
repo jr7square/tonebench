@@ -4,6 +4,12 @@
 //! at once and can be heard one by one, in a hall they answer late, and a plate
 //! has none and is dense from the start (D. Griesinger, "Practical Processors and
 //! Programs for Digital Reverberation", AES 7th International Conference, 1989).
+//!
+//! The tone sets where high notes die away twice as fast as low ones. In good concert
+//! halls 4 kHz still lasts about 0.7 times as long as the middle does (L. Beranek,
+//! "Concert Halls and Opera Houses", 2nd ed., 2004), so half is reached well above
+//! that. The defaults stay near this: the tails are clear, and yet darker than the
+//! guitar in front of them.
 
 use super::reverb::{MAX_PRE_DELAY_MS, NO_REFLECTIONS, Reverb, Voice};
 use super::{log, percent};
@@ -34,7 +40,7 @@ static REVERB_VOICE: Voice = Voice {
         log("decay", "Decay", "s", [0.3, 2.8, 30.0]),
         percent("size", "Size", 100.0, 60.0),
         pre_delay(MAX_PRE_DELAY_MS, 20.0),
-        tone(4500.0),
+        tone(6000.0),
         percent("modulation", "Modulation", 100.0, 35.0),
         // Of the reverb alone: 0 is mono, and above 100 the sides are raised.
         percent("width", "Width", 150.0, 100.0),
@@ -68,7 +74,7 @@ static ROOM_VOICE: Voice = Voice {
         pre_delay(100.0, 4.0),
         percent("early", "Early", 100.0, 60.0),
         low_cut(110.0),
-        tone(5000.0),
+        tone(7500.0),
         percent("mix", "Mix", 100.0, 30.0),
     ],
     // Some are longer than such a room is wide, for the sake of modes: a loop has as
@@ -127,7 +133,7 @@ static HALL_VOICE: Voice = Voice {
         percent("size", "Size", 100.0, 70.0),
         pre_delay(MAX_PRE_DELAY_MS, 30.0),
         low_cut(140.0),
-        tone(4600.0),
+        tone(6500.0),
         percent("modulation", "Modulation", 100.0, 35.0),
         percent("mix", "Mix", 100.0, 30.0),
     ],
@@ -241,7 +247,7 @@ static CLOUD_VOICE: Voice = Voice {
         log("decay", "Decay", "s", [2.0, 14.0, 60.0]),
         percent("size", "Bloom", 100.0, 65.0),
         low_cut(180.0),
-        tone(3800.0),
+        tone(5500.0),
         percent("modulation", "Modulation", 100.0, 55.0),
         percent("duck", "Duck", 100.0, 35.0),
         percent("mix", "Mix", 100.0, 40.0),

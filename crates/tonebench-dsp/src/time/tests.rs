@@ -514,6 +514,20 @@ fn room_has_enough_modes_not_to_ring() {
     }
 }
 
+/// High notes last nearly as long as in a good hall, but never as long as the rest.
+#[test]
+fn default_tails_are_airy_but_darker_than_the_guitar() {
+    let ratios = ["reverb", "room", "hall", "plate", "cloud"].map(|id| {
+        let decay = if id == "room" { 0.8 } else { 3.0 };
+        let mut rig = Rig::new(id, RATE, &[("decay", decay)]);
+        let output = rig.run(&impulse((RATE * (decay + 0.5)) as usize));
+        let time = |hz| rt60(&octave_band(&output[0], hz)) + rt60(&octave_band(&output[1], hz));
+        (id, time(4000.0) / time(500.0))
+    });
+    let good = |(_, ratio): &(&str, f32)| (0.67..0.92).contains(ratio);
+    assert!(ratios.iter().all(good), "{ratios:?}");
+}
+
 /// The delays move to keep modes from ringing, which must not be heard as vibrato.
 /// Trained ears notice about 5 cents.
 #[test]
