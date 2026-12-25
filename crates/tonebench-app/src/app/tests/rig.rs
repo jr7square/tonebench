@@ -188,7 +188,7 @@ fn two_amps_in_stereo_take_one_step() {
     let _ = harness.shell.take_dialog();
     let amp = id(&harness, 1);
     harness.shell.selected = Some(amp);
-    key(&mut harness, Key::P);
+    key(&mut harness, Key::L);
     click(&mut harness, "NAM Capture");
     let _ = harness.shell.take_dialog();
     assert_eq!(rig(&harness), "gain [nam|nam] reverb");
@@ -198,7 +198,7 @@ fn two_amps_in_stereo_take_one_step() {
 
     // A third goes in the middle unless told otherwise.
     harness.shell.selected = Some(split);
-    key(&mut harness, Key::P);
+    key(&mut harness, Key::L);
     click(&mut harness, "NAM Capture");
     let _ = harness.shell.take_dialog();
     assert_eq!(rig(&harness), "gain [[nam|nam]|nam] reverb");

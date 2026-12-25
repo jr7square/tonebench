@@ -309,7 +309,7 @@ impl Shell {
             &[
                 (icon, label, "W", Command::Spread),
                 (Icon::SwapLanes, "Swap lanes", "S", Command::Swap),
-                (Icon::Parallel, "Add in parallel", "P", Command::Parallel),
+                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
                 (Icon::Copy, "Duplicate", "D", Command::Duplicate),
                 (
                     Icon::Bin,
@@ -322,7 +322,7 @@ impl Shell {
             &[
                 (Icon::Power, power, "Space", Command::Bypass),
                 (Icon::Swap, "Swap", "S", Command::Swap),
-                (Icon::Parallel, "Add in parallel", "P", Command::Parallel),
+                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
                 (Icon::Split, "Split here", "Y", Command::Split),
                 (Icon::Copy, "Duplicate", "D", Command::Duplicate),
                 (Icon::Bin, "Remove", "Del", Command::Remove),
@@ -500,6 +500,11 @@ impl Shell {
                     self.popup = Some(Popup::Audio(panel));
                 }
             }
+            Some(Popup::Library(panel)) => {
+                if let Some(panel) = self.library_view(ctx, panel) {
+                    self.popup = Some(Popup::Library(panel));
+                }
+            }
             Some(Popup::Unsaved(leave)) => {
                 if !self.session.is_modified() {
                     // Saved or undone in the meantime.
@@ -508,7 +513,11 @@ impl Shell {
                 }
                 let question = Question {
                     title: format!("Save changes to {}?", self.document.name),
-                    text: "They will be lost otherwise.",
+                    text: if self.files.library().is_some() {
+                        "Otherwise they are kept with your presets, under Unsaved edits."
+                    } else {
+                        "They will be lost otherwise."
+                    },
                     yes: "Save",
                     no: Some("Don't save"),
                 };
@@ -519,16 +528,16 @@ impl Shell {
                     Some(Answer::Cancel) => self.stay(),
                 }
             }
-            Some(Popup::Overwrite(save)) => {
+            Some(Popup::Overwrite(replacing)) => {
                 let question = Question {
-                    title: format!("Replace {}?", save.file_name()),
+                    title: format!("Replace {}?", replacing.file_name()),
                     text: "A different file with this name is already there.",
                     yes: "Replace",
                     no: None,
                 };
                 match question.ask(ctx) {
-                    None => self.popup = Some(Popup::Overwrite(save)),
-                    Some(Answer::Yes) => self.overwrite(ctx, save),
+                    None => self.popup = Some(Popup::Overwrite(replacing)),
+                    Some(Answer::Yes) => self.overwrite(ctx, replacing),
                     Some(Answer::No | Answer::Cancel) => self.stay(),
                 }
             }
@@ -593,20 +602,29 @@ impl Shell {
             .pivot(Align2::CENTER_BOTTOM)
             .order(Order::Tooltip);
         let mut dismissed = false;
+        let mut followed = false;
         area.show(ctx, |ui| {
             let frame = style::pill().inner_margin(Margin::symmetric(14, 6));
             frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    ui.set_min_height(34.0);
                     let label = ui.label(&notice.text);
                     ctx.accesskit_node_builder(label.id, |node| {
                         node.set_live(egui::accesskit::Live::Polite);
                     });
+                    if let Some(action) = &notice.action {
+                        let text = RichText::new(action.label()).font(style::strong(13.5));
+                        followed = ui.button(text.color(style::ACCENT)).clicked();
+                    }
                     dismissed = icon_button(ui, Icon::Close, "Dismiss", "", true).clicked();
                 });
             });
         });
-        if dismissed {
-            self.notice = None;
+        if followed || dismissed {
+            let action = self.notice.take().and_then(|notice| notice.action);
+            if let Some(action) = action.filter(|_| followed) {
+                self.follow(ctx, action);
+            }
         }
     }
 

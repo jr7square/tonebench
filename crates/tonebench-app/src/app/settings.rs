@@ -37,6 +37,9 @@ pub struct Settings {
     pub ports: Option<PortChoice>,
     /// Where the last capture or impulse response was.
     pub files: Option<PathBuf>,
+    /// File names of the presets to step through while playing, in order. Those
+    /// that do not exist are passed over.
+    pub set_list: Vec<String>,
 }
 
 /// Chosen audio ports, by [`tonebench_audio::Port::id`].
@@ -57,6 +60,7 @@ impl Default for Settings {
             output_gain: FIRST_OUTPUT_GAIN,
             ports: None,
             files: None,
+            set_list: Vec::new(),
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct Store {
     pub settings: Settings,
     /// Why the file could not be read, in which case it is left alone.
     pub problem: Option<String>,
+    /// Where the application keeps everything. Nothing is kept without it.
+    pub folder: Option<PathBuf>,
     writer: Option<Writer>,
 }
 
@@ -100,12 +106,14 @@ impl Store {
     /// Reads the player's settings.
     #[must_use]
     pub fn open() -> Self {
-        files::config_folder().map_or_else(Self::default, |folder| {
-            Self::at(folder.join("settings.toml"))
-        })
+        files::config_folder().map_or_else(Self::default, Self::at)
     }
 
-    fn at(path: PathBuf) -> Self {
+    /// Reads the settings in this folder.
+    #[must_use]
+    pub fn at(folder: PathBuf) -> Self {
+        let path = folder.join("settings.toml");
+        let folder = Some(folder);
         let read = match fs::read_to_string(&path) {
             Ok(text) => Settings::from_toml(&text).map_err(|error| error.message().to_owned()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Settings::default()),
@@ -115,10 +123,12 @@ impl Store {
             Ok(settings) => Self {
                 settings,
                 problem: None,
+                folder,
                 writer: Some(Writer::start(path)),
             },
             Err(problem) => Self {
                 problem: Some(problem),
+                folder,
                 ..Self::default()
             },
         }
@@ -176,7 +186,7 @@ mod tests {
     #[test]
     fn survive_a_restart() {
         let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("tonebench/settings.toml");
+        let path = folder.path().join("tonebench");
         let mut store = Store::at(path.clone());
         assert_eq!(store.settings, Settings::default());
         store.settings.buffer = 256;
@@ -184,6 +194,7 @@ mod tests {
             input: "Interface: \"X\":capture_AUX1".to_owned(),
             output: ["a:l", "a:r"].map(str::to_owned),
         });
+        store.settings.set_list = vec!["Lead 2.toml".to_owned()];
         store.save();
         let saved = store.settings.clone();
         drop(store);
@@ -195,7 +206,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("settings.toml");
         fs::write(&path, "buffer = \"a lot\"").unwrap();
-        let mut store = Store::at(path.clone());
+        let mut store = Store::at(folder.path().to_owned());
         assert!(store.problem.is_some());
         store.settings.buffer = 64;
         store.save();
