@@ -10,8 +10,8 @@
 //! diodes are single, both of which it calls stock. The input transistor is not
 //! fully published. It only follows the signal, and is assumed to be a typical
 //! BC264D. The op-amp that follows the level control with a gain of one is left out,
-//! and the bias is a fixed voltage. So are two coupling capacitors of 2.2 uF between
-//! points that rest at that same voltage, which only act below 6 Hz.
+//! and the bias is a fixed voltage. Two coupling capacitors of 2.2 uF are left out
+//! too: they join points that rest at that same voltage, and only act below 6 Hz.
 
 use super::{JRC4558, SILICON};
 use crate::drive::knob;
