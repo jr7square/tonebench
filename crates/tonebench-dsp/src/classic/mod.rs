@@ -5,24 +5,38 @@
 //! `circuit.rs`). Names and looks are our own; descriptions say which pedal each
 //! was inspired by.
 
+mod analog;
+mod breakwater;
+mod bucket;
+mod candela;
+mod capstan;
+#[cfg(test)]
+mod checks;
 mod emerald;
+mod governor;
 mod halcyon;
 mod honeycomb;
 mod keystone;
 mod mammoth;
+mod medium;
 mod monolith;
+mod odeon;
 mod orrery;
+mod parabola;
 mod parts;
 #[cfg(test)]
 mod reference;
+mod ridgeline;
 #[cfg(test)]
 mod schematic;
+mod springs;
 mod stages;
+mod stillwater;
 mod summit;
 #[cfg(test)]
 mod testing;
 
-use crate::Descriptor;
+use crate::{Descriptor, ParamSpec, Taper};
 
 pub(crate) static EFFECTS: &[Descriptor] = &[
     keystone::DESCRIPTOR,
@@ -33,7 +47,29 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
+    capstan::DESCRIPTOR,
+    parabola::DESCRIPTOR,
+    ridgeline::DESCRIPTOR,
+    candela::DESCRIPTOR,
+    governor::DESCRIPTOR,
+    odeon::DESCRIPTOR,
+    breakwater::DESCRIPTOR,
+    stillwater::DESCRIPTOR,
 ];
+
+/// The time between repeats: smallest, default and largest, in milliseconds. By its
+/// identifier the app knows that it can follow the tempo.
+const fn time(name: &'static str, [min, default, max]: [f32; 3]) -> ParamSpec {
+    ParamSpec {
+        id: "time",
+        name,
+        unit: "ms",
+        min,
+        max,
+        default,
+        taper: Taper::Log,
+    }
+}
 
 /// Share of an audio-taper pot at a 0 to 10 knob: a tenth of it half way up.
 fn audio_taper(knob: f32) -> f32 {
