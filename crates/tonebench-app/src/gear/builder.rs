@@ -12,6 +12,9 @@ pub const LABEL_CAP: f32 = 2.4;
 pub const KNOB_CLEARANCE: f32 = 3.0;
 /// From the edge of a knob to the middle of its label.
 pub const LABEL_OFFSET: f32 = 4.8;
+/// Space a toggle switch takes up.
+pub const TOGGLE_RADIUS: f32 = 6.4;
+const ON_CAP: f32 = 1.9;
 /// Jack position relative to the centre. The same everywhere, so cables
 /// between neighbours run level.
 const JACK_Y: f32 = -20.0;
@@ -44,15 +47,24 @@ pub struct Builder {
 
 impl Builder {
     pub fn new(size: Vec2) -> Self {
-        let mut builder = Self {
-            size,
-            parts: Vec::new(),
-        };
-        for (side, output) in [(-0.5, false), (0.5, true)] {
-            let y = size.y / 2.0 + JACK_Y;
-            builder.add(side * size.x, y, PartKind::Jack { output });
+        let mut builder = Self::without_jacks(size);
+        for output in [false, true] {
+            builder.jack(size.y / 2.0 + JACK_Y, output);
         }
         builder
+    }
+
+    pub fn without_jacks(size: Vec2) -> Self {
+        Self {
+            size,
+            parts: Vec::new(),
+        }
+    }
+
+    pub fn jack(&mut self, y: f32, output: bool) {
+        let edge = self.size.x / 2.0;
+        let x = if output { edge } else { -edge };
+        self.add(x, y, PartKind::Jack { output });
     }
 
     fn add(&mut self, x: f32, y: f32, kind: PartKind) {
@@ -133,6 +145,31 @@ impl Builder {
             },
         );
         self.label(x, y + radius + LABEL_OFFSET, name.text, LABEL_CAP, ink);
+    }
+
+    /// A two-position switch with its name below, on when it points up.
+    pub fn toggle(&mut self, x: f32, y: f32, name: Name, ink: Vec3) {
+        let param = name.param;
+        let radius = TOGGLE_RADIUS;
+        self.label(x, y - radius - 2.2, "ON", ON_CAP, ink);
+        self.add(x, y, PartKind::Toggle { param, radius });
+        self.label(
+            x,
+            y + radius + LABEL_OFFSET - 1.0,
+            name.text,
+            LABEL_CAP,
+            ink,
+        );
+    }
+
+    /// An engraved line through points measured like all other positions.
+    pub fn trace(&mut self, points: Vec<Vec2>, width: f32, color: Vec3) {
+        let kind = PartKind::Trace {
+            points,
+            width,
+            color,
+        };
+        self.add(0.0, 0.0, kind);
     }
 
     pub fn footswitch(&mut self, x: f32, y: f32, radius: f32) {

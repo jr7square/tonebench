@@ -383,6 +383,20 @@ pub fn thumbnail(painter: &egui::Painter, rect: Rect, face: &Face) {
                 let line = [center, center - vec2(0.0, radius * 0.9)];
                 painter.line_segment(line, Stroke::new(1.0, mark));
             }
+            PartKind::Toggle { radius, .. } => {
+                painter.circle_filled(center, radius * 0.6 * scale, Color32::from_gray(120));
+                let tip = center - vec2(0.0, radius * 0.7 * scale);
+                painter.circle_filled(tip, radius * 0.3 * scale, Color32::from_gray(225));
+            }
+            PartKind::Trace {
+                points,
+                width,
+                color,
+            } => {
+                let line = points.iter().map(|point| at(part.center + *point));
+                let stroke = Stroke::new((width * scale).max(1.0), linear(*color));
+                painter.line(line.collect(), stroke);
+            }
             PartKind::Footswitch { radius } => {
                 painter.circle_filled(center, radius * scale, Color32::from_gray(184));
             }

@@ -9,6 +9,7 @@ const FOOTSWITCH: i32 = 4;
 const LED: i32 = 5;
 const SCREW: i32 = 6;
 const JACK: i32 = 7;
+const TOGGLE: i32 = 8;
 
 struct PartIn {
     @builtin(position) clip: vec4f,
@@ -102,6 +103,31 @@ fn smooth_union(a: f32, b: f32, k: f32) -> f32 {
     return min(a, b) - h * h * k * 0.25;
 }
 
+// Distance to a cone with balls of radius r0 and r1 at its ends, along +z.
+fn bat(p: vec3f, r0: f32, r1: f32, length_: f32) -> f32 {
+    let b = (r0 - r1) / length_;
+    let a = sqrt(1.0 - b * b);
+    let q = vec2f(length(p.xy), p.z);
+    let k = dot(q, vec2f(-b, a));
+    if k < 0.0 {
+        return length(q) - r0;
+    }
+    if k > a * length_ {
+        return length(q - vec2f(0.0, length_)) - r1;
+    }
+    return dot(q, vec2f(a, b)) - r0;
+}
+
+// A point seen from a toggle's lever, whose axis is z. It leans in y, more so
+// towards the player, because the view from there shortens that side.
+fn on_lever(p: vec3f, lean: f32) -> vec3f {
+    let angle = 0.62 * lean - 0.15;
+    let c = cos(angle);
+    let s = sin(angle);
+    let q = p - vec3f(0.0, 0.0, 0.36);
+    return vec3f(q.x, q.y * c + q.z * s, q.z * c - q.y * s);
+}
+
 fn plunger_height(state: f32) -> f32 {
     return 1.95 - 0.62 * clamp(state, 0.0, 1.0);
 }
@@ -156,6 +182,13 @@ fn distance_to(kind: i32, p: vec3f, state: f32) -> f32 {
                 length(p - vec3f(0.0, 0.0, -1.9)) - 2.24);
             let slot = max(abs(p.y) - 0.13, 0.04 - p.z);
             return max(head, -slot);
+        }
+        case 8: {
+            let washer = turned(r, p.z, 0.64, 0.63, 0.0, 0.08, 0.03);
+            let nut = max(max(hexagon(p.xy, 0.50), abs(p.z - 0.19) - 0.12), r * 0.55 + p.z - 0.58);
+            let bushing = turned(r, p.z, 0.40, 0.38, 0.0, 0.50, 0.05);
+            let lever = bat(on_lever(p, state), 0.15, 0.26, 1.05);
+            return min(min(washer, nut), min(bushing, lever)) * 0.95;
         }
         default: {
             let washer = turned(r, p.z, 1.0, 1.0, 0.0, 0.16, 0.04);
@@ -297,6 +330,26 @@ fn shade_part(in: PartIn, kind: i32, p: vec3f, average: vec3f, dir: vec3f, pixel
             if p.z < 0.2 && abs(p.y) < 0.16 {
                 lit = 0.15;
                 open = 0.25;
+            }
+        }
+        case 8: {
+            s = chrome();
+            let lever = on_lever(p, in.state.x);
+            if length(lever.xy) < 0.32 && lever.z > 0.10 {
+                open = mix(0.55, 1.0, smoothstep(0.1, 0.5, lever.z));
+                s.rough = 0.12;
+                // A black sleeve on the grip shows the position from afar.
+                let sleeve = clamp(0.5 + (lever.z - 0.52) / pixel, 0.0, 1.0);
+                s.albedo = mix(s.albedo, vec3f(0.012), sleeve);
+                s.metal = 1.0 - sleeve;
+                s.rough = mix(s.rough, 0.3, sleeve);
+                s.coat = 0.8 * sleeve;
+                s.coat_rough = 0.12;
+            } else {
+                // The lever and the nut hide the light from what is below them.
+                lit = cylinder_shadow(p, light, select(0.52, 0.38, p.z > 0.12), select(0.32, 0.5, p.z > 0.12));
+                open *= mix(0.45, 1.0, smoothstep(0.35, 0.7, r));
+                s.rough = 0.16;
             }
         }
         default: {

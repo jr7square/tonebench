@@ -1,6 +1,7 @@
 //! Pipelines, textures and buffers.
 
 use eframe::wgpu;
+use glam::IVec2;
 
 use super::build::{Instance, Shader};
 
@@ -18,7 +19,15 @@ const BOARD_WGSL: &str = concat!(
     include_str!("shaders/ground.wgsl"),
     include_str!("shaders/cable.wgsl"),
     include_str!("shaders/print.wgsl"),
+    include_str!("shaders/trace.wgsl"),
 );
+
+const POST_WGSL: &str = concat!(
+    include_str!("shaders/common.wgsl"),
+    include_str!("shaders/post.wgsl"),
+);
+/// Tiles in `GRID` in `post.wgsl`.
+pub(super) const PRESENT_TILES: u32 = 24 * 12;
 
 pub(super) struct Pipelines {
     pub target: wgpu::TextureFormat,
@@ -26,10 +35,14 @@ pub(super) struct Pipelines {
     pub layer: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub cable_shadow: wgpu::RenderPipeline,
+    /// Shadows keep what they fall on marked as wood or gear, except in a layer,
+    /// where they need opacity of their own.
     shadow: wgpu::RenderPipeline,
+    layer_shadow: wgpu::RenderPipeline,
     cable: wgpu::RenderPipeline,
     body: wgpu::RenderPipeline,
     print: wgpu::RenderPipeline,
+    trace: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
     part: wgpu::RenderPipeline,
     resources: wgpu::BindGroupLayout,
@@ -68,7 +81,7 @@ impl Pipelines {
             })
         };
         let board = module("board", BOARD_WGSL);
-        let post = module("board post", include_str!("shaders/post.wgsl"));
+        let post = module("board post", POST_WGSL);
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
         let most = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
@@ -89,6 +102,19 @@ impl Pipelines {
                 over,
             )
         };
+        let shadow = |alpha| {
+            let color = wgpu::BlendComponent::OVER;
+            pipeline(
+                device,
+                &board,
+                &[Some(&resources)],
+                ["vs_shadow", "fs_shadow"],
+                true,
+                strip,
+                LIGHT,
+                Some(wgpu::BlendState { color, alpha }),
+            )
+        };
         Self {
             target,
             board: pipeline(
@@ -96,15 +122,15 @@ impl Pipelines {
                 &board,
                 &[Some(&resources), Some(&mask)],
                 ["vs_board", "fs_board"],
-                false,
-                list,
+                true,
+                strip,
                 LIGHT,
                 None,
             ),
             layer: pipeline(
                 device,
                 &post,
-                &[Some(&source)],
+                &[Some(&resources), Some(&source)],
                 ["vs_screen", "fs_layer"],
                 true,
                 list,
@@ -114,14 +140,18 @@ impl Pipelines {
             present: pipeline(
                 device,
                 &post,
-                &[Some(&source)],
+                &[Some(&resources), Some(&source)],
                 ["vs_present", "fs_present"],
                 false,
-                list,
+                strip,
                 target,
                 None,
             ),
-            shadow: shape("vs_shadow", "fs_shadow"),
+            shadow: shadow(wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                ..wgpu::BlendComponent::OVER
+            }),
+            layer_shadow: shadow(wgpu::BlendComponent::OVER),
             cable_shadow: pipeline(
                 device,
                 &board,
@@ -138,6 +168,7 @@ impl Pipelines {
             cable: shape("vs_cable", "fs_cable"),
             body: shape("vs_body", "fs_body"),
             print: shape("vs_print", "fs_print"),
+            trace: shape("vs_trace", "fs_trace"),
             glow: shape("vs_glow", "fs_glow"),
             part: shape("vs_part", "fs_part"),
             resources,
@@ -146,12 +177,14 @@ impl Pipelines {
         }
     }
 
-    pub fn shape(&self, shader: Shader) -> &wgpu::RenderPipeline {
+    pub fn shape(&self, shader: Shader, in_layer: bool) -> &wgpu::RenderPipeline {
         match shader {
+            Shader::Shadow if in_layer => &self.layer_shadow,
             Shader::Shadow => &self.shadow,
             Shader::Cable => &self.cable,
             Shader::Body => &self.body,
             Shader::Print => &self.print,
+            Shader::Trace => &self.trace,
             Shader::Glow => &self.glow,
             Shader::Part => &self.part,
         }
@@ -187,6 +220,7 @@ impl Pipelines {
 pub(super) struct Target {
     capacity: [u32; 2],
     pub used: [u32; 2],
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     post: wgpu::Buffer,
     /// For reading the picture back.
@@ -208,7 +242,10 @@ impl Target {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: LIGHT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -226,6 +263,7 @@ impl Target {
         Self {
             capacity,
             used: [0, 0],
+            texture,
             view,
             post,
             source,
@@ -256,6 +294,30 @@ impl Target {
             0.0,
         ];
         queue.write_buffer(&self.post, 0, bytemuck::cast_slice(&post));
+    }
+
+    /// Copies this picture into one of the same size, moved right and down.
+    pub fn copy_shifted(&self, encoder: &mut wgpu::CommandEncoder, to: &Self, shift: IVec2) {
+        let origin = |shift: IVec2| wgpu::Origin3d {
+            x: shift.x.max(0).unsigned_abs(),
+            y: shift.y.max(0).unsigned_abs(),
+            z: 0,
+        };
+        fn place(target: &Target, origin: wgpu::Origin3d) -> wgpu::TexelCopyTextureInfo<'_> {
+            wgpu::TexelCopyTextureInfo {
+                origin,
+                ..target.texture.as_image_copy()
+            }
+        }
+        encoder.copy_texture_to_texture(
+            place(self, origin(-shift)),
+            place(to, origin(shift)),
+            wgpu::Extent3d {
+                width: self.used[0] - shift.x.unsigned_abs(),
+                height: self.used[1] - shift.y.unsigned_abs(),
+                depth_or_array_layers: 1,
+            },
+        );
     }
 
     /// Starts drawing, limited to a left, top, width and height.
