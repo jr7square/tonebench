@@ -1,3 +1,4 @@
 /target
 *.wav
 /.claude/
+!/crates/tonebench-captures/tests/fixtures/*.wav

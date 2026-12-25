@@ -1,13 +1,29 @@
 //! Command-line tools for Tonebench.
 
+mod bench;
+
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
-use tonebench_dsp::effects;
-use tonebench_engine::{Preset, engine};
+use tonebench_dsp::{Descriptor, effects};
+use tonebench_engine::{FileKind, Preset, Processor, engine_with_files};
 
 const BLOCK: usize = 256;
+
+/// Effects that are loaded from files.
+static FILE_KINDS: &[FileKind] = &[
+    FileKind {
+        descriptor: &tonebench_captures::EFFECTS[0],
+        rings_out: false,
+        load: |path, rate| Ok(tonebench_captures::load_nam(path, rate)?),
+    },
+    FileKind {
+        descriptor: &tonebench_captures::EFFECTS[1],
+        rings_out: false,
+        load: |path, rate| Ok(tonebench_captures::load_cab(path, rate)?),
+    },
+];
 
 #[derive(Parser)]
 #[command(version, about = "Guitar effects from the command line")]
@@ -35,6 +51,15 @@ enum Command {
         #[arg(long, default_value_t = 0.0, value_parser = parse_tail)]
         tail: f32,
     },
+    /// Measure how much processing time each effect needs
+    Bench {
+        /// Also measure this preset
+        #[arg(short, long)]
+        preset: Option<PathBuf>,
+        /// Seconds of audio to process with each
+        #[arg(long, default_value_t = 5.0, value_parser = parse_bench)]
+        seconds: f32,
+    },
 }
 
 fn main() -> Result<()> {
@@ -46,42 +71,81 @@ fn main() -> Result<()> {
             output,
             tail,
         } => render(&preset, &input, &output, tail)?,
+        Command::Bench { preset, seconds } => bench::run(preset.as_deref(), seconds)?,
     }
     Ok(())
 }
 
 fn parse_tail(text: &str) -> Result<f32, String> {
+    parse_seconds(text, 0.0)
+}
+
+fn parse_bench(text: &str) -> Result<f32, String> {
+    parse_seconds(text, 0.1)
+}
+
+fn parse_seconds(text: &str, min: f32) -> Result<f32, String> {
     match text.parse() {
-        Ok(seconds) if (0.0..=600.0).contains(&seconds) => Ok(seconds),
-        _ => Err("expected 0 to 600 seconds".to_owned()),
+        Ok(seconds) if (min..=600.0).contains(&seconds) => Ok(seconds),
+        _ => Err(format!("expected {min} to 600 seconds")),
     }
 }
 
 fn list() {
     for effect in effects() {
         println!("{} ({})", effect.id, effect.name);
-        for p in effect.params {
-            println!(
-                "  {:<10} {} to {} {} (default {})",
-                p.id, p.min, p.max, p.unit, p.default
-            );
-        }
+        list_params(effect);
+    }
+    for kind in FILE_KINDS {
+        let effect = kind.descriptor;
+        println!("{} ({}, needs a file)", effect.id, effect.name);
+        list_params(effect);
     }
 }
 
+fn list_params(effect: &Descriptor) {
+    for p in effect.params {
+        println!(
+            "  {:<10} {} to {} {} (default {})",
+            p.id, p.min, p.max, p.unit, p.default
+        );
+    }
+}
+
+/// Prepares a preset for playing, with warnings for files it cannot use.
+fn open_preset(path: &Path, sample_rate: f32, max_block: usize) -> Result<Processor> {
+    let preset = Preset::read(path).with_context(|| format!("cannot use {}", path.display()))?;
+    let (mut controller, mut processor) = engine_with_files(sample_rate, max_block, FILE_KINDS);
+    controller.load(&preset)?;
+    controller.wait_for_files()?;
+    for (number, block) in (1..).zip(controller.blocks()) {
+        let id = block.effect().id;
+        match block.file() {
+            Some(file) if file.status().is_problem() => eprintln!(
+                "warning: block {number} ({id}): {}: {}",
+                file.path().display(),
+                file.status()
+            ),
+            None if block.takes_file() => {
+                eprintln!("warning: block {number} ({id}) has no file");
+            }
+            _ => {}
+        }
+    }
+    processor.settle();
+    Ok(processor)
+}
+
 fn render(preset: &Path, input: &Path, output: &Path, tail: f32) -> Result<()> {
-    let text = std::fs::read_to_string(preset)
-        .with_context(|| format!("cannot read {}", preset.display()))?;
-    let preset = Preset::from_toml(&text)?;
     let (mut left, mut right, sample_rate) =
         read_wav(input).with_context(|| format!("cannot read {}", input.display()))?;
     let length = left.len() + (tail * sample_rate as f32) as usize;
     left.resize(length, 0.0);
     right.resize(length, 0.0);
 
-    let (mut controller, mut processor) = engine(sample_rate as f32, BLOCK);
-    controller.load(&preset)?;
-    processor.settle();
+    let mut processor = open_preset(preset, sample_rate as f32, BLOCK)?;
+    // The file can hold more than full scale, so leave levels to the player.
+    processor.set_safety(false);
     processor.process(&mut left, &mut right);
 
     let spec = hound::WavSpec {

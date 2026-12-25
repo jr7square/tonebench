@@ -1,4 +1,9 @@
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs, io,
+    path::{Component, Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +21,14 @@ pub enum PresetError {
     /// The preset comes from a different format version.
     #[error("preset version {0} is not supported (expected {VERSION})")]
     Version(u32),
+    /// The preset file could not be read or written.
+    #[error("cannot access {}: {reason}", path.display())]
+    Io {
+        /// The preset file.
+        path: PathBuf,
+        /// What went wrong.
+        reason: String,
+    },
 }
 
 /// A saved chain, stored as TOML.
@@ -39,9 +52,24 @@ pub struct PresetBlock {
     /// Whether the block is switched off.
     #[serde(default)]
     pub bypassed: bool,
+    /// The capture or impulse response it uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PresetFile>,
     /// Values by parameter identifier. Missing ones use defaults.
     #[serde(default)]
     pub params: BTreeMap<String, f32>,
+}
+
+/// Reference to a file used by a block.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetFile {
+    /// Where the file is. [`Preset::write`] stores it relative to the preset
+    /// where possible and [`Preset::read`] makes it absolute again.
+    pub path: PathBuf,
+    /// SHA-256 of the contents in hexadecimal, to notice changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
 
 impl Preset {
@@ -68,5 +96,110 @@ impl Preset {
     /// Writes a preset.
     pub fn to_toml(&self) -> Result<String, PresetError> {
         Ok(toml::to_string_pretty(self)?)
+    }
+
+    /// Reads a preset file.
+    pub fn read(path: &Path) -> Result<Self, PresetError> {
+        let access = |error| access_error(path, &error);
+        let mut preset = Self::from_toml(&fs::read_to_string(path).map_err(access)?)?;
+        let folder = folder_of(path).map_err(access)?;
+        for file in preset.files_mut() {
+            file.path = simplify(&folder.join(&file.path));
+        }
+        Ok(preset)
+    }
+
+    /// Writes a preset file. An existing one is replaced only once the new
+    /// contents are complete.
+    pub fn write(&self, path: &Path) -> Result<(), PresetError> {
+        let access = |error| access_error(path, &error);
+        let folder = folder_of(path).map_err(access)?;
+        let mut preset = self.clone();
+        for file in preset.files_mut() {
+            if let Some(relative) = relative_to(&file.path, &folder) {
+                file.path = relative;
+            }
+        }
+        let text = preset.to_toml()?;
+        let mut name = OsString::from(".");
+        name.push(path.file_name().unwrap_or_default());
+        name.push(format!(".{}.tmp", std::process::id()));
+        let temporary = folder.join(name);
+        let written = fs::write(&temporary, text).and_then(|()| fs::rename(&temporary, path));
+        written.map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            access(error)
+        })
+    }
+
+    fn files_mut(&mut self) -> impl Iterator<Item = &mut PresetFile> {
+        self.blocks.iter_mut().filter_map(|b| b.file.as_mut())
+    }
+}
+
+fn access_error(path: &Path, error: &io::Error) -> PresetError {
+    PresetError::Io {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    }
+}
+
+fn folder_of(path: &Path) -> io::Result<PathBuf> {
+    let mut folder = std::path::absolute(path)?;
+    folder.pop();
+    Ok(folder)
+}
+
+/// Removes `x/..` steps, unless symbolic links make that a different file.
+fn simplify(path: &Path) -> PathBuf {
+    let mut simple = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                simple.pop();
+            }
+            Component::CurDir => {}
+            part => simple.push(part),
+        }
+    }
+    if same_file(&simple, path) {
+        simple
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The way from `folder` to `path`, with forward slashes so that it works on
+/// every system. `None` if they share only a root, or if symbolic links make
+/// the relative path lead elsewhere.
+fn relative_to(path: &Path, folder: &Path) -> Option<PathBuf> {
+    let shared = (path.components())
+        .zip(folder.components())
+        .take_while(|(a, b)| a == b)
+        .map(|(part, _)| part);
+    let common = shared.clone().count();
+    if !shared
+        .into_iter()
+        .any(|p| matches!(p, Component::Normal(_)))
+    {
+        return None;
+    }
+    let up = folder.components().skip(common).map(|_| "..");
+    let down = path.components().skip(common);
+    let parts: Option<Vec<&str>> = up
+        .map(Some)
+        .chain(down.map(|part| part.as_os_str().to_str()))
+        .collect();
+    let relative = PathBuf::from(parts?.join("/"));
+    same_file(&folder.join(&relative), path).then_some(relative)
+}
+
+/// Whether two spellings lead to the same place. Missing files cannot be
+/// checked and count as the same.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        (Err(_), Err(_)) => true,
+        _ => false,
     }
 }

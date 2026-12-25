@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 tonebench-engine.workspace = true
 tonebench-dsp.workspace = true
+tonebench-captures.workspace = true
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 hound = "3.5.1"
