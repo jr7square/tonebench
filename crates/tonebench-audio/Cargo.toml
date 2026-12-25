@@ -9,10 +9,13 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-rtrb = "0.4.1"
 thiserror = "2.0.24"
-tonebench-dsp.workspace = true
-tonebench-engine.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 jack = "0.14.0"
+
+[dev-dependencies]
+tonebench-engine.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+assert_no_alloc = "1.1.2"
