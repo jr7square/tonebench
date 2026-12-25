@@ -36,6 +36,8 @@ pub struct View {
     scale: Follow,
     /// Millimetres scrolled down from the top.
     scroll: Follow,
+    /// Millimetres scrolled right, when lanes make the board too wide.
+    pan: Follow,
     /// Set until the first layout, which does not animate.
     fresh: bool,
 }
@@ -80,6 +82,7 @@ impl Default for View {
             height: follow(0.0),
             scale: follow(*SCALES.end()),
             scroll: follow(0.0),
+            pan: follow(0.0),
             fresh: true,
         }
     }
@@ -127,37 +130,55 @@ impl View {
         self.width.target = size.x;
         self.height.target = size.y;
         self.scroll.target = self.limit(self.scroll.target);
+        self.pan.target = self.limit_pan(self.pan.target);
         if self.fresh {
             self.fresh = false;
             self.settle();
         }
     }
 
-    /// Scrolls by wheel notches, positive towards the top.
-    pub fn wheel(&mut self, notches: f32, smooth: bool) {
-        let distance = -notches * NOTCH / self.scale.target;
-        self.scroll.target = self.limit(self.scroll.target + distance);
+    /// Scrolls by wheel notches, positive towards the top left. If there is
+    /// only one way to go, either direction does.
+    pub fn wheel(&mut self, notches: Vec2, smooth: bool) {
+        let mut distance = -notches * NOTCH / self.scale.target;
+        let tall = self.limit(f32::MAX) > 0.0;
+        let wide = self.limit_pan(f32::MAX) > 0.0;
+        if distance.x == 0.0 && !tall || distance.y == 0.0 && !wide {
+            distance = Vec2::new(distance.y, distance.x);
+        }
+        self.scroll.target = self.limit(self.scroll.target + distance.y);
+        self.pan.target = self.limit_pan(self.pan.target + distance.x);
         if smooth {
             self.scroll.now = self.scroll.target;
+            self.pan.now = self.pan.target;
         }
     }
 
-    /// Scrolls while something is dragged near the top or bottom edge. Returns
-    /// whether it moved.
+    /// Scrolls while something is dragged near an edge. Returns whether it
+    /// moved.
     pub fn drag_near_edge(&mut self, pointer: Pos2, seconds: f32) -> bool {
-        let above = (self.clear.top() + EDGE - pointer.y).clamp(0.0, EDGE);
-        let below = (pointer.y - self.clear.bottom() + EDGE).clamp(0.0, EDGE);
-        let speed = (below - above) / EDGE * EDGE_SPEED / self.scale.now;
-        let before = self.scroll.now;
-        self.scroll.jump(self.limit(before + speed * seconds));
-        self.scroll.now != before
+        let speed = |at: f32, start: f32, end: f32| {
+            let before = (start + EDGE - at).clamp(0.0, EDGE);
+            let after = (at - end + EDGE).clamp(0.0, EDGE);
+            (after - before) / EDGE * EDGE_SPEED / self.scale.now
+        };
+        let clear = self.clear;
+        let down = speed(pointer.y, clear.top(), clear.bottom()) * seconds;
+        let right = speed(pointer.x, clear.left(), clear.right()) * seconds;
+        let before = (self.scroll.now, self.pan.now);
+        self.scroll.jump(self.limit(before.0 + down));
+        self.pan.jump(self.limit_pan(before.1 + right));
+        (self.scroll.now, self.pan.now) != before
     }
 
-    /// Scrolls just far enough to show a board range from `top` to `bottom`.
-    pub fn reveal(&mut self, top: f32, bottom: f32) {
-        let height = self.clear.height() / self.scale.target;
-        let target = self.scroll.target.max(bottom - height).min(top);
+    /// Scrolls just far enough to show the part of the board between two
+    /// corners.
+    pub fn reveal(&mut self, min: Vec2, max: Vec2) {
+        let size = self.clear.size() / self.scale.target;
+        let target = self.scroll.target.max(max.y - size.y).min(min.y);
         self.scroll.target = self.limit(target);
+        let target = self.pan.target.max(max.x - size.x).min(min.x);
+        self.pan.target = self.limit_pan(target);
     }
 
     /// Finishes all movement at once.
@@ -176,10 +197,11 @@ impl View {
         moving
     }
 
-    fn all(&mut self) -> [&mut Follow; 4] {
+    fn all(&mut self) -> [&mut Follow; 5] {
         [
             &mut self.scale,
             &mut self.scroll,
+            &mut self.pan,
             &mut self.width,
             &mut self.height,
         ]
@@ -210,11 +232,10 @@ impl View {
         let slack = self.clear.height() / self.scale.now - self.height.now;
         // A board that fits is centred; a tall one starts at the top.
         let y = self.scroll.now - slack.max(0.0) / 2.0 - (top - middle.y) / pixels_per_mm;
+        let visible = self.width.now.min(self.clear.width() / self.scale.now);
+        let x = self.pan.now + visible / 2.0 - (clear.x - middle.x) / pixels_per_mm;
         Camera {
-            center: Vec2::new(
-                self.width.now / 2.0 - (clear.x - middle.x) / pixels_per_mm,
-                y,
-            ),
+            center: Vec2::new(x, y),
             pixels_per_mm,
         }
     }
@@ -247,6 +268,12 @@ impl View {
         let hidden = self.height.target - self.clear.height() / self.scale.target;
         scroll.clamp(0.0, hidden.max(0.0))
     }
+
+    fn limit_pan(&self, pan: f32) -> f32 {
+        let hidden = self.width.target - self.layout_width();
+        // Rounding is not a reason to scroll.
+        pan.clamp(0.0, if hidden > 0.5 { hidden } else { 0.0 })
+    }
 }
 
 #[cfg(test)]
@@ -269,7 +296,7 @@ mod tests {
     #[test]
     fn positions_match_the_renderer_at_fractional_scale() {
         let mut view = view(|width| Vec2::new(width, 500.0));
-        view.wheel(-2.0, true);
+        view.wheel(Vec2::new(0.0, -2.0), true);
         let camera = view.camera();
         let size = view.size();
         assert_eq!(size, [1724, 1031]);
@@ -305,20 +332,37 @@ mod tests {
         let mut view = view(|width| Vec2::new(width, 600.0));
         assert_eq!(view.scale(), 2.0);
         assert!((view.to_window(Vec2::ZERO).y - 52.0).abs() < 0.01);
-        view.wheel(-1000.0, false);
+        view.wheel(Vec2::new(0.0, -1000.0), false);
         while view.step(1.0 / 60.0) {}
         let bottom = view.to_window(Vec2::new(0.0, 600.0));
         assert!((bottom.y - view.clear.bottom()).abs() < 0.01);
-        view.reveal(100.0, 200.0);
+        view.reveal(Vec2::new(0.0, 100.0), Vec2::new(50.0, 200.0));
         view.settle();
         assert!((view.to_window(Vec2::new(0.0, 100.0)).y - 52.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_wide_board_scrolls_sideways_within_its_ends() {
+        let mut view = view(|_| Vec2::new(700.0, 200.0));
+        let left = |view: &View| view.to_window(Vec2::ZERO).x;
+        let right = |view: &View| view.to_window(Vec2::new(700.0, 0.0)).x;
+        assert!((left(&view) - view.clear.left()).abs() < 0.01);
+        // An ordinary wheel does, as the board is not tall.
+        view.wheel(Vec2::new(0.0, -1000.0), true);
+        assert!((right(&view) - view.clear.right()).abs() < 0.01);
+        view.reveal(Vec2::new(100.0, 0.0), Vec2::new(150.0, 90.0));
+        view.settle();
+        let shown = view.to_window(Vec2::new(100.0, 0.0));
+        assert!((shown.x - view.clear.left()).abs() < 0.01);
+        assert!(view.drag_near_edge(view.clear.left_center(), 10.0));
+        assert!((left(&view) - view.clear.left()).abs() < 0.01);
     }
 
     #[test]
     fn movement_does_not_depend_on_the_frame_rate() {
         let after = |frames: u32| {
             let mut view = view(|width| Vec2::new(width, 900.0));
-            view.wheel(-3.0, false);
+            view.wheel(Vec2::new(0.0, -3.0), false);
             for _ in 0..frames {
                 view.step(0.1 / frames as f32);
             }

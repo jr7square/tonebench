@@ -3,10 +3,11 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    Event, Key, Modifiers, ViewportCommand,
+    self, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, TouchPhase, ViewportCommand,
     accesskit::{Node, Toggled},
-    vec2,
+    pos2, vec2,
 };
+use glam::Vec2;
 
 use crate::app::{
     audio::State,
@@ -238,6 +239,79 @@ fn the_board_is_out_of_reach_behind_the_tuner() {
     assert!(!shows(&harness, "Gain, 1 of 2"));
     key(&mut harness, Key::T);
     find(&harness, "Gain, 1 of 2");
+}
+
+fn wheel(harness: &mut Harness, delta: egui::Vec2) {
+    harness.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Line,
+        delta,
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    harness.settle().unwrap();
+}
+
+#[test]
+fn nothing_reaches_a_board_the_pointer_rests_on() {
+    // Knobs, a split's footswitch, and more than fits in the window.
+    let mut harness = harness(&["gain", "split", "eq", "delay", "chorus", "reverb", "fuzz"]);
+    let chain = harness.shell.session.chain();
+    let (gain, split) = (chain[0].id, chain[1].id);
+    harness.shell.stage.reveal(gain, true);
+    harness.settle().unwrap();
+    let knob = harness.shell.stage.knob_rect(gain, 0).unwrap().center();
+    let empty = pos2(280.0, BAR_HEIGHT + 4.0);
+    for rest in [empty, knob] {
+        harness.move_to(rest);
+        harness.settle().unwrap();
+        harness.shell.selected = Some(split);
+        key(&mut harness, Key::T);
+        let before = harness.shell.session.preset("");
+        let place = harness.shell.stage.view.to_window(Vec2::ZERO);
+        for delta in [
+            vec2(0.0, -3.0),
+            vec2(-3.0, 0.0),
+            vec2(0.0, 3.0),
+            vec2(3.0, 0.0),
+        ] {
+            wheel(&mut harness, delta);
+            assert_eq!(harness.shell.stage.view.to_window(Vec2::ZERO), place);
+            assert_eq!(harness.shell.session.preset(""), before);
+        }
+        for pressed in [
+            Key::Space,
+            Key::Delete,
+            Key::Backspace,
+            Key::Enter,
+            Key::Home,
+            Key::End,
+            Key::D,
+            Key::F,
+            Key::G,
+            Key::L,
+            Key::N,
+            Key::S,
+            Key::W,
+            Key::Y,
+        ] {
+            key(&mut harness, pressed);
+            command(&mut harness, Key::ArrowRight);
+            command(&mut harness, Key::ArrowUp);
+        }
+        assert_eq!(harness.shell.session.preset(""), before);
+        assert_eq!(harness.shell.selected, Some(split));
+        assert_eq!(harness.shell.stage.view.to_window(Vec2::ZERO), place);
+        key(&mut harness, Key::T);
+
+        let state = |harness: &Harness| {
+            let place = harness.shell.stage.view.to_window(Vec2::ZERO);
+            (place, harness.shell.session.preset(""))
+        };
+        let shown = state(&harness);
+        wheel(&mut harness, vec2(0.0, -3.0));
+        assert_ne!(state(&harness), shown, "it works without the tuner");
+    }
 }
 
 #[test]

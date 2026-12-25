@@ -11,7 +11,7 @@ use eframe::egui::{
     vec2,
 };
 use tonebench_dsp::ParamSpec;
-use tonebench_engine::{BlockId, Lane, Side};
+use tonebench_engine::{BlockId, Lane, SPLIT, Side};
 
 use super::{
     Shell, block_widget,
@@ -22,6 +22,7 @@ use super::{
     knob_widget,
     lanes::{self, Routed as _},
     notes::{self, Note},
+    sentence,
     session::Block,
     style::{self, Icon, icon_button, key_cap},
     tempo::{self, Pick},
@@ -112,9 +113,7 @@ impl Shell {
             ctx.accesskit_node_builder(id, |node| {
                 node.set_label(spoken_place(&chain, block));
                 if block.is_split() {
-                    // It has controls, but cannot be switched off.
-                    node.set_role(Role::Group);
-                    return;
+                    node.set_description(split_switch(block.bypassed));
                 }
                 node.set_role(Role::Switch);
                 node.set_toggled(if block.bypassed {
@@ -178,9 +177,16 @@ impl Shell {
             Some((note, synced)) => tempo::describe(spec, note, synced),
             None => value::format(spec, value),
         };
+        let is_switch = value::is_switch(spec);
         ctx.accesskit_node_builder(widget, |node| {
-            node.set_role(Role::Slider);
             node.set_label(spec.name);
+            if is_switch {
+                node.set_role(Role::Switch);
+                node.set_toggled(Toggled::from(value >= 0.5));
+                node.add_action(Action::Click);
+                return;
+            }
+            node.set_role(Role::Slider);
             node.set_value(text);
             node.set_numeric_value(f64::from(value));
             node.set_min_numeric_value(f64::from(spec.min));
@@ -194,6 +200,7 @@ impl Shell {
         ctx.input_mut(|i| {
             i.consume_accesskit_action_requests(widget, |request| {
                 match (&request.action, &request.data) {
+                    (Action::Click, _) if is_switch => turned = Some(0.5 - value),
                     (Action::Increment, _) => turned = Some(0.05),
                     (Action::Decrement, _) => turned = Some(-0.05),
                     (Action::SetValue, Some(ActionData::NumericValue(value))) => {
@@ -252,15 +259,45 @@ impl Shell {
             let focused_block = self.by_keyboard && self.focused_knob(&ctx).is_none();
             let strength = if focused_block { 1.0 } else { 0.5 };
             let ring = Stroke::new(2.0, style::ACCENT.gamma_multiply(strength));
-            for rect in [Some(rect), self.stage.merge_rect(id)]
-                .into_iter()
-                .flatten()
-            {
+            let boxes = [Some(rect), self.stage.merge_rect(id)];
+            for rect in boxes.into_iter().flatten() {
                 painter.rect_stroke(rect.expand(7.0), 14, ring, StrokeKind::Middle);
             }
-            self.tools(&ctx, id, rect, clear);
+            // By the box of a split that can be seen.
+            let mut visible = boxes.into_iter().flatten();
+            if let Some(rect) = visible.find(|rect| rect.intersects(clear)) {
+                self.tools(&ctx, id, rect, clear);
+            }
         }
         self.readout(ui, &ctx, clear);
+        self.footswitch_hint(&ctx, clear);
+    }
+
+    /// Says what the footswitch of a split does, which is not what others do.
+    fn footswitch_hint(&self, ctx: &egui::Context, clear: Rect) {
+        let hover = self.stage.hover().filter(|hover| !hover.active);
+        let Some((hover, block)) =
+            hover.and_then(|hover| Some((hover, self.session.block(hover.id)?)))
+        else {
+            return;
+        };
+        let on_switch = matches!(self.stage.part(hover), Some(PartKind::Footswitch { .. }));
+        let Some(rect) = self.stage.merge_rect(hover.id).filter(|_| on_switch) else {
+            return;
+        };
+        let area = Area::new(Id::unique("footswitch"))
+            .fixed_pos(rect.center_bottom() + vec2(0.0, GAP))
+            .pivot(Align2::CENTER_TOP)
+            .constrain_to(clear.shrink(6.0))
+            .interactable(false)
+            .fade_in(false)
+            .order(Order::Foreground);
+        area.show(ctx, |ui| {
+            let frame = style::pill().inner_margin(Margin::symmetric(12, 7));
+            frame.show(ui, |ui| {
+                style::hint(ui, split_switch(block.bypassed), "Space");
+            });
+        });
     }
 
     fn empty_board(&mut self, ctx: &egui::Context, clear: Rect) {
@@ -295,10 +332,10 @@ impl Shell {
         let Some(block) = self.session.block(id) else {
             return;
         };
-        let power = if block.bypassed {
-            "Switch on"
-        } else {
-            "Bypass"
+        let power = match block.bypassed {
+            _ if block.is_split() => split_switch(block.bypassed),
+            true => "Switch on",
+            false => "Bypass",
         };
         let tools: &[_] = if block.is_split() {
             let (icon, label) = if self.session.is_spread(id) {
@@ -307,6 +344,7 @@ impl Shell {
                 (Icon::Spread, "Pan lanes left and right")
             };
             &[
+                (Icon::Power, power, "Space", Command::Bypass),
                 (icon, label, "W", Command::Spread),
                 (Icon::SwapLanes, "Swap lanes", "S", Command::Swap),
                 (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
@@ -337,9 +375,15 @@ impl Shell {
         } else {
             below.min(lowest)
         };
-        if rect.bottom() < clear.top() || rect.top() > clear.bottom() {
-            return;
-        }
+        let refusal = |command| {
+            let possible = match command {
+                Command::Parallel => self.session.check_parallel(id),
+                Command::Split => self.session.check_insert(&SPLIT, block.lane),
+                Command::Duplicate => self.session.check_duplicate(id),
+                _ => Ok(()),
+            };
+            possible.err().map(|error| sentence(&error))
+        };
         let mut command = None;
         let area = Area::new(Id::unique("tools"))
             .fixed_pos(pos2(middle, top))
@@ -351,8 +395,16 @@ impl Shell {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for (icon, label, keys, wanted) in tools {
-                        if icon_button(ui, *icon, label, keys, true).clicked() {
+                        let refusal = refusal(*wanted);
+                        let button = icon_button(ui, *icon, label, keys, refusal.is_none());
+                        if button.clicked() {
                             command = Some(*wanted);
+                        }
+                        if let Some(reason) = refusal {
+                            button.on_disabled_hover_ui(|ui| {
+                                ui.label(*label);
+                                ui.weak(reason);
+                            });
                         }
                     }
                 });
@@ -451,7 +503,7 @@ impl Shell {
                     if let Some((note, synced)) = note {
                         label |= tempo::sounding(ui, spec, note, synced);
                     }
-                    if clickable {
+                    if clickable && !value::is_switch(spec) {
                         let label = label.interact(Sense::CLICK);
                         start = label.clicked();
                         label.on_hover_cursor(CursorIcon::Text);
@@ -641,7 +693,7 @@ impl Shell {
         };
         ctx.set_cursor_icon(match self.stage.part(hover) {
             Some(PartKind::Knob { .. }) => CursorIcon::ResizeVertical,
-            Some(PartKind::Footswitch { .. }) => CursorIcon::PointingHand,
+            Some(PartKind::Footswitch { .. } | PartKind::Toggle { .. }) => CursorIcon::PointingHand,
             _ if hover.active => CursorIcon::Grabbing,
             _ => CursorIcon::Grab,
         });
@@ -649,6 +701,15 @@ impl Shell {
 }
 
 /// What a screen reader says about a block.
+/// What switching a split does. Like an A/B box, it then plays only one lane.
+fn split_switch(bypassed: bool) -> &'static str {
+    if bypassed {
+        "Play both lanes"
+    } else {
+        "Play lane A alone"
+    }
+}
+
 fn spoken_place(chain: &[Block], block: &Block) -> String {
     let place = lanes::place(chain, block.id).unwrap_or_default();
     let count = lanes::children(chain, place.lane).count();

@@ -255,7 +255,8 @@ impl Shell {
         self.stage.set_focus(highlight);
         self.stage.compose();
         if let Some(id) = self.reveal.take() {
-            self.stage.reveal(id);
+            let controls = self.focused_knob(&ctx).is_some();
+            self.stage.reveal(id, controls);
             ctx.request_repaint();
         }
         if self.tuner.is_some() {
@@ -355,7 +356,10 @@ impl Shell {
                         self.add(ctx, id, effect, to, None);
                     }
                 }
-                Intent::Move { id, to } => self.session.move_to(id, to),
+                Intent::Move { id, to } => {
+                    let moved = self.session.move_to(id, to);
+                    self.explain(ctx, moved);
+                }
                 Intent::SetKnob { id, param, travel } => {
                     self.session.set_travel(id, param, travel);
                 }
@@ -394,8 +398,8 @@ impl Shell {
         file: Option<&Path>,
     ) {
         self.session.commit();
-        if let Err(error) = self.session.insert(id, effect, to) {
-            self.notify(ctx, sentence(&error));
+        let inserted = self.session.insert(id, effect, to);
+        if self.explain(ctx, inserted).is_none() {
             return;
         }
         match file {
@@ -455,12 +459,9 @@ impl Shell {
         spread: bool,
     ) {
         self.session.commit();
-        let id = match self.session.insert_beside(with, effect, spread) {
-            Ok(id) => id,
-            Err(error) => {
-                self.notify(ctx, sentence(&error));
-                return;
-            }
+        let added = self.session.insert_beside(with, effect, spread);
+        let Some(id) = self.explain(ctx, added) else {
+            return;
         };
         self.choose_file(ctx, id);
         self.session.commit();
@@ -555,6 +556,7 @@ impl Shell {
             self.by_keyboard = true;
         } else if ctx.input(|i| i.key_pressed(egui::Key::Tab)) {
             self.by_keyboard = true;
+            self.reveal = focus.map(|(id, _)| id);
         }
     }
 
@@ -583,7 +585,11 @@ impl Shell {
                 None => {}
             },
             Command::Parallel => {
-                if let Some(id) = block {
+                // Said now, not after choosing something.
+                let possible = block.map(|id| self.session.check_parallel(id));
+                if let (Some(id), Some(possible)) = (block, possible)
+                    && self.explain(ctx, possible).is_some()
+                {
                     self.toggle_drawer(Goal::Parallel {
                         with: id,
                         spread: self.suits_spread(id),
@@ -606,9 +612,9 @@ impl Shell {
             }
             Command::Duplicate => {
                 if let Some(id) = block {
-                    match self.session.duplicate(id) {
-                        Ok(copy) => self.select(ctx, copy),
-                        Err(error) => self.notify(ctx, sentence(&error)),
+                    let copy = self.session.duplicate(id);
+                    if let Some(copy) = self.explain(ctx, copy) {
+                        self.select(ctx, copy);
                     }
                 }
             }
@@ -642,7 +648,8 @@ impl Shell {
                     _ => None,
                 });
                 if let Some((id, to)) = block.zip(to) {
-                    self.session.move_to(id, to);
+                    let moved = self.session.move_to(id, to);
+                    self.explain(ctx, moved);
                     self.reveal = Some(id);
                 }
             }
@@ -652,9 +659,7 @@ impl Shell {
                 }
             }
             Command::Bypass => {
-                let block = block.and_then(|id| self.session.block(id));
-                // A split has no footswitch.
-                if let Some(block) = block.filter(|block| !block.is_split()) {
+                if let Some(block) = block.and_then(|id| self.session.block(id)) {
                     let (id, bypassed) = (block.id, !block.bypassed);
                     self.session.set_bypassed(id, bypassed);
                 }
@@ -709,6 +714,9 @@ impl Shell {
         match command {
             Command::Turn(by) => self.session.turn(id, param, by),
             Command::TurnTo(travel) => self.session.set_travel(id, param, travel),
+            Command::Type if value::is_switch(&spec) => {
+                self.session.turn(id, param, 0.5 - value);
+            }
             Command::Reset => self.session.reset(id, param),
             Command::Type => {
                 self.editing = Some(Editing::new(id, param, &spec, value, block.notes[param]));
@@ -768,6 +776,17 @@ impl Shell {
         } else {
             self.drawer = None;
         }
+    }
+
+    /// Tells the player why an edit was refused. Gear in the hand goes back to
+    /// where the chain has it.
+    fn explain<T>(&mut self, ctx: &egui::Context, result: Result<T, Error>) -> Option<T> {
+        result
+            .inspect_err(|error| {
+                self.notify(ctx, sentence(error));
+                self.stage.straighten();
+            })
+            .ok()
     }
 
     fn notify(&mut self, ctx: &egui::Context, text: String) {

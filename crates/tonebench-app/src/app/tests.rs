@@ -502,3 +502,28 @@ fn play_live(server: &str) {
 fn in_sync(harness: &mut Harness) {
     wait_until(harness, "engine in sync", |h| h.shell.session.is_synced());
 }
+
+#[test]
+fn shortcuts_stay_in_their_columns() {
+    for width in [760, 1000, 1101, 1400] {
+        let mut harness = Harness::new([width, 1400], 1.0);
+        harness.settle().unwrap();
+        key(&mut harness, Key::F1);
+        let bounds = |label: &str| {
+            let mut nodes = harness.nodes.iter().map(|(_, node)| node);
+            let node = nodes.find(|node| node.value() == Some(label));
+            node.unwrap_or_else(|| panic!("no {label:?}"))
+                .bounds()
+                .unwrap()
+        };
+        let lefts = super::keys::HELP.map(|(heading, _)| bounds(heading).x0);
+        for (heading, rows) in super::keys::HELP {
+            let left = bounds(heading).x0;
+            let next = lefts.iter().copied().filter(|other| *other > left);
+            let end = next.fold(f64::from(width), f64::min);
+            for (_, action) in rows {
+                assert!(bounds(action).x1 < end, "{action} at {width}");
+            }
+        }
+    }
+}

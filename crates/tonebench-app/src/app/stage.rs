@@ -11,14 +11,14 @@ use eframe::{
 };
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, SPLIT};
 
 use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, view::View};
 use crate::{
     gear,
-    motion::{BlockView, Board, Hover, Input, Intent},
+    motion::{BlockView, Board, Hover, Input, Intent, Placement},
     render::{self, Renderer},
-    scene::{Face, Item, PartKind, Scene},
+    scene::{Face, PartKind, Scene},
 };
 
 /// Gives every block a face of its own.
@@ -205,11 +205,15 @@ impl Stage {
     pub fn input(&mut self, event: BoardEvent) {
         match event {
             BoardEvent::Input(input) => self.board.input(input),
-            BoardEvent::Wheel { notches, smooth } => {
+            BoardEvent::Wheel {
+                notches,
+                scroll,
+                smooth,
+            } => {
                 if self.hovered_knob().is_some() {
                     self.board.input(Input::Scrolled(notches));
                 } else {
-                    self.view.wheel(notches, smooth);
+                    self.view.wheel(scroll, smooth);
                 }
             }
         }
@@ -231,7 +235,9 @@ impl Stage {
     pub fn hovered_knob(&self) -> Option<(BlockId, usize)> {
         let hover = self.board.hover()?;
         match self.part(hover)? {
-            PartKind::Knob { param, .. } => Some((hover.id, *param)),
+            PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => {
+                Some((hover.id, *param))
+            }
             _ => None,
         }
     }
@@ -239,7 +245,12 @@ impl Stage {
     /// The part under the pointer.
     #[must_use]
     pub fn part(&self, hover: Hover) -> Option<&'static PartKind> {
-        let face = controls_of(self.view_of(hover.id)?);
+        let block = self.view_of(hover.id)?;
+        let face = if hover.merge {
+            block.merge?
+        } else {
+            block.face
+        };
         Some(&face.parts.get(hover.part?)?.kind)
     }
 
@@ -281,7 +292,11 @@ impl Stage {
             carry.arrived = true;
             // The block will have this face, by which the board knows it.
             let face = self.faces.get(carry.id, carry.effect);
-            self.board.carry(face, at);
+            if carry.effect.id == SPLIT.id {
+                self.board.carry_split(face, self.faces.merge(carry.id), at);
+            } else {
+                self.board.carry(face, at);
+            }
         }
     }
 
@@ -309,10 +324,7 @@ impl Stage {
 
     /// Marks the control that has the keyboard.
     pub fn set_focus(&mut self, focus: Option<(BlockId, usize)>) {
-        self.board.set_focus(focus.and_then(|(id, param)| {
-            let face = controls_of(self.view_of(id)?);
-            Some((id, Some(knob_part(face, param)?)))
-        }));
+        self.board.focus_knob(focus);
     }
 
     /// Advances by `seconds`. `pointer` is where the pointer is, if it is on
@@ -347,53 +359,39 @@ impl Stage {
         scene.camera = self.view.camera();
     }
 
-    /// Outline of a block in the window, as of the last [`Self::compose`]. For a
-    /// split, that is the box where its lanes begin.
+    /// Outline of a block in the window. For a split, that is the box where its
+    /// lanes begin.
     #[must_use]
     pub fn block_rect(&self, id: BlockId) -> Option<Rect> {
-        self.face_rect(self.view_of(id)?.face)
+        self.box_rect(id, false)
     }
 
     /// Outline of the box where the lanes of a split join.
     #[must_use]
     pub fn merge_rect(&self, id: BlockId) -> Option<Rect> {
-        self.face_rect(self.view_of(id)?.merge?)
+        self.box_rect(id, true)
     }
 
-    fn face_rect(&self, face: &'static Face) -> Option<Rect> {
-        let scene = self.scene();
-        let item = &scene.items[find(&scene, face)?];
-        Some(self.window_rect(item.pose.center, item.face.size))
+    fn box_rect(&self, id: BlockId, merge: bool) -> Option<Rect> {
+        let Placement { face, center } = self.board.placement(id, merge)?;
+        Some(self.window_rect(center, face.size))
     }
 
-    /// Outline of a control in the window, as of the last [`Self::compose`].
+    /// Outline of a control in the window.
     #[must_use]
     pub fn knob_rect(&self, id: BlockId, param: usize) -> Option<Rect> {
-        let face = controls_of(self.view_of(id)?);
-        let scene = self.scene();
-        let item = &scene.items[find(&scene, face)?];
-        let part = &item.face.parts[knob_part(item.face, param)?];
-        let PartKind::Knob { radius, .. } = part.kind else {
-            return None;
-        };
-        let center = item.pose.center + part.center;
+        let (center, radius) = self.board.knob_placement(id, param)?;
         Some(self.window_rect(center, Vec2::splat(radius * 2.0)))
     }
 
-    /// Scrolls so that a block can be seen.
-    pub fn reveal(&mut self, id: BlockId) {
+    /// Scrolls so that a block can be seen, or the part of it with its
+    /// controls.
+    pub fn reveal(&mut self, id: BlockId, controls: bool) {
         const MARGIN: f32 = 12.0;
-        let range = {
-            let scene = self.scene();
-            let face = self.view_of(id).map(|block| block.face);
-            face.and_then(|face| find(&scene, face)).map(|index| {
-                let Item { pose, face, .. } = &scene.items[index];
-                let half = face.size.y / 2.0 + MARGIN;
-                (pose.center.y - half, pose.center.y + half)
-            })
-        };
-        if let Some((top, bottom)) = range {
-            self.view.reveal(top, bottom);
+        let merge = controls && self.view_of(id).is_some_and(|block| block.merge.is_some());
+        if let Some(Placement { face, center }) = self.board.placement(id, merge) {
+            let half = face.size / 2.0 + MARGIN;
+            self.view.reveal(center - half, center + half);
         }
     }
 
@@ -420,16 +418,6 @@ impl Stage {
     }
 }
 
-fn find(scene: &Scene, face: &Face) -> Option<usize> {
-    let mut items = scene.items.iter();
-    items.position(|item| std::ptr::eq(item.face, face))
-}
-
-/// The face that has the block's controls.
-fn controls_of(block: &BlockView) -> &'static Face {
-    block.merge.unwrap_or(block.face)
-}
-
 /// A board with nothing going on, to find out where gear would be.
 fn resting_board(blocks: &[BlockView], width: f32) -> Board {
     let mut board = Board::new();
@@ -437,12 +425,6 @@ fn resting_board(blocks: &[BlockView], width: f32) -> Board {
     board.set_width(width);
     board.sync(blocks);
     board
-}
-
-fn knob_part(face: &Face, wanted: usize) -> Option<usize> {
-    let is_wanted =
-        |kind: &PartKind| matches!(kind, PartKind::Knob { param, .. } if *param == wanted);
-    face.parts.iter().position(|part| is_wanted(&part.kind))
 }
 
 /// The shape that draws a scene, with a size in pixels.
@@ -533,6 +515,8 @@ mod tests {
         assert!(std::ptr::eq(second, faces.get(ids[2], gain)));
         // The boxes of a split must differ too, even if they look the same.
         let split = faces.get(ids[1], &tonebench_engine::SPLIT);
-        assert!(!std::ptr::eq(split, faces.merge(ids[1])));
+        let merge = faces.merge(ids[1]);
+        assert!(!std::ptr::eq(split, merge));
+        assert!(!std::ptr::eq(merge, faces.merge(ids[2])));
     }
 }
