@@ -79,5 +79,8 @@ pub fn lane_color(side: Side) -> Vec3 {
 /// Whether a parameter only knows off and on, which a range cannot tell.
 #[must_use]
 pub fn is_switch(spec: &ParamSpec) -> bool {
-    matches!(spec.id, "invert_b" | "normalize" | "vibrato")
+    matches!(
+        spec.id,
+        "invert_b" | "normalize" | "vibrato" | "filter_matrix"
+    )
 }

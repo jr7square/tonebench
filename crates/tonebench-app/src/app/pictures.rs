@@ -33,6 +33,7 @@ pictures!(
     "fuzz",
     "gain",
     "gate",
+    "glasshouse",
     "halcyon",
     "honeycomb",
     "keystone",

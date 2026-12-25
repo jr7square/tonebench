@@ -7,6 +7,7 @@
 
 mod bucket;
 mod emerald;
+mod glasshouse;
 mod halcyon;
 mod honeycomb;
 mod keystone;
@@ -37,6 +38,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
     moonrise::DESCRIPTOR,
+    glasshouse::DESCRIPTOR,
     regatta::DESCRIPTOR,
 ];
 

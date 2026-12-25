@@ -225,6 +225,24 @@ impl Response {
         }
     }
 
+    /// Four-pole Butterworth low-pass, to keep the staircase's edges from
+    /// folding down at the host's rate where the original lets them out.
+    pub(super) fn guard(hz: f64) -> Self {
+        let t = 1.0 / (std::f64::consts::TAU * hz);
+        let section = |damping: f64| vec![1.0, damping * t, t * t];
+        Self {
+            numerator: vec![1.0],
+            denominator: multiply(&section(0.765_367), &section(1.847_759)),
+        }
+    }
+
+    pub(super) fn then(&self, next: &Self) -> Self {
+        Self {
+            numerator: multiply(&self.numerator, &next.numerator),
+            denominator: multiply(&self.denominator, &next.denominator),
+        }
+    }
+
     /// Delay in seconds of what is far below a low-pass filter's corner.
     #[cfg(test)]
     fn delay(&self) -> f64 {
@@ -381,7 +399,9 @@ pub(super) struct Brigade {
 
     /// One pair for every two stages.
     buckets: Box<[[f32; 2]]>,
-    next: usize,
+    /// The next bucket to be emptied, and the next to be filled.
+    first: usize,
+    last: usize,
     /// Sag of the transfer at high levels.
     limit: f64,
 
@@ -428,7 +448,8 @@ impl Brigade {
             // A 1 MHz clock, more than any of the parts can take.
             shortest: rate / 1e6,
             buckets: vec![[0.0; 2]; stages / 2].into(),
-            next: 0,
+            first: 0,
+            last: 0,
             limit: 1.0 / (limit * limit),
             period: 1.0,
             until_tick: 0.5,
@@ -449,7 +470,8 @@ impl Brigade {
 
     pub(super) fn reset(&mut self) {
         self.buckets.fill([0.0; 2]);
-        self.next = 0;
+        self.first = 0;
+        self.last = 0;
         self.period = 1.0;
         self.until_tick = 0.5;
         self.until_sync = 0;
@@ -484,6 +506,38 @@ impl Brigade {
 
     #[inline]
     pub(super) fn tick(&mut self, input: Pair) -> Pair {
+        let output = self.output();
+        self.input(input);
+        output
+    }
+
+    /// The filtered output of one frame. [`Self::input`] must follow, and may
+    /// depend on it.
+    #[inline]
+    pub(super) fn output(&mut self) -> Pair {
+        self.exit_state.turn(&self.exit_decay);
+        let mut time = self.until_tick;
+        while time < 1.0 {
+            let out = self.buckets[self.first].map(f64::from);
+            self.first = self.after(self.first);
+            let change = from_fn(|i| out[i] - self.held[i]);
+            self.held = out;
+            let step = from_fn(|k| self.exit_step[k].times(self.from_tick[k]));
+            self.exit_state.add(&step, change);
+            for (decay, tick) in self.from_tick.iter_mut().zip(&self.exit_tick) {
+                *decay = decay.times(*tick);
+            }
+            time += self.period;
+        }
+        for (decay, sample) in self.from_tick.iter_mut().zip(&self.exit_decay) {
+            *decay = decay.times(*sample);
+        }
+        let settle = self.exit_state.sum(&[Complex::ONE; TERMS]);
+        from_fn(|i| self.exit_level * self.held[i] + settle[i])
+    }
+
+    #[inline]
+    pub(super) fn input(&mut self, input: Pair) {
         self.until_sync = self.until_sync.saturating_sub(1);
         // The straight lines between samples lose treble. Up to 10 kHz this
         // makes up for it.
@@ -494,46 +548,43 @@ impl Brigade {
         let slope: Pair = from_fn(|i| next[i] - start[i]);
         self.line = next;
 
-        let entry = &self.entry;
         // From here on the input filter's terms only decay, and the straight
         // line is added to their sum.
-        self.entry_state.add(&entry.over, start);
-        self.entry_state.add(&entry.over_square, slope);
-        self.exit_state.turn(&self.exit_decay);
+        self.entry_state.add(&self.entry.over, start);
+        self.entry_state.add(&self.entry.over_square, slope);
         while self.until_tick < 1.0 {
             let time = self.until_tick;
             let sum = self.entry_state.sum(&self.to_tick);
-            let sample: Pair = from_fn(|i| {
-                sum[i] - entry.level * (start[i] + slope[i] * time) - entry.slope * slope[i]
+            let Entry {
+                level, slope: s, ..
+            } = self.entry;
+            self.buckets[self.last] = from_fn(|i| {
+                let x = sum[i] - level * (start[i] + slope[i] * time) - s * slope[i];
+                (x / (1.0 + x * x * self.limit).sqrt()) as f32
             });
-            let sample = sample.map(|x| (x / (1.0 + x * x * self.limit).sqrt()) as f32);
-            let out = std::mem::replace(&mut self.buckets[self.next], sample).map(f64::from);
-            self.next += 1;
-            if self.next == self.buckets.len() {
-                self.next = 0;
+            self.last = self.after(self.last);
+            for (decay, tick) in self.to_tick.iter_mut().zip(&self.entry_tick) {
+                *decay = decay.times(*tick);
             }
-            let change = from_fn(|i| out[i] - self.held[i]);
-            self.held = out;
-            let step = from_fn(|k| self.exit_step[k].times(self.from_tick[k]));
-            self.exit_state.add(&step, change);
             self.until_tick += self.period;
-            for k in 0..TERMS {
-                self.to_tick[k] = self.to_tick[k].times(self.entry_tick[k]);
-                self.from_tick[k] = self.from_tick[k].times(self.exit_tick[k]);
-            }
         }
         self.until_tick -= 1.0;
-        for k in 0..TERMS {
-            self.to_tick[k] = self.to_tick[k].times(entry.growth[k]);
-            self.from_tick[k] = self.from_tick[k].times(self.exit_decay[k]);
+        for (decay, sample) in self.to_tick.iter_mut().zip(&self.entry.growth) {
+            *decay = decay.times(*sample);
         }
-        self.entry_state.turn(&entry.decay);
-        self.entry_state
-            .add(&entry.over.map(|c| c.scaled(-1.0)), next);
-        self.entry_state
-            .add(&entry.over_square.map(|c| c.scaled(-1.0)), slope);
-        let settle = self.exit_state.sum(&[Complex::ONE; TERMS]);
-        from_fn(|i| self.exit_level * self.held[i] + settle[i])
+        self.entry_state.turn(&self.entry.decay);
+        let less = |c: &[Complex; TERMS]| c.map(|c| c.scaled(-1.0));
+        self.entry_state.add(&less(&self.entry.over), next);
+        self.entry_state.add(&less(&self.entry.over_square), slope);
+    }
+
+    #[inline(always)]
+    fn after(&self, bucket: usize) -> usize {
+        if bucket + 1 == self.buckets.len() {
+            0
+        } else {
+            bucket + 1
+        }
     }
 }
 
@@ -582,6 +633,8 @@ mod tests {
             .iter()
             .map(|p| p.re.hypot(p.im) / TAU)
             .collect();
+        let guard = Response::guard(20e3);
+        assert!((db(guard.gain(20e3) as f32) + 3.01).abs() < 0.01);
         assert!(
             corners.iter().all(|c| (6.3e3..7.2e3).contains(c)),
             "{corners:?}"
