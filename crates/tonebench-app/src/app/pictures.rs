@@ -30,6 +30,7 @@ pictures!(
     "distortion",
     "emerald",
     "eq",
+    "evergreen",
     "express",
     "flanger",
     "fuzz",
