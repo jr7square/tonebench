@@ -1,4 +1,4 @@
-//! Compressor: a black hole pulls in light, space and six orbiting knobs.
+//! Compressor: a plain blue box, with waves squeezed to one size by two plates.
 
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
@@ -15,25 +15,21 @@ const ART: Art = Art {
 };
 
 pub fn face(effect: &Descriptor) -> Option<Face> {
-    let mut builder = Builder::new(Vec2::new(112.0, LENGTH));
-    // On a circle of 56 mm around the hole.
+    let mut builder = Builder::new(Vec2::new(108.0, LENGTH));
     let places = [
-        ("threshold", "THRESHOLD", -30.8, 16.8, 8.8),
-        ("ratio", "RATIO", -35.9, 43.9, 7.5),
-        ("attack", "ATTACK", -28.0, 69.8, 7.5),
-        ("release", "RELEASE", -8.8, 89.0, 7.5),
-        ("makeup", "MAKEUP", 17.1, 96.9, 7.5),
-        ("blend", "BLEND", 43.7, 91.8, 7.5),
+        ("threshold", "THRESHOLD", -34.0, 18.0, 8.0),
+        ("ratio", "RATIO", 0.0, 18.0, 8.0),
+        ("makeup", "MAKEUP", 34.0, 18.0, 8.0),
+        ("attack", "ATTACK", -34.0, 45.0, 8.0),
+        ("release", "RELEASE", 0.0, 45.0, 8.0),
+        ("blend", "BLEND", 34.0, 45.0, 8.0),
     ];
-    let knob = |id: &str| match id {
-        "threshold" => KnobStyle::Metal,
-        _ => KnobStyle::Anodized(rgb(0x6A5F7E)),
-    };
-    knobs(&mut builder, effect, &places, knob, rgb(0xF1ECF4))?;
-    let name = (Font::Michroma, Print::Foil, rgb(0xE9E4EE));
-    builder.title((14.0, 116.5), &effect.name.to_uppercase(), 4.6, name);
-    builder.led(-40.0, 90.5, 2.0, rgb(0xFF8A5C));
-    builder.footswitch(-40.0, 107.5, 6.3);
-    let finish = Finish::MetalFlake(rgb(0x0B0910));
-    Some(builder.finish_with(THICKNESS, 3.5, finish, ART))
+    let ink = rgb(0xF5EFE0);
+    knobs(&mut builder, effect, &places, |_| KnobStyle::Cream, ink)?;
+    let name = (Font::Michroma, Print::Ink, ink);
+    builder.title((-15.0, 108.5), effect.name, 5.4, name);
+    builder.led(23.0, 108.5, 2.2, rgb(0xFFB547));
+    builder.footswitch(39.0, 108.5, 6.3);
+    let finish = Finish::PowderCoat(rgb(0x1F4470));
+    Some(builder.finish_with(THICKNESS, 5.0, finish, ART))
 }

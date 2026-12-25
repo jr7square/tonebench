@@ -1,4 +1,4 @@
-//! Noise gate: northern lights over a lake without a ripple.
+//! Noise gate: a plain grey box, with a trembling line that ends at a gate.
 
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
@@ -15,23 +15,20 @@ const ART: Art = Art {
 };
 
 pub fn face(effect: &Descriptor) -> Option<Face> {
-    let mut builder = Builder::new(Vec2::new(130.0, LENGTH));
+    let mut builder = Builder::new(Vec2::new(100.0, LENGTH));
     let places = [
-        ("threshold", "THRESHOLD", -43.0, 75.0, 12.5),
-        ("hysteresis", "HYSTERESIS", -9.0, 73.0, 7.0),
-        ("hold", "HOLD", 14.0, 73.0, 7.0),
-        ("release", "RELEASE", 34.0, 73.0, 7.0),
-        ("range", "RANGE", 54.0, 73.0, 7.0),
+        ("threshold", "THRESHOLD", -31.0, 20.0, 9.0),
+        ("hysteresis", "HYSTERESIS", 0.0, 20.0, 7.5),
+        ("range", "RANGE", 31.0, 20.0, 7.5),
+        ("hold", "HOLD", -15.5, 47.0, 7.5),
+        ("release", "RELEASE", 15.5, 47.0, 7.5),
     ];
-    let knob = |id: &str| match id {
-        "threshold" => KnobStyle::Anodized(rgb(0x2FA98C)),
-        _ => KnobStyle::Metal,
-    };
-    knobs(&mut builder, effect, &places, knob, rgb(0xE6F5F2))?;
-    let name = (Font::Michroma, Print::Foil, rgb(0xDDF3EE));
-    builder.title((-15.0, 107.5), effect.name, 7.0, name);
-    builder.led(35.0, 107.5, 2.2, rgb(0x4DFFC0));
-    builder.footswitch(51.0, 107.5, 6.3);
-    let finish = Finish::PowderCoat(rgb(0x0B1E2A));
-    Some(builder.finish_with(THICKNESS, 4.0, finish, ART))
+    let ink = rgb(0x1B1E20);
+    knobs(&mut builder, effect, &places, |_| KnobStyle::Fluted, ink)?;
+    let name = (Font::Bold, Print::Ink, ink);
+    builder.title((-17.0, 107.5), effect.name, 6.0, name);
+    builder.led(17.0, 107.5, 2.2, rgb(0x35F08F));
+    builder.footswitch(34.0, 107.5, 6.3);
+    let finish = Finish::PowderCoat(rgb(0xC3C8C8));
+    Some(builder.finish_with(THICKNESS, 5.0, finish, ART))
 }
