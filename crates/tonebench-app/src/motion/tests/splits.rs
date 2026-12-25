@@ -539,6 +539,51 @@ fn an_empty_lane_is_easy_to_hit() {
     }
 }
 
+#[test]
+fn cables_take_on_the_colour_of_their_lane() {
+    use crate::gear::lane_color;
+    let mut rig = rig(".[.|[.|]]", 1800.0, 60.0);
+    let colors = |rig: &Rig| -> Vec<_> {
+        let cables = rig.board.cables.iter().zip(rig.scene().cables);
+        cables
+            .filter_map(|(cable, drawn)| {
+                Some((rig.find(cable.source?.id), cable.source?.side, drawn.color))
+            })
+            .collect()
+    };
+    let color = |rig: &Rig, index, side| {
+        let all = colors(rig);
+        all.iter().find(|c| (c.0, c.1) == (index, side)).unwrap().2
+    };
+    let (a, b) = (lane_color(Side::A), lane_color(Side::B));
+    for (index, side, wanted) in [
+        (1, Some(Side::A), a),
+        (1, Some(Side::B), b),
+        (2, None, a),
+        // The merge box of the inner split is in lane B of the outer one.
+        (3, None, b),
+        (4, None, a),
+    ] {
+        assert_eq!(color(&rig, index, side), wanted, "{index} {side:?}");
+    }
+    let plain = color(&rig, 1, None);
+    assert!(plain != a && plain != b);
+
+    // A pedal that leaves its lane keeps its cable, whose colour changes slowly.
+    let id = rig.id(2);
+    let mut left = rig.blocks.clone();
+    let moved = take(&mut left, id);
+    put(&mut left, moved, 0.into());
+    rig.blocks = left;
+    rig.board.sync(&rig.blocks);
+    assert_eq!(color(&rig, 0, None), a);
+    rig.run(0.1);
+    let now = color(&rig, 0, None);
+    assert!(now.distance(a) > 0.01);
+    rig.settle();
+    assert!(![a, b, now].contains(&color(&rig, 0, None)));
+}
+
 /// Wrapping existing pedals in a split and taking it away again never makes
 /// anything jump.
 #[test]

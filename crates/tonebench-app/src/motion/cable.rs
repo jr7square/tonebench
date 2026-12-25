@@ -9,6 +9,7 @@ use tonebench_engine::{BlockId, Side};
 
 use super::layout::{FORK, GAP};
 use super::spring::{Clock, Spring, Tuning};
+use crate::gear::lane_color;
 use crate::scene;
 
 const POINTS: usize = 40;
@@ -44,6 +45,11 @@ const FLIGHT: Tuning = Tuning {
     speed: 20.0,
     damping: 0.85,
     rest: 0.02,
+};
+const TINT: Tuning = Tuning {
+    speed: 14.0,
+    damping: 1.0,
+    rest: 0.001,
 };
 const COLORS: [Vec3; 3] = [
     Vec3::new(0.012, 0.012, 0.014),
@@ -109,7 +115,9 @@ pub(super) struct Cable {
     pub coiled: bool,
     /// Offset of the target plug while it moves to another socket.
     flight: Spring<Vec2>,
-    color: Vec3,
+    /// Colour outside of any lane.
+    plain: Vec3,
+    color: Spring<Vec3>,
     points: [Vec2; POINTS],
     previous: [Vec2; POINTS],
     route: [Vec2; POINTS],
@@ -134,7 +142,8 @@ impl Cable {
             target: source,
             coiled: true,
             flight: Spring::default(),
-            color: COLORS[color % COLORS.len()],
+            plain: COLORS[color % COLORS.len()],
+            color: Spring::at(COLORS[color % COLORS.len()]),
             points,
             previous: points,
             route: points,
@@ -153,6 +162,14 @@ impl Cable {
             pending: 0.0,
             awake: false,
             still: 0,
+        }
+    }
+
+    /// Takes on the colour of the lane it is in, over time unless it is new.
+    pub fn tint(&mut self, lane: Option<Side>, is_new: bool) {
+        self.color.target = lane.map_or(self.plain, lane_color);
+        if is_new {
+            self.color.snap();
         }
     }
 
@@ -198,7 +215,8 @@ impl Cable {
 
     /// Returns whether it is still moving.
     pub fn step(&mut self, ends: Ends, clock: Clock) -> bool {
-        let flying = clock.advance(&mut self.flight, &FLIGHT);
+        let mut flying = clock.advance(&mut self.flight, &FLIGHT);
+        flying |= clock.advance(&mut self.color, &TINT);
         let ends = self.fly(ends);
         if ends != self.ends {
             let apart = (ends.shape() - self.shape).abs().max_element();
@@ -328,7 +346,7 @@ impl Cable {
         let segment = self.length / (POINTS - 1) as f32;
         let low = RADIUS + ends.lift.max(0.0);
         out.radius = RADIUS;
-        out.color = self.color;
+        out.color = self.color.value;
         out.points.clear();
         out.points.extend((0..POINTS).map(|i| {
             // The cable drops to the board within a few centimetres of a plug.

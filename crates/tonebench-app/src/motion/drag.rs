@@ -148,6 +148,7 @@ impl Board {
             let mut cable = Cable::new(socket, self.socket(socket, true), self.cables_made);
             self.cables_made += 1;
             cable.coiled = false;
+            cable.tint(Some(side), true);
             cable.lay(self.ends(&cable));
             self.cables.push(cable);
         }

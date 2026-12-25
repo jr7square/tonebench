@@ -1054,6 +1054,13 @@ impl Board {
                 Kind::Pedal | Kind::Open => None,
             },
         });
+        let side = source.and_then(|socket| socket.side);
+        let lane = self.pedal(source, true).map(|pedal| pedal.view.lane);
+        let lane = side.or(match lane {
+            Some(Lane::Branch(_, side)) => Some(side),
+            Some(Lane::Main) | None => None,
+        });
+        self.cables[index].tint(lane, known.is_none());
         if self.cables[index].coiled || self.cables[index].target != target {
             let to = self.socket(target, false);
             self.cables[index].plug_into(target, to);
