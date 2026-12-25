@@ -313,15 +313,15 @@ mod tests {
                 if db(moving / all) < -70.0 {
                     continue;
                 }
-                // A fuzz pedal clips even this whisper, and its harmonics are up
+                // High gain clips even this whisper, and the harmonics are up
                 // there all the time. Moving the knob may not add to them.
                 let still = [0.0, 0.25, 0.5, 0.75, 1.0].map(|travel| treble(&|_| travel)[0]);
                 let still = still.into_iter().fold(0.0, f32::max);
-                // Knobs that shift the resting point make a little noise in the real
+                // Knobs of fuzz pedals that shift the resting point make a little noise in the real
                 // pedal too. It has to stay under -60 dB.
                 let level = db(moving);
                 let is_fuzz = crate::find_effect(id).is_some_and(|d| d.kind == Kind::Fuzz);
-                expect(is_fuzz && (moving < 1.3 * still || level < -60.0), || {
+                expect(moving < 1.3 * still || is_fuzz && level < -60.0, || {
                     let name = param.name;
                     format!("{id}, {name}: {level} dB, {} dB while still", db(still))
                 })?;
