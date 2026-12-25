@@ -14,7 +14,7 @@ use crate::scene;
 const POINTS: usize = 40;
 const RADIUS: f32 = 2.8;
 /// Simulation step in seconds.
-const STEP: f32 = 1.0 / 240.0;
+const STEP: f32 = 1.0 / 160.0;
 /// Longer frames than this skip to the end of the swing.
 const LONGEST_FRAME: f32 = 0.25;
 /// Pull towards the route, per second squared.
@@ -23,7 +23,8 @@ const PULL: f32 = 170.0;
 const DRAG: f32 = 7.0;
 /// How fast surplus length is taken up, per second.
 const REEL: f32 = 20.0;
-const STIFFENING_PASSES: usize = 5;
+/// Most passes per step that shorten overstretched segments.
+const TIGHTENING_PASSES: usize = 2;
 /// Length of cable held straight by the plug.
 const PLUG: f32 = 12.0;
 /// Size of bends in the route where it has to go round something.
@@ -36,7 +37,7 @@ const DROOP: f32 = 16.0;
 const REST: f32 = 0.05;
 /// Steps without movement after which rounding must have stopped a very long
 /// cable just short of its route.
-const STUCK: u32 = 60;
+const STUCK: u32 = 40;
 const FLIGHT: Tuning = Tuning {
     speed: 20.0,
     damping: 0.85,
@@ -171,8 +172,10 @@ impl Cable {
             self.previous[i] = *point;
             *point += velocity + (route - *point) * (PULL * STEP * STEP);
             let to_plug = i.min(POINTS - 1 - i) as f32 * segment;
-            let held = (1.0 - to_plug / PLUG).max(0.0);
-            *point = point.lerp(route, held * held);
+            if to_plug < PLUG {
+                let held = 1.0 - to_plug / PLUG;
+                *point = point.lerp(route, held * held);
+            }
         }
         self.points[0] = from;
         self.points[POINTS - 1] = to;
@@ -185,12 +188,14 @@ impl Cable {
             self.points[i] += ((before + after) * 0.5 - offset) * STIFFNESS;
             (before, offset) = (offset, after);
         }
-        for _ in 0..STIFFENING_PASSES {
+        for _ in 0..TIGHTENING_PASSES {
+            let mut stretched = false;
             for i in 1..POINTS {
                 let along = self.points[i] - self.points[i - 1];
                 if along.length_squared() <= segment * segment {
                     continue;
                 }
+                stretched = true;
                 let distance = along.length();
                 let excess = along * ((distance - segment) / distance);
                 match i {
@@ -201,6 +206,9 @@ impl Cable {
                         self.points[i] -= excess * 0.5;
                     }
                 }
+            }
+            if !stretched {
+                break;
             }
         }
     }

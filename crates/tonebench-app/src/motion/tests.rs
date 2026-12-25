@@ -69,6 +69,8 @@ fn block(id: BlockId, face: &'static Face) -> BlockView {
 
 struct Rig {
     board: Board,
+    /// What the engine adds when asked, or nothing to refuse.
+    next: Option<BlockView>,
     blocks: Vec<BlockView>,
     log: Vec<Intent>,
     rate: f32,
@@ -81,6 +83,7 @@ impl Rig {
         let blocks = ids(count).into_iter().map(|id| block(id, &NARROW));
         let mut rig = Self {
             board: Board::new(),
+            next: None,
             blocks: blocks.collect(),
             log: Vec::new(),
             rate,
@@ -122,6 +125,12 @@ impl Rig {
                 Intent::SetBypassed { id, bypassed } => {
                     let index = find(id);
                     self.blocks[index].bypassed = bypassed;
+                }
+                Intent::Insert { index } => {
+                    let known = |block: &BlockView| self.blocks.iter().any(|b| b.id == block.id);
+                    if let Some(block) = self.next.take().filter(|block| !known(block)) {
+                        self.blocks.insert(index, block);
+                    }
                 }
                 Intent::Select(_) | Intent::GestureEnded => {}
             }
@@ -865,6 +874,138 @@ fn bad_numbers_are_ignored() {
     );
 }
 
+#[test]
+fn a_new_pedal_is_carried_in_and_settles_seamlessly() {
+    let results = RATES.map(|rate| {
+        let mut rig = Rig::new(4, 3, rate);
+        let new = ids(5)[4];
+        rig.next = Some(block(new, &NARROW));
+        let from = Vec2::new(-20.0, 200.0);
+        rig.board.carry(&NARROW, from);
+        rig.pointer = from;
+        rig.glide(rig.center(1) + Vec2::new(5.0, 9.0), 0.4);
+        let scene = rig.scene();
+        assert_eq!((scene.items.len(), scene.cables.len()), (5, 5));
+        let held = scene.items[4].clone();
+        assert_close(held.pose.center, rig.pointer, 1e-3);
+        assert!(held.pose.lift > 10.0 && held.pose.tilt.length() > 0.01);
+        assert_eq!(held.controls.knobs.len(), 2);
+        rig.settle();
+        let (gap, neighbour) = (rig.board.slots[1].center, rig.center(1));
+        assert!(neighbour.x - gap.x > 90.0, "no gap");
+        assert_eq!(rig.take_log(), []);
+
+        let before = rig.scene().items[4].pose;
+        rig.input(Input::Released);
+        assert_eq!(
+            rig.take_log(),
+            [Intent::Insert { index: 1 }, Intent::GestureEnded]
+        );
+        assert!(rig.board.guest.is_none(), "not adopted");
+        assert_eq!(rig.id(1), new);
+        assert_eq!(rig.scene().items[4].pose, before);
+        rig.settle();
+        assert_eq!(rig.center(1), gap);
+        assert_eq!(rig.center(2), neighbour);
+        assert_eq!(rig.board.cables.len(), 6);
+        (0..5).map(|i| rig.center(i)).collect::<Vec<_>>()
+    });
+    assert_eq!(results[0], results[1]);
+    assert_eq!(results[0], results[2]);
+}
+
+#[test]
+fn a_new_pedal_off_the_board_leaves_no_trace() {
+    for cancel in [false, true] {
+        let mut rig = Rig::new(3, 3, 60.0);
+        let before: Vec<_> = (0..3).map(|i| rig.center(i)).collect();
+        rig.board.carry(&WIDE, before[0]);
+        rig.run(0.3);
+        assert_ne!(rig.center(0), before[0]);
+        rig.input(Input::Moved(None));
+        assert_eq!(rig.scene().items.len(), 3);
+        rig.settle();
+        assert_eq!(rig.center(0), before[0]);
+
+        // It comes back without a lurch.
+        rig.input(Input::Moved(Some(before[2])));
+        rig.frame();
+        assert_eq!(rig.scene().items.len(), 4);
+        assert!(rig.scene().items[3].pose.tilt.length() < 0.001);
+        if !cancel {
+            rig.input(Input::Moved(None));
+        }
+        rig.input(if cancel {
+            Input::Cancel
+        } else {
+            Input::Released
+        });
+        rig.settle();
+        assert_eq!(rig.log, []);
+        assert_eq!(rig.scene().items.len(), 3);
+        assert_eq!((0..3).map(|i| rig.center(i)).collect::<Vec<_>>(), before);
+    }
+}
+
+#[test]
+fn a_new_pedal_waits_for_the_engine_and_then_gives_up() {
+    let mut rig = Rig::new(2, 4, 60.0);
+    let home = rig.center(1);
+    rig.board.carry(&NARROW, home);
+    rig.input(Input::Released);
+    // A hitch and an unrelated sync do not make it vanish.
+    rig.board.step(1.0);
+    rig.board.sync(&rig.blocks);
+    rig.run(0.2);
+    assert_eq!(rig.scene().items.len(), 3);
+    assert_close(rig.center(1), home + Vec2::new(94.0, 0.0), 1.0);
+    rig.settle();
+    assert_eq!(rig.scene().items.len(), 2);
+    assert_eq!(rig.center(1), home);
+}
+
+#[test]
+fn an_empty_board_accepts_a_new_pedal() {
+    let mut rig = Rig::new(0, 4, 60.0);
+    let new = ids(1)[0];
+    rig.next = Some(block(new, &NARROW));
+    rig.board.carry(&NARROW, Vec2::new(300.0, 100.0));
+    rig.input(Input::Released);
+    rig.settle();
+    assert_eq!(rig.log[0], Intent::Insert { index: 0 });
+    assert_eq!(rig.at(0).view.id, new);
+    assert_eq!(rig.scene().cables.len(), 2);
+}
+
+#[test]
+fn focus_highlights_unless_the_pointer_is_on_a_control() {
+    let mut rig = Rig::new(3, 3, 60.0);
+    let marks = |rig: &Rig| -> Vec<_> { rig.scene().items.iter().map(|i| i.highlighted).collect() };
+    let id = rig.id(1);
+    rig.board.set_focus(Some((id, Some(KNOB_PART))));
+    assert_eq!(marks(&rig), [None, Some(KNOB_PART), None]);
+    rig.input(Input::Moved(Some(rig.center(0) + BODY)));
+    assert_eq!(marks(&rig), [None, Some(KNOB_PART), None]);
+    rig.input(Input::Moved(Some(rig.center(0) + SWITCH)));
+    assert_eq!(marks(&rig), [Some(SWITCH_PART), None, None]);
+    rig.input(Input::Moved(None));
+    rig.board.set_focus(Some((id, None)));
+    assert_eq!(marks(&rig), [None; 3]);
+
+    // Neither another design nor another block inherits it.
+    rig.board.set_focus(Some((id, Some(KNOB_PART))));
+    rig.blocks[1].face = &WIDE;
+    rig.board.sync(&rig.blocks);
+    assert_eq!(marks(&rig), [None; 3]);
+    rig.board.set_focus(Some((id, Some(KNOB_PART))));
+    let gone = rig.blocks.remove(1);
+    rig.board.sync(&rig.blocks);
+    assert_eq!(marks(&rig), [None; 3]);
+    rig.blocks.insert(1, gone);
+    rig.board.sync(&rig.blocks);
+    assert_eq!(marks(&rig), [None; 3]);
+}
+
 /// A small deterministic random source.
 struct Dice(u32);
 
@@ -899,7 +1040,7 @@ fn random_play_never_breaks_the_board() {
                     rig.board.pedals[dice.roll(count)].center.value + spots[dice.roll(3)]
                 }
             };
-            match dice.roll(16) {
+            match dice.roll(18) {
                 0..=3 => rig.board.input(Input::Moved(Some(aimed))),
                 4 => rig.board.input(Input::Moved(Some(point))),
                 5..=6 => rig.board.input(Input::Pressed(aimed)),
@@ -935,7 +1076,21 @@ fn random_play_never_breaks_the_board() {
                     }
                     rig.board.sync(&rig.blocks);
                 }
-                _ => rig.board.set_reduced_motion(dice.roll(6) == 0),
+                15 => rig.board.set_reduced_motion(dice.roll(6) == 0),
+                16 => {
+                    let face: &'static Face = if dice.roll(2) == 0 { &NARROW } else { &WIDE };
+                    rig.board.carry(face, point);
+                    // Sometimes the engine refuses.
+                    let unused = pool.iter().find(|id| !rig.order().contains(id));
+                    rig.next = unused
+                        .filter(|_| dice.roll(3) > 0 && rig.blocks.len() < 16)
+                        .map(|id| block(*id, face));
+                }
+                _ => {
+                    let id = pool[dice.roll(pool.len())];
+                    let part = (dice.roll(3) > 0).then(|| dice.roll(8));
+                    rig.board.set_focus(Some((id, part)));
+                }
             }
             for intent in &rig.board.intents {
                 match intent {
@@ -976,9 +1131,10 @@ fn random_play_never_breaks_the_board() {
         let board: Vec<_> = rig.board.pedals.iter().map(|p| p.view.id).collect();
         assert_eq!(board, rig.order());
         let scene = rig.scene();
+        let guest = rig.board.guest.as_ref().is_some_and(|guest| !guest.hidden);
         assert_eq!(
             scene.items.len(),
-            rig.board.pedals.len() + rig.board.leaving.len()
+            rig.board.pedals.len() + rig.board.leaving.len() + usize::from(guest)
         );
         for item in &scene.items {
             assert!(item.pose.center.is_finite() && item.pose.tilt.length() < 0.5);

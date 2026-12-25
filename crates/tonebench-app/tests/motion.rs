@@ -68,6 +68,27 @@ fn frames_do_not_allocate_once_warm() {
     board.write_scene(&mut scene);
     assert_eq!((scene.items.len(), scene.cables.len()), (16, 17));
     carry(&mut board, &mut scene, 144.0, 5.0);
+
+    // Starting to carry a new pedal may allocate; moving it may not.
+    for _ in 0..600 {
+        board.step(1.0 / 60.0);
+    }
+    board.carry(gear::face(find_effect("eq").unwrap()), Vec2::ZERO);
+    board.step(1.0 / 60.0);
+    board.write_scene(&mut scene);
+    assert_eq!(scene.items.len(), 17);
+    for frame in 0..600 {
+        let t = frame as f32 / 144.0;
+        let at = Vec2::new(
+            300.0 + (t * 2.0).sin() * 300.0,
+            (t * 3.1).sin().abs() * 400.0,
+        );
+        assert_no_alloc(|| {
+            board.input(Input::Moved(Some(at)));
+            board.step(1.0 / 144.0);
+            board.write_scene(&mut scene);
+        });
+    }
 }
 
 /// Run with `cargo test --release -p tonebench-app --test motion -- --ignored --nocapture`.
