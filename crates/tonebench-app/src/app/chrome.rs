@@ -19,8 +19,9 @@ use super::{
 const NARROW: f32 = 900.0;
 /// Below this width, it also leaves out what has a key.
 const TIGHT: f32 = 700.0;
-/// Width that the levels of live audio take from the rest.
-const LEVELS: f32 = 190.0;
+/// Width that the level knobs take from the rest, and their meters.
+const LEVELS: f32 = 240.0;
+const METERS: f32 = 60.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 348.0;
@@ -114,7 +115,7 @@ impl Shell {
             let bar = ui.max_rect();
             // The name matters more than a second way to the same thing.
             let live = self.audio.state == State::Live;
-            let room = bar.width() - if live { LEVELS } else { 0.0 };
+            let room = bar.width() - LEVELS - if live { METERS } else { 0.0 };
             let (narrow, tight) = (room < NARROW, room < TIGHT);
             ui.horizontal_centered(|ui| {
                 let plain = |key| shortcut(Modifiers::NONE, key);

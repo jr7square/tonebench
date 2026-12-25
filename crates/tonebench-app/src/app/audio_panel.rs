@@ -12,7 +12,7 @@ use super::{
     document::{Leave, Popup},
     effects::engine,
     latency::Request,
-    meters::{self, Meters},
+    meters::{self, Knob, Meters},
     overlay::popup_frame,
     sentence,
     settings::{BUFFERS, FIRST_OUTPUT_GAIN, INPUT_GAINS, OUTPUT_GAINS, PortChoice},
@@ -166,34 +166,59 @@ impl Shell {
             State::Failed(reason) => reason,
         };
         let clicked = response.on_hover_text(hint).clicked();
-        if self.audio.state == State::Live {
-            ui.add_space(8.0);
-            self.levels(ui);
-        }
+        ui.add_space(10.0);
+        self.levels(ui);
         if clicked {
             self.open_audio_panel(ui.ctx());
         }
     }
 
-    /// Meters and gains, from right to left.
+    /// The knobs for the level of everything, from right to left, with meters
+    /// while there is something to measure. They belong to the player's setup, not
+    /// to a preset.
     fn levels(&mut self, ui: &mut Ui) {
-        // Whatever is left after the values, names and a bit of preset name.
-        let width = ((ui.available_width() - 400.0) / 2.0).clamp(24.0, 110.0);
-        let advice = self.meters.advice().text();
-        let settings = &mut self.store.settings;
-        let output = &self.meters.output;
-        let gain = &mut settings.output_gain;
-        let output = meters::show(ui, "Out", output, gain, OUTPUT_GAINS, width, false)
-            .on_hover_text("Drag to change how loud everything is, or click to type");
-        ui.add_space(8.0);
-        let input = &self.meters.input;
-        let gain = &mut settings.input_gain;
-        let input =
-            meters::show(ui, "In", input, gain, INPUT_GAINS, width, true).on_hover_text(advice);
-        let done = |response: &egui::Response| {
-            response.drag_stopped() || response.changed() && !response.dragged()
+        let live = self.audio.state == State::Live;
+        // Whatever is left after the knobs and a bit of preset name.
+        let width = ((ui.available_width() - 2.0 * meters::KNOB_SIZE.x - 170.0) / 2.0).min(110.0);
+        let compact = width < 10.0;
+        let width = (live && width >= 24.0).then_some(width);
+        let advice = if live {
+            self.meters.advice().text()
+        } else {
+            "How loud your guitar goes into the first pedal"
         };
-        if done(&input) || done(&output) {
+        let settings = &mut self.store.settings;
+        if let Some(width) = width {
+            meters::show(ui, "Output", &self.meters.output, width, false);
+            ui.add_space(4.0);
+        }
+        let output = Knob {
+            name: "Output",
+            gain: &mut settings.output_gain,
+            range: OUTPUT_GAINS,
+            // Quiet, because a double click must never be a shock.
+            home: FIRST_OUTPUT_GAIN,
+            lit_from: *OUTPUT_GAINS.start(),
+            hint: "How loud everything is",
+            compact,
+        };
+        let mut done = output.show(ui);
+        ui.add_space(8.0);
+        if let Some(width) = width {
+            meters::show(ui, "Input", &self.meters.input, width, true).on_hover_text(advice);
+            ui.add_space(4.0);
+        }
+        let input = Knob {
+            name: "Input",
+            gain: &mut settings.input_gain,
+            range: INPUT_GAINS,
+            home: 0.0,
+            lit_from: 0.0,
+            hint: advice,
+            compact,
+        };
+        done |= input.show(ui);
+        if done {
             self.store.save();
         }
     }

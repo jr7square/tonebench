@@ -26,6 +26,7 @@ See [the design and roadmap](docs/DESIGN.md).
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
 - Tap tempo, with delay times and modulation rates that can follow it
+- Input and output level knobs that stay put when presets change
 - A tuner, for guitar and bass
 - Live audio through JACK or PipeWire
 

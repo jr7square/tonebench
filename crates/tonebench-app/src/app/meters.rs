@@ -3,7 +3,8 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{
-    self, Color32, DragValue, Rect, RichText, Role, Sense, Ui, WidgetInfo, pos2, vec2,
+    self, Align, Color32, CursorIcon, DragValue, EventFilter, Key, Layout, Modifiers, Rect,
+    Response, RichText, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use tonebench_engine::{Level, Levels};
 
@@ -152,44 +153,189 @@ impl Meters {
     }
 }
 
-/// A meter with its gain, laid out from right to left. Returns the gain's
-/// response.
-pub fn show(
-    ui: &mut Ui,
-    name: &str,
-    gauge: &Gauge,
-    gain: &mut f32,
-    range: RangeInclusive<f32>,
-    width: f32,
-    is_input: bool,
-) -> egui::Response {
-    let field = DragValue::new(gain)
+/// One of the two level knobs.
+pub struct Knob<'a> {
+    /// What it sets, such as "Input".
+    pub name: &'static str,
+    /// In decibels.
+    pub gain: &'a mut f32,
+    /// Offered gains.
+    pub range: RangeInclusive<f32>,
+    /// Where a double click puts it.
+    pub home: f32,
+    /// Where its lit ring starts.
+    pub lit_from: f32,
+    /// Shown on hovering.
+    pub hint: &'a str,
+    /// Whether to leave out the unit to save room.
+    pub compact: bool,
+}
+
+/// Size of a level knob with its name and value.
+pub const KNOB_SIZE: Vec2 = vec2(110.0, 44.0);
+/// Pointer travel from one end to the other.
+const TRAVEL: f32 = 220.0;
+/// Half of the angle a knob turns through, in radians.
+const SWEEP: f32 = 2.36;
+/// Decibels per key press, and per point the wheel scrolls.
+const KEY_STEP: f32 = 0.5;
+const WHEEL_STEP: f32 = 0.02;
+
+impl Knob<'_> {
+    /// Shows the knob, its name and its value. Returns whether a change is
+    /// complete and worth saving.
+    pub fn show(mut self, ui: &mut Ui) -> bool {
+        let layout = Layout::left_to_right(Align::Center);
+        let unit = if self.compact { "" } else { " dB" };
+        let text = if self.compact { 44.0 } else { 64.0 };
+        let size = vec2(46.0 + text, KNOB_SIZE.y);
+        let inner = ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 1.0);
+            let (rect, mut knob) =
+                ui.allocate_exact_size(Vec2::splat(40.0), Sense::click_and_drag());
+            self.turn(ui, &mut knob);
+            knob.widget_info(|| {
+                let name = format!("{} level", self.name);
+                WidgetInfo::slider(true, f64::from(*self.gain), name)
+            });
+            paint_knob(ui, rect, &self, &knob);
+            let column = Layout::top_down(Align::Min);
+            let field = ui.allocate_ui_with_layout(vec2(text, 36.0), column, |ui| {
+                ui.label(RichText::new(self.name).size(11.0).color(style::MUTED));
+                ui.spacing_mut().button_padding = vec2(4.0, 0.0);
+                ui.spacing_mut().interact_size = vec2(text - 2.0, 19.0);
+                ui.add(field(&mut *self.gain, self.range.clone(), unit))
+                    .on_hover_cursor(CursorIcon::ResizeHorizontal)
+                    .on_hover_text("Click to type a level")
+                    .accessible_name(format!("{} level in decibels", self.name))
+            });
+            let knob = knob
+                .on_hover_cursor(CursorIcon::ResizeVertical)
+                .on_hover_text(self.hint);
+            is_done(&knob) || is_done(&field.inner)
+        });
+        inner.inner
+    }
+
+    /// Follows the pointer, the wheel and the keyboard.
+    fn turn(&mut self, ui: &Ui, knob: &mut Response) {
+        let (low, high) = (*self.range.start(), *self.range.end());
+        let mut by = 0.0;
+        if knob.is_pointer_button_down_on() || knob.clicked() {
+            knob.request_focus();
+        }
+        if knob.dragged() {
+            // Up or to the right is louder.
+            let fine = if ui.input(|i| i.modifiers.shift) {
+                0.1
+            } else {
+                1.0
+            };
+            let moved = knob.drag_delta();
+            by += (moved.x - moved.y) * fine * (high - low) / TRAVEL;
+        }
+        if knob.hovered() {
+            by += WHEEL_STEP * ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
+        }
+        if knob.has_focus() {
+            let arrows = EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..EventFilter::default()
+            };
+            ui.memory_mut(|memory| memory.set_focus_lock_filter(knob.id, arrows));
+            ui.input_mut(|i| {
+                for (key, step) in [
+                    (Key::ArrowUp, KEY_STEP),
+                    (Key::ArrowRight, KEY_STEP),
+                    (Key::ArrowDown, -KEY_STEP),
+                    (Key::ArrowLeft, -KEY_STEP),
+                ] {
+                    by += step * i.count_and_consume_key(Modifiers::NONE, key) as f32;
+                }
+            });
+        }
+        let new = if knob.double_clicked() {
+            self.home
+        } else {
+            (*self.gain + by).clamp(low, high)
+        };
+        if new != *self.gain {
+            *self.gain = new;
+            knob.mark_changed();
+        }
+    }
+}
+
+fn is_done(response: &Response) -> bool {
+    response.drag_stopped() || response.changed() && !response.dragged()
+}
+
+fn field<'a>(gain: &'a mut f32, range: RangeInclusive<f32>, unit: &'static str) -> DragValue<'a> {
+    DragValue::new(gain)
         .range(range)
         .speed(0.1)
-        .custom_formatter(|value, _| {
+        .custom_formatter(move |value, _| {
             let rounded = (value * 10.0).round() / 10.0 + 0.0;
-            format!("{rounded:+.1} dB")
+            format!("{rounded:+.1}{unit}")
         })
         .custom_parser(|text| {
             let text = text.trim().to_lowercase().replace('\u{2212}', "-");
             text.trim_end_matches("db").trim().parse().ok()
-        });
-    ui.spacing_mut().button_padding = vec2(6.0, 2.0);
-    ui.spacing_mut().interact_size = vec2(66.0, 24.0);
-    let response = ui
-        .add(field)
-        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
-        .accessible_name(format!("{name} gain"));
-    ui.add_space(4.0);
+        })
+}
+
+fn paint_knob(ui: &Ui, rect: Rect, knob: &Knob, response: &Response) {
+    let painter = ui.painter();
+    let center = rect.center();
+    let angle = |gain: f32| {
+        let (low, high) = (*knob.range.start(), *knob.range.end());
+        SWEEP * (2.0 * (gain - low) / (high - low) - 1.0)
+    };
+    // Zero points up.
+    let at = |angle: f32, radius: f32| center + radius * vec2(angle.sin(), -angle.cos());
+    let arc = |from: f32, to: f32, color: Color32| {
+        let points = (0..=24).map(|i| at(egui::lerp(from..=to, i as f32 / 24.0), 18.0));
+        painter.add(Shape::line(points.collect(), Stroke::new(2.5, color)));
+    };
+    arc(-SWEEP, SWEEP, Color32::from_gray(52));
+    let now = angle(*knob.gain);
+    arc(angle(knob.lit_from), now, style::ACCENT);
+
+    painter.circle_filled(
+        center + vec2(0.0, 1.8),
+        14.0,
+        Color32::from_black_alpha(130),
+    );
+    painter.circle_filled(center, 14.0, Color32::from_gray(20));
+    // Turned aluminium, lit from above.
+    let lit = response.hovered() || response.dragged();
+    for ring in 0..12 {
+        let share = ring as f32 / 11.0;
+        let shade = egui::lerp(86.0..=if lit { 176.0 } else { 154.0 }, share);
+        let lift = vec2(0.0, -2.2 * share);
+        painter.circle_filled(
+            center + lift,
+            13.0 - 6.0 * share,
+            Color32::from_gray(shade as u8),
+        );
+    }
+    let line = Stroke::new(2.4, Color32::from_gray(18));
+    painter.line_segment([at(now, 5.0), at(now, 12.2)], line);
+    if response.has_focus() {
+        painter.circle_stroke(center, 20.5, Stroke::new(1.5, style::ACCENT));
+    }
+}
+
+/// A meter for the level behind a knob.
+pub fn show(ui: &mut Ui, name: &str, gauge: &Gauge, width: f32, is_input: bool) -> Response {
     let (rect, bar) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     bar.widget_info(|| {
-        let text = format!("{name} level, peak {:.0} dB", gauge.top.0);
+        let text = format!("{name} meter, peak {:.0} dB", gauge.top.0);
         WidgetInfo::labeled(Role::Meter, true, text)
     });
     paint(ui, rect, gauge, is_input);
-    ui.add_space(4.0);
-    ui.label(RichText::new(name).size(11.0).color(style::MUTED));
-    response | bar
+    bar
 }
 
 fn paint(ui: &Ui, rect: Rect, gauge: &Gauge, is_input: bool) {

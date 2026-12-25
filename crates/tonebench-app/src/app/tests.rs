@@ -122,6 +122,39 @@ fn save_as(harness: &mut Harness, path: &Path) {
 }
 
 #[test]
+fn the_level_knobs_work_without_live_audio_and_do_not_edit_the_preset() {
+    let mut harness = harness(&["gain"]);
+    let gains = |h: &Harness| {
+        [
+            h.shell.store.settings.input_gain,
+            h.shell.store.settings.output_gain,
+        ]
+    };
+    let first = gains(&harness);
+    let can_undo = harness.shell.session.can_undo();
+    for (name, index) in [("Input level", 0), ("Output level", 1)] {
+        let at = find(&harness, name);
+        press(&mut harness, at);
+        drag(&mut harness, at, at - vec2(0.0, 40.0));
+        release(&mut harness, at - vec2(0.0, 40.0));
+        let turned = gains(&harness)[index];
+        assert!(turned > first[index] + 3.0, "{name}: {turned}");
+        key(&mut harness, Key::ArrowDown);
+        assert!(
+            (gains(&harness)[index] - turned + 0.5).abs() < 1e-3,
+            "{name}"
+        );
+        // Far beyond the end.
+        press(&mut harness, at);
+        drag(&mut harness, at, at - vec2(0.0, 2000.0));
+        release(&mut harness, at - vec2(0.0, 2000.0));
+        assert_eq!(gains(&harness)[index], [24.0, 12.0][index]);
+    }
+    assert!(harness.shell.session.is_synced());
+    assert_eq!(harness.shell.session.can_undo(), can_undo);
+}
+
+#[test]
 fn gear_is_added_by_clicking_and_inserted_by_dragging() {
     let mut harness = harness(&["gain", "eq"]);
     click_gear(&mut harness, "Chorus");
