@@ -3578,8 +3578,11 @@ dependencies = [
  "png",
  "pollster",
  "rfd",
+ "serde",
  "tempfile",
  "thiserror 2.0.24",
+ "toml",
+ "tonebench-audio",
  "tonebench-dsp",
  "tonebench-engine",
 ]

@@ -98,6 +98,12 @@ pub fn with_extension(path: PathBuf) -> PathBuf {
 /// Where presets are kept, if the system has a place for settings.
 #[must_use]
 pub fn preset_folder() -> Option<PathBuf> {
+    config_folder().map(|folder| folder.join("presets"))
+}
+
+/// Where this application keeps its files.
+#[must_use]
+pub fn config_folder() -> Option<PathBuf> {
     let absolute = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
@@ -111,7 +117,7 @@ pub fn preset_folder() -> Option<PathBuf> {
         absolute("XDG_CONFIG_HOME")
             .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
     };
-    config.map(|config| config.join("tonebench").join("presets"))
+    config.map(|config| config.join("tonebench"))
 }
 
 /// A native file dialog the player asked for.
@@ -227,6 +233,12 @@ impl Files {
                 });
             }
         }
+    }
+
+    /// Stands in for the player's answer to a dialog.
+    #[cfg(test)]
+    pub fn answer(&mut self, done: Done) {
+        self.sender.send(done).unwrap();
     }
 
     fn run(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {

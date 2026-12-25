@@ -7,6 +7,7 @@ use tonebench_engine::Preset;
 
 use super::{
     Shell,
+    audio_panel::AudioPanel,
     files::{Dialog, Done, Overwrite, SaveError},
     sentence,
     session::Block,
@@ -59,6 +60,8 @@ pub enum Leave {
     Load(Box<Loaded>),
     /// Close the window.
     Quit,
+    /// Close the window and start again.
+    Restart,
 }
 
 /// A preset that has been read from a file.
@@ -72,6 +75,8 @@ pub struct Loaded {
 pub enum Popup {
     /// Keyboard shortcuts.
     Help,
+    /// Audio settings.
+    Audio(AudioPanel),
     /// There is unsaved work.
     Unsaved(Leave),
     /// Saving would replace a file.
@@ -95,6 +100,13 @@ fn stem(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+impl Document {
+    /// The file, if there is one.
+    pub fn path(&self) -> Option<&Path> {
+        self.file.as_ref().map(|file| file.path.as_path())
+    }
 }
 
 impl Shell {
@@ -211,8 +223,9 @@ impl Shell {
                 }
             }
             Leave::Load(loaded) => self.load(ctx, *loaded),
-            Leave::Quit => {
+            Leave::Quit | Leave::Restart => {
                 self.document.closing = true;
+                self.restarting = matches!(leave, Leave::Restart);
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }

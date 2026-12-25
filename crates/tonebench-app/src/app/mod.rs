@@ -5,21 +5,27 @@
 //! and tested offscreen. The player's edits go to a [`session::Session`], which
 //! owns history and the engine; [`stage::Stage`] shows the result.
 
+pub mod audio;
+mod audio_panel;
 mod chrome;
 mod document;
 pub mod files;
 pub mod keys;
+pub mod latency;
 pub mod offscreen;
 mod overlay;
 pub mod pointer;
 pub mod session;
+pub mod settings;
 pub mod silent;
 pub mod stage;
 pub mod style;
+#[cfg(test)]
+mod tests;
 pub mod value;
 pub mod view;
 
-use std::path::PathBuf;
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use eframe::{
     egui::{self, Id, Pos2, Rect, Ui, ViewportCommand},
@@ -29,6 +35,7 @@ use tonebench_dsp::Descriptor;
 use tonebench_engine::{BlockId, Error, MAX_BLOCKS, engine};
 
 use self::{
+    audio::Audio,
     chrome::Drawer,
     document::{Document, Popup},
     files::{Dialog, Files},
@@ -36,6 +43,7 @@ use self::{
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
     session::Session,
+    settings::Store,
     silent::Silent,
     stage::Stage,
 };
@@ -55,7 +63,10 @@ const NOTICE_SECONDS: f64 = 6.0;
 /// The interface.
 pub struct Shell {
     session: Session,
-    silent: Silent,
+    store: Store,
+    audio: Audio,
+    /// Runs the engine while there is no live audio.
+    silent: Option<Silent>,
     stage: Stage,
     pointer: Pointer,
     files: Files,
@@ -77,6 +88,8 @@ pub struct Shell {
     /// When to collect effects the engine has retired.
     collect_at: Option<f64>,
     title: String,
+    /// Whether to start again after closing.
+    restarting: bool,
 }
 
 struct Notice {
@@ -107,13 +120,17 @@ fn focus_on(ctx: &egui::Context, widget: Id) {
 impl Shell {
     /// Creates an empty board and prepares `ctx` for it.
     #[must_use]
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, store: Store) -> Self {
         style::install(ctx);
         let (controller, processor) = engine(silent::SAMPLE_RATE, silent::BLOCK);
+        let mut stage = Stage::default();
+        stage.set_reduced_motion(store.settings.reduced_motion);
         Self {
             session: Session::new(controller),
-            silent: Silent::start(processor),
-            stage: Stage::default(),
+            audio: Audio::new(store.settings.level),
+            silent: Some(Silent::start(processor)),
+            store,
+            stage,
             pointer: Pointer::default(),
             files: Files::default(),
             document: Document::default(),
@@ -128,6 +145,7 @@ impl Shell {
             last_frame: None,
             collect_at: None,
             title: String::new(),
+            restarting: false,
         }
     }
 
@@ -146,7 +164,12 @@ impl Shell {
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
+        if let Some(problem) = self.store.problem.take() {
+            let text = format!("Settings cannot be read and will not be saved. {problem}");
+            self.notify(&ctx, text);
+        }
         self.poll_files(&ctx);
+        self.poll_audio(&ctx);
         self.guard_closing(&ctx);
 
         // The board goes behind the chrome, but is drawn once this frame's
@@ -196,8 +219,10 @@ impl Shell {
     fn sync_engine(&mut self, ctx: &egui::Context, now: f64) {
         match self.session.sync_engine() {
             Ok(progress) => {
-                if progress.sent || progress.busy {
-                    self.silent.wake();
+                if (progress.sent || progress.busy)
+                    && let Some(silent) = &self.silent
+                {
+                    silent.wake();
                 }
                 if progress.busy {
                     ctx.request_repaint_after_secs(RETRY_SECONDS);
@@ -416,6 +441,7 @@ impl Shell {
                     self.toggle_drawer(Some(id));
                 }
             }
+            Command::Audio => self.open_audio_panel(ctx),
             Command::Help => self.popup = Some(Popup::Help),
             Command::Previous => self.select_neighbour(ctx, -1),
             Command::Next => self.select_neighbour(ctx, 1),
@@ -564,6 +590,16 @@ fn sentence(error: &dyn std::fmt::Display) -> String {
 /// The interface in a window.
 struct Window {
     shell: Shell,
+    restart: Rc<RefCell<Option<Restart>>>,
+}
+
+/// How to start again after closing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restart {
+    /// Audio buffer to ask for.
+    pub buffer: u32,
+    /// Preset to open.
+    pub preset: Option<PathBuf>,
 }
 
 impl eframe::App for Window {
@@ -577,10 +613,20 @@ impl eframe::App for Window {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         style::BACKDROP.to_normalized_gamma_f32()
     }
+
+    fn on_exit(&mut self) {
+        if self.shell.restarting {
+            self.restart.replace(Some(Restart {
+                buffer: self.shell.store.settings.buffer,
+                preset: self.shell.document.path().map(Into::into),
+            }));
+        }
+    }
 }
 
-/// Opens the window and runs until it is closed.
-pub fn run(preset: Option<PathBuf>) -> eframe::Result {
+/// Opens the window and runs until it is closed. Returns whether the player
+/// wants to start again.
+pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Restart>> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tonebench")
@@ -593,17 +639,22 @@ pub fn run(preset: Option<PathBuf>) -> eframe::Result {
         },
         ..Default::default()
     };
+    let restart = Rc::<RefCell<Option<Restart>>>::default();
+    let answer = restart.clone();
     eframe::run_native(
         "Tonebench",
         options,
         Box::new(|creation| {
             let state = (creation.wgpu_render_state.as_ref()).ok_or("no usable graphics device")?;
             stage::install_renderer(state);
-            let mut shell = Shell::new(&creation.egui_ctx);
+            let ctx = &creation.egui_ctx;
+            let mut shell = Shell::new(ctx, store);
             if let Some(path) = preset {
-                shell.open(&creation.egui_ctx, path);
+                shell.open(ctx, path);
             }
-            Ok(Box::new(Window { shell }))
+            shell.start_audio(ctx);
+            Ok(Box::new(Window { shell, restart }))
         }),
-    )
+    )?;
+    Ok(answer.take())
 }

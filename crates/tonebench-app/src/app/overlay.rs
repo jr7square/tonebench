@@ -14,8 +14,9 @@ use tonebench_dsp::ParamSpec;
 use tonebench_engine::BlockId;
 
 use super::{
-    Shell, block_widget, chrome, focus_on,
+    Shell, block_widget, chrome,
     document::Popup,
+    focus_on,
     keys::{self, Command, HELP},
     knob_widget,
     style::{self, Icon, icon_button, key_cap},
@@ -371,6 +372,11 @@ impl Shell {
                     self.popup = Some(Popup::Help);
                 }
             }
+            Some(Popup::Audio(panel)) => {
+                if let Some(panel) = self.audio_panel(ctx, panel) {
+                    self.popup = Some(Popup::Audio(panel));
+                }
+            }
             Some(Popup::Unsaved(leave)) => {
                 if !self.session.is_modified() {
                     // Saved or undone in the meantime.
@@ -455,6 +461,8 @@ impl Shell {
                 let mut reduced = self.stage.reduced_motion();
                 if ui.checkbox(&mut reduced, "Reduce motion").changed() {
                     self.stage.set_reduced_motion(reduced);
+                    self.store.settings.reduced_motion = reduced;
+                    self.store.save();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.weak("Hold Shift while turning or scrolling for fine control");
@@ -632,7 +640,7 @@ impl Question {
     }
 }
 
-fn popup_frame(margin: i8) -> Frame {
+pub(super) fn popup_frame(margin: i8) -> Frame {
     style::pill()
         .corner_radius(style::ROUND)
         .inner_margin(Margin::same(margin))

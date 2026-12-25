@@ -110,7 +110,7 @@ impl Shell {
                         Command::Help,
                     );
                     ui.add_space(6.0);
-                    no_audio(ui);
+                    self.audio_status(ui);
                     let free = Rect::from_min_max(
                         pos2(left + 16.0, bar.top()),
                         pos2(ui.cursor().right() - 16.0, bar.bottom()),
@@ -284,28 +284,6 @@ fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(13.0, 18.0), Sense::hover());
     let line = Stroke::new(1.0, Color32::from_white_alpha(26));
     ui.painter().vline(rect.center().x, rect.y_range(), line);
-}
-
-/// Says that nothing can be heard, for as long as that is so.
-fn no_audio(ui: &mut Ui) {
-    let text = "No live audio";
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_owned(), style::regular(12.0), style::MUTED);
-    let size = vec2(galley.size().x + 34.0, 26.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    let painter = ui.painter();
-    let line = Stroke::new(1.0, Color32::from_white_alpha(30));
-    painter.rect_stroke(rect, 13, line, StrokeKind::Inside);
-    let light = pos2(rect.left() + 14.0, rect.center().y);
-    painter.circle_stroke(light, 3.5, Stroke::new(1.5, style::ACCENT));
-    let at = pos2(light.x + 10.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley(at, galley, style::MUTED);
-    response.on_hover_text(
-        "Tonebench is not connected to an audio device yet. You can build and save \
-         presets, but you will not hear them.",
-    );
 }
 
 fn search_field(ui: &mut Ui, text: &mut String) -> egui::Response {

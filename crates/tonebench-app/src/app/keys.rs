@@ -19,6 +19,8 @@ pub enum Command {
     Redo,
     /// Show or hide the list of gear.
     Gear,
+    /// Show the audio settings.
+    Audio,
     /// Show or hide this list.
     Help,
     /// Select the previous block.
@@ -82,6 +84,7 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::R => Some(Command::Reset),
         Key::Enter => Some(Command::Type),
         Key::G => Some(Command::Gear),
+        Key::A => Some(Command::Audio),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
         Key::Delete | Key::Backspace => Some(Command::Remove),
@@ -122,15 +125,18 @@ impl Command {
     }
 }
 
+/// Key combinations and what they do.
+type Shortcut = (&'static [&'static str], &'static str);
+
 /// Everything in the shortcut overlay: a heading, then keys and what they do.
-pub const HELP: [(&str, &[(&[&str], &str)]); 4] = [
+pub const HELP: [(&str, &[Shortcut]); 4] = [
     (
         "Select",
         &[
             (&["\u{2190}", "\u{2192}"], "Previous or next pedal"),
             (&["Tab"], "Next control"),
             (&["Shift+Tab"], "Previous control"),
-            (&["Esc"], "Let go, or clear the selection"),
+            (&["Esc"], "Let go, or deselect"),
         ],
     ),
     (
@@ -161,6 +167,7 @@ pub const HELP: [(&str, &[(&[&str], &str)]); 4] = [
             (&["CMD+S"], "Save"),
             (&["CMD+Shift+S"], "Save as"),
             (&["CMD+N", "CMD+O"], "New or open"),
+            (&["A"], "Audio settings"),
         ],
     ),
 ];

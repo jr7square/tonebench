@@ -5,7 +5,12 @@ use std::path::PathBuf;
 use anyhow::{Result, anyhow};
 use clap::Parser;
 use eframe::egui::{Key, Modifiers};
-use tonebench_app::app::{self, offscreen};
+use tonebench_app::app::{
+    self,
+    latency::{Request, relaunch},
+    offscreen,
+    settings::Store,
+};
 
 #[derive(Parser)]
 #[command(version, about = "A pedalboard for guitar")]
@@ -38,8 +43,23 @@ fn main() -> Result<()> {
     } else if args.bench {
         offscreen::bench(args.size, args.scale, args.preset)
     } else {
-        app::run(args.preset).map_err(|error| anyhow!("{error}"))
+        run(args.preset)
     }
+}
+
+fn run(preset: Option<PathBuf>) -> Result<()> {
+    let store = Store::open();
+    if cfg!(target_os = "linux") && Request::current() == Request::None {
+        let error = relaunch(store.settings.buffer, std::env::args_os().skip(1));
+        eprintln!("cannot ask for a small audio buffer: {error}");
+    }
+    let restart = app::run(store, preset).map_err(|error| anyhow!("{error}"))?;
+    if let Some(restart) = restart {
+        let preset = restart.preset.into_iter();
+        let arguments = preset.flat_map(|path| ["--preset".into(), path.into_os_string()]);
+        return Err(relaunch(restart.buffer, arguments).into());
+    }
+    Ok(())
 }
 
 fn parse_size(text: &str) -> Result<[u32; 2], String> {

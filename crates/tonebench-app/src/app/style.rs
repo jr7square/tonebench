@@ -27,6 +27,8 @@ pub const TEXT: Color32 = Color32::from_rgb(236, 233, 227);
 pub const MUTED: Color32 = Color32::from_rgb(158, 154, 146);
 /// Selection, focus and unsaved changes.
 pub const ACCENT: Color32 = Color32::from_rgb(242, 169, 72);
+/// Working as it should.
+pub const GOOD: Color32 = Color32::from_rgb(112, 214, 138);
 /// Destructive actions.
 pub const DANGER: Color32 = Color32::from_rgb(255, 128, 112);
 /// Shown where the board does not draw.
@@ -123,7 +125,6 @@ fn shadow(blur: u8) -> egui::Shadow {
 }
 
 /// Frame of a small pop-up in front of the board.
-#[must_use]
 pub fn pill() -> egui::Frame {
     egui::Frame::new()
         .fill(RAISED)

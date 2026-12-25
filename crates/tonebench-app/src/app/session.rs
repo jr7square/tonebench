@@ -123,6 +123,14 @@ impl Session {
         }
     }
 
+    /// Moves to another engine, such as one for a different sample rate. The
+    /// chain and its history stay.
+    pub fn connect(&mut self, controller: Controller) {
+        self.controller = controller;
+        self.links.clear();
+        self.reload = true;
+    }
+
     /// The chain, from input to output.
     #[must_use]
     pub fn chain(&self) -> &[Block] {
@@ -352,6 +360,12 @@ impl Session {
             Err(error) => return Err(error),
         }
         Ok(self.progress)
+    }
+
+    /// Whether the engine holds the same chain.
+    #[cfg(test)]
+    pub fn is_synced(&self) -> bool {
+        self.controller.preset("") == self.preset("")
     }
 
     fn sent(&mut self, retired: bool) {
@@ -618,6 +632,25 @@ mod tests {
         assert_eq!(session.undo.len(), steps);
         session.set_travel(id, 1, spec.to_travel(spec.default));
         assert_eq!(session.chain()[0].values[1], spec.default);
+    }
+
+    #[test]
+    fn another_engine_takes_over_the_chain_and_history() {
+        let (mut session, _processor) = session();
+        let id = add(&mut session, "eq");
+        session.commit();
+        session.set_value(id, 1, 200.0);
+        session.commit();
+        session.sync_engine().unwrap();
+
+        let (controller, _processor) = engine(96_000.0, 64);
+        session.connect(controller);
+        assert!(!session.sync_engine().unwrap().busy);
+        assert_eq!(engine_preset(&session), session.preset("x"));
+        session.undo();
+        assert!(!session.sync_engine().unwrap().busy);
+        assert_eq!(engine_preset(&session), session.preset("x"));
+        assert_eq!(session.block(id).unwrap().values[1], 120.0);
     }
 
     #[test]

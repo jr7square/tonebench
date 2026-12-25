@@ -8,13 +8,15 @@ use std::{
 use anyhow::{Context as _, Result, ensure};
 use eframe::{
     egui::{
-        self, Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2, ViewportCommand,
-        ViewportInfo, epaint::ClippedPrimitive, vec2,
+        self, Event, Key, Modifiers, PointerButton, Pos2, Rect, ViewportCommand, ViewportInfo,
+        accesskit::{Node, NodeId},
+        epaint::ClippedPrimitive,
+        vec2,
     },
     egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, WgpuConfiguration, wgpu},
 };
 
-use super::{Shell, stage, style};
+use super::{Shell, settings::Store, stage, style};
 
 /// Time between frames, as on a 144 Hz display.
 const FRAME: f64 = 1.0 / 144.0;
@@ -25,17 +27,21 @@ const SETTLE_SECONDS: f64 = 5.0;
 pub struct Harness {
     /// The interface.
     pub shell: Shell,
-    ctx: egui::Context,
+    /// Shared with the interface.
+    pub ctx: egui::Context,
     size: [u32; 2],
     scale: f32,
     time: f64,
     events: Vec<Event>,
     modifiers: Modifiers,
-    close_requested: bool,
+    /// Makes the next frame see a request to close the window.
+    pub close_requested: bool,
     /// Window commands sent during the last frame.
     pub commands: Vec<ViewportCommand>,
+    /// Everything on screen, as told to assistive technology.
+    pub nodes: Vec<(NodeId, Node)>,
     /// When the interface wants its next frame.
-    repaint: Duration,
+    pub repaint: Duration,
     textures: egui::TexturesDelta,
     primitives: Vec<ClippedPrimitive>,
 }
@@ -46,8 +52,9 @@ impl Harness {
     #[must_use]
     pub fn new(size: [u32; 2], scale: f32) -> Self {
         let ctx = egui::Context::default();
+        ctx.enable_accesskit();
         Self {
-            shell: Shell::new(&ctx),
+            shell: Shell::new(&ctx, Store::default()),
             ctx,
             size,
             scale,
@@ -56,6 +63,7 @@ impl Harness {
             modifiers: Modifiers::NONE,
             close_requested: false,
             commands: Vec::new(),
+            nodes: Vec::new(),
             repaint: Duration::ZERO,
             textures: egui::TexturesDelta::default(),
             primitives: Vec::new(),
@@ -123,6 +131,8 @@ impl Harness {
         self.primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         let elapsed = start.elapsed();
         self.textures.append(output.textures_delta);
+        let update = output.platform_output.accesskit_update;
+        self.nodes = update.map(|update| update.nodes).unwrap_or_default();
         let root = output.viewport_output.into_values().next();
         (self.commands, self.repaint) = root
             .map(|root| (root.commands, root.repaint_delay))
@@ -356,8 +366,8 @@ pub fn bench(size: [u32; 2], scale: f32, preset: Option<PathBuf>) -> Result<()> 
     let rect = first
         .and_then(|id| harness.shell.stage.block_rect(id))
         .context("there is nothing to drag")?;
-    // Near a corner there is only enclosure to take hold of.
-    let start = rect.min + Vec2::splat(6.0);
+    // Near the edge there is only enclosure to take hold of.
+    let start = rect.left_center() + vec2(5.0, 0.0);
     let screen = vec2(size[0] as f32, size[1] as f32) / scale;
     harness.move_to(start);
     harness.button(start, true);
