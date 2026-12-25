@@ -15,6 +15,9 @@ Nothing has been released, and presets may still change. See
 cargo run --release -p tonebench-app
 ```
 
+On Linux, building needs the JACK development files (`pipewire-jack` on Arch,
+`libjack-jackd2-dev` on Debian and Ubuntu).
+
 Add gear with **+** and press **F1** for the shortcuts. Click **No live audio** to choose
 your input and output; nothing is connected until you do. The app asks PipeWire
 for a 128-sample buffer by restarting itself once with `PIPEWIRE_LATENCY` set, and
