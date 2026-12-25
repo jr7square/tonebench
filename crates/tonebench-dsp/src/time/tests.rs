@@ -486,6 +486,65 @@ fn every_space_decays_as_set_and_does_not_ring() {
     }
 }
 
+/// A short tail is little more than one glimpse of the modes, so this averages many,
+/// at different moments of the modulation. Perfect noise scores 0.56.
+#[test]
+fn room_has_enough_modes_not_to_ring() {
+    let score = |size: f32| {
+        let settings = [("size", size), ("tone", 16_000.0), ("early", 0.0)];
+        let mut rig = Rig::new("room", RATE, &settings);
+        let mut sum = 0.0;
+        for run in 0..12 {
+            rig.effect.reset();
+            rig.run(&vec![0.0; 1 + run * 7919]);
+            for channel in rig.run(&impulse(12_000 + 16_384)) {
+                let tail: Vec<f32> = channel[12_000..]
+                    .iter()
+                    .enumerate()
+                    .map(|(n, x)| x * (6.9078 * n as f32 / (0.8 * RATE)).exp())
+                    .collect();
+                sum += flatness(&tail) / 24.0;
+            }
+        }
+        sum
+    };
+    for (size, least) in [(0.0, 0.47), (50.0, 0.53)] {
+        let score = score(size);
+        assert!(score > least, "size {size}: {score}");
+    }
+}
+
+/// The delays move to keep modes from ringing, which must not be heard as vibrato.
+/// Trained ears notice about 5 cents.
+#[test]
+fn room_does_not_waver() {
+    let hz = 440.0;
+    let output = Rig::new("room", RATE, &[]).run(&sine(hz, 0.2, 48_000 * 12));
+    let vectors: Vec<(f64, f64)> = output[0][48_000..]
+        .as_chunks::<960>()
+        .0
+        .iter()
+        .enumerate()
+        .map(|(block, x)| {
+            x.iter().enumerate().fold((0.0, 0.0), |(re, im), (n, x)| {
+                let (sin, cos) = (TAU * hz * (block * 960 + n) as f64 / 48_000.0).sin_cos();
+                let x = f64::from(*x) * (0.5 - 0.5 * (TAU * n as f64 / 960.0).cos());
+                (re + x * cos, im - x * sin)
+            })
+        })
+        .collect();
+    let (mut spread, mut power) = (0.0, 0.0);
+    for pair in vectors.windows(2) {
+        let [(a, b), (c, d)] = [pair[0], pair[1]];
+        let turned = (d * a - c * b).atan2(c * a + d * b) / TAU * 50.0;
+        let weight = c * c + d * d;
+        spread += weight * (1200.0 * (1.0 + turned / hz).log2()).powi(2);
+        power += weight;
+    }
+    let cents = (spread / power).sqrt();
+    assert!(cents < 3.0, "{cents} cents");
+}
+
 #[test]
 fn every_space_is_wide_and_survives_mono() {
     for id in SPACES {

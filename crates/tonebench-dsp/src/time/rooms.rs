@@ -71,38 +71,43 @@ static ROOM_VOICE: Voice = Voice {
         tone(5000.0),
         percent("mix", "Mix", 100.0, 30.0),
     ],
+    // Some are longer than such a room is wide, for the sake of modes: a loop has as
+    // many per hertz as its delays add up to in seconds. A room stops ringing once
+    // about three of them overlap everywhere (M. R. Schroeder and H. Kuttruff, "On
+    // Frequency Response Curves in Rooms", JASA 34(1), 1962), which takes 1.36 times
+    // the decay time. At the default size and decay these reach that.
     line_ms: [
-        23.3, 26.9, 31.3, 35.9, 40.7, 46.1, 51.7, 57.1, 62.3, 68.9, 74.3, 80.9, 87.7, 94.3, 101.9,
-        109.7,
+        23.3, 33.1, 45.7, 55.1, 67.3, 77.9, 88.7, 100.3, 110.9, 122.1, 133.7, 144.1, 156.7, 166.9,
+        178.3, 189.7,
     ],
     stage_ms: [7.0, 13.0, 23.0],
-    onset: 0.45,
-    modulation_ms: 0.3,
+    onset: 0.38,
+    modulation_ms: 0.6,
     early: [
         [
-            (4.3, 0.62),
-            (9.7, 0.44),
-            (13.9, -0.50),
-            (19.1, 0.36),
-            (24.7, 0.38),
-            (31.9, -0.30),
-            (38.3, 0.27),
-            (47.9, 0.22),
-            (58.1, -0.18),
+            (4.3, 0.50),
+            (9.7, 0.35),
+            (13.9, -0.40),
+            (19.1, 0.29),
+            (24.7, 0.30),
+            (31.9, -0.24),
+            (38.3, 0.22),
+            (47.9, 0.18),
+            (58.1, -0.14),
         ],
         [
-            (5.1, 0.62),
-            (8.3, 0.44),
-            (15.7, -0.50),
-            (18.1, 0.36),
-            (27.1, 0.38),
-            (30.1, -0.30),
-            (41.9, 0.27),
-            (45.7, 0.22),
-            (61.3, -0.18),
+            (5.1, 0.50),
+            (8.3, 0.35),
+            (15.7, -0.40),
+            (18.1, 0.29),
+            (27.1, 0.30),
+            (30.1, -0.24),
+            (41.9, 0.22),
+            (45.7, 0.18),
+            (61.3, -0.14),
         ],
     ],
-    gain: 1.0,
+    gain: 1.05,
 };
 
 pub(super) const ROOM: Descriptor = Descriptor {
