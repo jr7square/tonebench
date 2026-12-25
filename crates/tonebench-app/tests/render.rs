@@ -1,6 +1,9 @@
 //! Draws offscreen. Passes without checking anything if there is no GPU.
 
-use std::sync::LazyLock;
+use std::sync::{
+    LazyLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use eframe::wgpu;
 use glam::{Vec2, Vec3};
@@ -256,6 +259,9 @@ fn drawing_only_what_changed_looks_like_drawing_everything() {
     let Some(gpu) = Gpu::new() else { return };
     let mut renderer = gpu.renderer(LINEAR);
     let mut scene = scene();
+    // At `ZOOM` the weave of the table is exactly six pixels wide. Its edges then
+    // run through the middle of pixels, and rounding decides on which side they are.
+    scene.camera.pixels_per_mm = 2.47;
     let mut last = gpu.draw(&mut renderer, LINEAR, &scene);
     let changes: [(&str, Change); 12] = [
         ("knob", |s| s.items[0].controls.knobs[0] = 0.9),
@@ -359,55 +365,74 @@ fn drawn_contrast(picture: &Picture, bare: &Picture, reach: usize, cap_height: f
 
 #[test]
 fn lettering_is_readable_as_drawn() {
-    let Some(gpu) = Gpu::new() else { return };
-    for quality in [Quality::Medium, Quality::High] {
-        let mut renderer = gpu.renderer(LINEAR);
-        renderer.set_quality(quality);
-        check_lettering(&gpu, &mut renderer);
-    }
-}
-
-fn check_lettering(gpu: &Gpu, renderer: &mut Renderer) {
     let split = [gear::face(&tonebench_engine::SPLIT), gear::merge_face()];
     let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
     let nam = &tonebench_captures::EFFECTS[0];
     let captured = gear::Look::all().map(|look| gear::captured_face(nam, look));
     let faces = split.into_iter().chain(effects.map(gear::face));
-    let faces = faces.chain(captured);
-    let mut unreadable = Vec::new();
-    for face in faces {
-        let mut bare = face.clone();
-        bare.parts
-            .retain(|part| !matches!(part.kind, PartKind::Label { .. }));
-        let bare: &'static Face = Box::leak(Box::new(bare));
-        // Large gear does not fit the picture at once.
-        for part in &face.parts {
-            let PartKind::Label {
-                text, cap_height, ..
-            } = &part.kind
-            else {
-                continue;
-            };
-            let [picture, empty] = [face, bare].map(|face| {
-                let mut item = pedal(0.0);
-                item.face = face;
-                item.controls.knobs = vec![0.5; 16];
-                let mut scene = Scene {
-                    items: vec![item],
-                    ..Scene::default()
-                };
-                scene.camera.pixels_per_mm = ZOOM;
-                scene.camera.center = part.center;
-                gpu.draw(renderer, LINEAR, &scene)
-            });
-            let contrast = drawn_contrast(&picture, &empty, text.len().min(4), *cap_height);
-            if contrast < 4.5 {
-                let art = face.art.as_ref().map(|art| art.name);
-                unreadable.push(format!("{text} on {art:?}, {:?}: {contrast}", face.finish));
+    let faces: Vec<&'static Face> = faces.chain(captured).collect();
+    // Without a graphics card, preparing the art of a face can take half a minute.
+    let next = AtomicUsize::new(0);
+    let check = || {
+        let mut unreadable = Vec::new();
+        let Some(gpu) = Gpu::new() else {
+            return unreadable;
+        };
+        let mut renderer = gpu.renderer(LINEAR);
+        while let Some(face) = faces.get(next.fetch_add(1, Ordering::Relaxed)) {
+            for quality in [Quality::Medium, Quality::High] {
+                renderer.set_quality(quality);
+                unreadable.extend(unreadable_labels(&gpu, &mut renderer, face));
             }
         }
-    }
+        unreadable
+    };
+    let unreadable: Vec<String> = std::thread::scope(|scope| {
+        let threads = [(); 4].map(|()| scope.spawn(check));
+        let results = threads.into_iter().map(|thread| thread.join().unwrap());
+        results.flatten().collect()
+    });
     assert!(unreadable.is_empty(), "{unreadable:#?}");
+}
+
+fn unreadable_labels(gpu: &Gpu, renderer: &mut Renderer, face: &'static Face) -> Vec<String> {
+    let is_label = |part: &Part| matches!(part.kind, PartKind::Label { .. });
+    let mut bare = face.clone();
+    bare.parts.retain(|part| !is_label(part));
+    let bare: &'static Face = Box::leak(Box::new(bare));
+    // Every label in the middle of a picture. Going from one to the next only draws
+    // what comes into view, so one face is finished before the other.
+    let [pictures, empty] = [face, bare].map(|shown| {
+        let mut item = pedal(0.0);
+        item.face = shown;
+        item.controls.knobs = vec![0.5; 16];
+        let mut scene = Scene {
+            items: vec![item],
+            ..Scene::default()
+        };
+        scene.camera.pixels_per_mm = ZOOM;
+        let labels = face.parts.iter().filter(|part| is_label(part));
+        let draw = |label: &Part| {
+            scene.camera.center = label.center;
+            gpu.draw(renderer, LINEAR, &scene)
+        };
+        labels.map(draw).collect::<Vec<_>>()
+    });
+    let mut unreadable = Vec::new();
+    let labels = face.parts.iter().filter_map(|part| match &part.kind {
+        PartKind::Label {
+            text, cap_height, ..
+        } => Some((text, *cap_height)),
+        _ => None,
+    });
+    for ((text, cap_height), (picture, empty)) in labels.zip(pictures.iter().zip(&empty)) {
+        let contrast = drawn_contrast(picture, empty, text.len().min(4), cap_height);
+        if contrast < 4.5 {
+            let art = face.art.as_ref().map(|art| art.name);
+            unreadable.push(format!("{text} on {art:?}, {:?}: {contrast}", face.finish));
+        }
+    }
+    unreadable
 }
 
 #[test]
@@ -478,8 +503,8 @@ fn art_painted_in_the_background_looks_the_same() {
     let mut picture = gpu.draw(&mut renderer, LINEAR, &scene);
     let start = std::time::Instant::now();
     while renderer.is_painting() {
-        // Without a graphics card this takes more than a minute.
-        assert!(start.elapsed().as_secs() < 400, "never finished");
+        // Without a graphics card this takes minutes, more so next to other tests.
+        assert!(start.elapsed().as_secs() < 1200, "never finished");
         std::thread::sleep(std::time::Duration::from_millis(5));
         picture = gpu.draw(&mut renderer, LINEAR, &scene);
     }
