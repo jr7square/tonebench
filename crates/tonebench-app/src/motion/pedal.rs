@@ -1,6 +1,7 @@
 //! One pedal: its animated state and which part of it the pointer is over.
 
 use glam::{Vec2, Vec3};
+use tonebench_engine::BlockId;
 
 use super::BlockView;
 use super::spring::{Clock, Spring, Tuning};
@@ -62,6 +63,8 @@ pub(super) struct Pedal {
     led: Spring<f32>,
     /// Orders pedals that were picked up above the rest. Zero is on the board.
     pub raised: u32,
+    /// Whether it already has a position to move from.
+    placed: bool,
 }
 
 impl Pedal {
@@ -83,11 +86,44 @@ impl Pedal {
             stomped: false,
             led: Spring::default(),
             raised: 0,
+            placed: false,
         };
         pedal.update(view, None);
         pedal.led.snap();
         pedal.enter();
         pedal
+    }
+
+    /// A pedal that is not in the chain, with its knobs in the middle.
+    pub fn sample(face: &'static Face) -> Self {
+        let params = face.parts.iter().map(|part| match part.kind {
+            PartKind::Knob { param, .. } => param + 1,
+            _ => 0,
+        });
+        let mut pedal = Self::new(&BlockView {
+            id: BlockId::default(),
+            face,
+            knobs: vec![0.5; params.max().unwrap_or(0)],
+            defaults: Vec::new(),
+            bypassed: false,
+        });
+        pedal.placed = true;
+        pedal
+    }
+
+    /// Puts a pedal that has just been added straight into its place.
+    pub fn appear_in_place(&mut self) {
+        if !self.placed {
+            self.center.snap();
+            self.placed = true;
+        }
+    }
+
+    /// Lets it fall into its place.
+    pub fn set_down(&mut self, velocity: Vec2) {
+        self.lift.target = 0.0;
+        self.tilt.target = Vec2::ZERO;
+        self.center.velocity += velocity;
     }
 
     /// Fades in, or back in.

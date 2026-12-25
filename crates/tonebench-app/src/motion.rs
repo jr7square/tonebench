@@ -50,6 +50,8 @@ const LEAN_SPEED: f32 = 700.0;
 const SPEED_WINDOW: f32 = 0.025;
 /// Most speed a pedal keeps when let go, in millimetres per second.
 const THROW: f32 = 600.0;
+/// How long a new pedal waits at its place for the engine to add it.
+const PATIENCE: f32 = 0.5;
 /// How far beyond the board's edges the outer cables start and end.
 const LEAD: f32 = 30.0;
 const LEAD_SHIFT: Tuning = Tuning {
@@ -104,6 +106,11 @@ pub enum Intent {
         /// Its new index.
         index: usize,
     },
+    /// Add the pedal given to [`Board::carry`]. Sent once, on drop.
+    Insert {
+        /// Its index in the chain.
+        index: usize,
+    },
     /// Set a parameter. Sent continuously while turning.
     SetKnob {
         /// The block.
@@ -142,9 +149,9 @@ pub struct Hover {
 enum Gesture {
     /// Holding an enclosure or empty space; may become a drag.
     Click { id: Option<BlockId>, start: Vec2 },
-    /// Carrying a pedal.
+    /// Carrying a pedal, or the guest if there is no block.
     Carry {
-        id: BlockId,
+        id: Option<BlockId>,
         /// Pointer position relative to the pedal's centre.
         grab: Vec2,
         /// Where it would land.
@@ -182,12 +189,32 @@ impl Gesture {
     /// The block and part being operated.
     fn target(&self) -> Option<(BlockId, Option<usize>)> {
         match *self {
-            Self::Click { id, .. } => id.map(|id| (id, None)),
-            Self::Carry { id, .. } => Some((id, None)),
+            Self::Click { id, .. } | Self::Carry { id, .. } => id.map(|id| (id, None)),
             Self::Turn { knob, .. } | Self::Wheel { knob, .. } => Some((knob.id, Some(knob.part))),
             Self::Stomp { id, part, .. } => Some((id, Some(part))),
         }
     }
+}
+
+/// A new pedal that is not in the chain yet.
+struct Guest {
+    pedal: Pedal,
+    /// Where it was dropped.
+    index: usize,
+    /// Whether it is held outside the board.
+    hidden: bool,
+    /// Seconds since it was dropped.
+    waited: Option<f32>,
+}
+
+/// Something to draw.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Layer {
+    /// Index into [`Board::leaving`].
+    Leaving(usize),
+    /// Index into [`Board::pedals`].
+    Chain(usize),
+    Guest,
 }
 
 /// Animated board state.
@@ -196,18 +223,20 @@ pub struct Board {
     pedals: Vec<Pedal>,
     /// Removed pedals that are still fading out.
     leaving: Vec<Pedal>,
+    guest: Option<Guest>,
     cables: Vec<Cable>,
     cables_made: usize,
     /// Off-board ends of the first and last cable.
     leads: [Spring<Vec2>; 2],
-    /// Indices into `pedals`, or into `leaving` if true, bottom first.
-    drawing_order: Vec<(bool, usize)>,
+    /// Bottom first.
+    drawing_order: Vec<Layer>,
     intents: Vec<Intent>,
     gesture: Option<Gesture>,
     pointer: Option<Vec2>,
     /// Smoothed speed of the carried pedal.
     speed: Vec2,
     hover: Option<Hover>,
+    focus: Option<(BlockId, Option<usize>)>,
     fine: bool,
     reduced: bool,
     width: f32,
@@ -221,6 +250,7 @@ impl Default for Board {
         let mut board = Self {
             pedals: Vec::new(),
             leaving: Vec::new(),
+            guest: None,
             cables: Vec::new(),
             cables_made: 0,
             leads: [Spring::default(); 2],
@@ -230,6 +260,7 @@ impl Default for Board {
             pointer: None,
             speed: Vec2::ZERO,
             hover: None,
+            focus: None,
             fine: false,
             reduced: false,
             width: 900.0,
@@ -263,6 +294,43 @@ impl Board {
         self.reduced = reduced;
     }
 
+    /// Starts dragging a new pedal, held by its centre at `at`. It follows the
+    /// pointer like any other until it is released or cancelled, and is off the
+    /// board while the pointer is. After [`Intent::Insert`] it waits for the
+    /// [`Board::sync`] that brings the block.
+    pub fn carry(&mut self, face: &'static Face, at: Vec2) {
+        self.finish();
+        self.dismiss_guest();
+        self.pointer = sane_point(at);
+        self.times_raised += 1;
+        self.speed = Vec2::ZERO;
+        let mut pedal = Pedal::sample(face);
+        let last = self.pointer.unwrap_or_default();
+        pedal.center = Spring::at(last);
+        pedal.raised = self.times_raised;
+        pedal.lift.target = CARRIED_LIFT;
+        self.guest = Some(Guest {
+            pedal,
+            index: 0,
+            hidden: self.pointer.is_none(),
+            waited: None,
+        });
+        self.gesture = Some(Gesture::Carry {
+            id: None,
+            grab: Vec2::ZERO,
+            index: 0,
+            last,
+        });
+        self.find_landing_place();
+        self.refresh();
+    }
+
+    /// Puts keyboard focus on a block, or on one of its face's parts. The part
+    /// is highlighted unless the pointer is over a control.
+    pub fn set_focus(&mut self, focus: Option<(BlockId, Option<usize>)>) {
+        self.focus = focus.filter(|(id, _)| self.index(*id).is_some());
+    }
+
     /// Updates the board to match the engine. Call after every change.
     /// Differences are animated, except for a knob the player is holding.
     pub fn sync(&mut self, blocks: &[BlockView]) {
@@ -276,7 +344,6 @@ impl Board {
             _ => None,
         };
         let mut count = 0;
-        let mut added = false;
         for view in blocks {
             if self.pedals[..count].iter().any(|p| p.view.id == view.id) {
                 continue;
@@ -285,6 +352,12 @@ impl Board {
             if let Some(offset) = self.pedals[count..].iter().position(known) {
                 self.pedals[count..=count + offset].rotate_right(1);
                 let held = held.filter(|knob| knob.id == view.id);
+                if let Some((id, part)) = &mut self.focus
+                    && *id == view.id
+                    && !std::ptr::eq(self.pedals[count].view.face, view.face)
+                {
+                    *part = None;
+                }
                 self.pedals[count].update(view, held.map(|knob| knob.param));
             } else if let Some(index) = self.leaving.iter().position(known) {
                 let mut pedal = self.leaving.remove(index);
@@ -292,8 +365,20 @@ impl Board {
                 pedal.enter();
                 self.pedals.insert(count, pedal);
             } else {
-                self.pedals.insert(count, Pedal::new(view));
-                added = true;
+                let expected = self.guest.take_if(|guest| {
+                    guest.waited.is_some()
+                        && guest.index == count
+                        && std::ptr::eq(guest.pedal.view.face, view.face)
+                });
+                let pedal = match expected {
+                    Some(Guest { mut pedal, .. }) => {
+                        pedal.view.id = view.id;
+                        pedal.update(view, None);
+                        pedal
+                    }
+                    None => Pedal::new(view),
+                };
+                self.pedals.insert(count, pedal);
             }
             count += 1;
         }
@@ -303,14 +388,10 @@ impl Board {
         }
 
         self.arrange();
-        if added {
-            for pedal in &mut self.pedals {
-                let is_new = !self.cables.iter().any(|c| c.source == Some(pedal.view.id));
-                if is_new {
-                    pedal.center.snap();
-                }
-            }
+        for pedal in &mut self.pedals {
+            pedal.appear_in_place();
         }
+        self.set_focus(self.focus);
         self.find_landing_place();
         self.connect();
         self.refresh();
@@ -318,24 +399,19 @@ impl Board {
 
     /// Handles input.
     pub fn input(&mut self, input: Input) {
-        let clean = |point: Vec2| {
-            point
-                .is_finite()
-                .then(|| point.clamp(Vec2::splat(-FAR), Vec2::splat(FAR)))
-        };
         match input {
             Input::Moved(point) => {
-                self.pointer = point.and_then(clean);
+                self.pointer = point.and_then(sane_point);
                 self.follow_pointer();
             }
             Input::Pressed(point) => {
-                if let Some(point) = clean(point) {
+                if let Some(point) = sane_point(point) {
                     self.finish();
                     self.press(point);
                 }
             }
             Input::DoubleClicked(point) => {
-                if let Some(point) = clean(point) {
+                if let Some(point) = sane_point(point) {
                     self.double_click(point);
                 }
             }
@@ -379,6 +455,7 @@ impl Board {
             moving |= pedal.step(clock, false);
         }
         self.leaving.retain(|pedal| !pedal.is_gone());
+        moving |= self.step_guest(clock);
         for lead in &mut self.leads {
             moving |= clock.advance(lead, &LEAD_SHIFT);
         }
@@ -413,11 +490,12 @@ impl Board {
     /// light are left alone.
     pub fn write_scene(&self, scene: &mut Scene) {
         scene.items.truncate(self.drawing_order.len());
-        for (position, &(leaving, index)) in self.drawing_order.iter().enumerate() {
-            let pedal = if leaving {
-                &self.leaving[index]
-            } else {
-                &self.pedals[index]
+        let hovered = self.hover.and_then(|hover| Some((hover.id, hover.part?)));
+        let focused = self.focus.and_then(|(id, part)| Some((id, part?)));
+        let marked = hovered.or(focused);
+        for (position, &layer) in self.drawing_order.iter().enumerate() {
+            let Some(pedal) = self.layer(layer) else {
+                continue;
             };
             if scene.items.len() <= position {
                 scene.items.push(Item {
@@ -427,8 +505,9 @@ impl Board {
                     highlighted: None,
                 });
             }
-            let hover = self.hover.filter(|hover| hover.id == pedal.view.id);
-            let highlighted = hover.and_then(|hover| hover.part);
+            let highlighted = marked
+                .filter(|(id, _)| *id == pedal.view.id)
+                .map(|(_, part)| part);
             pedal.write(highlighted, &mut scene.items[position]);
         }
 
@@ -484,20 +563,21 @@ impl Board {
 
     /// Resets a knob. Anything else takes it as an ordinary press.
     fn double_click(&mut self, point: Vec2) {
-        // Tolerates a caller that sends the second press as well.
-        let origin = match self.gesture {
-            Some(Gesture::Turn { knob, turning, .. }) => turning.then_some(knob.origin),
-            Some(Gesture::Wheel { .. }) => {
-                self.finish();
-                None
-            }
-            Some(_) => return,
-            None => None,
-        };
         let hit = self.hit(point);
         let knob = hit.and_then(|(index, part)| Some((index, self.knob(index, part)?)));
+        // Tolerates a caller that sends the second press as well.
+        let mut origin = None;
+        match (self.gesture, knob) {
+            (Some(Gesture::Turn { knob, turning, .. }), Some((_, hit)))
+                if (knob.id, knob.param) == (hit.id, hit.param) =>
+            {
+                origin = turning.then_some(knob.origin);
+            }
+            (Some(Gesture::Turn { .. } | Gesture::Wheel { .. }), _) => self.finish(),
+            (Some(_), _) => return,
+            (None, _) => {}
+        }
         let Some((index, knob)) = knob else {
-            self.finish();
             self.press(point);
             return;
         };
@@ -540,13 +620,21 @@ impl Board {
                 self.finish();
             }
         }
-        let Some(point) = self.pointer else { return };
+        let Some(point) = self.pointer else {
+            if let Some(guest) = &mut self.guest
+                && matches!(self.gesture, Some(Gesture::Carry { id: None, .. }))
+            {
+                guest.hidden = true;
+                self.arrange();
+            }
+            return;
+        };
         match self.gesture {
             Some(Gesture::Click { id, start }) if point.distance(start) > CLICK_SLOP => {
                 self.gesture = id.and_then(|id| self.pick_up(id, start));
-                self.carry(point);
+                self.carry_to(point);
             }
-            Some(Gesture::Carry { .. }) => self.carry(point),
+            Some(Gesture::Carry { .. }) => self.carry_to(point),
             Some(Gesture::Turn {
                 knob,
                 last,
@@ -599,19 +687,30 @@ impl Board {
         pedal.center.velocity = Vec2::ZERO;
         let last = pedal.center.value;
         Some(Gesture::Carry {
-            id,
+            id: Some(id),
             grab: start - last,
             index,
             last,
         })
     }
 
-    fn carry(&mut self, point: Vec2) {
-        let Some(Gesture::Carry { id, grab, .. }) = self.gesture else {
+    fn carry_to(&mut self, point: Vec2) {
+        let Some(Gesture::Carry { id, grab, last, .. }) = &mut self.gesture else {
             return;
         };
-        if let Some(pedal) = self.index(id) {
-            self.pedals[pedal].center.value = point - grab;
+        let center = point - *grab;
+        if id.is_none()
+            && let Some(guest) = &mut self.guest
+            && guest.hidden
+        {
+            // Coming back is not a movement.
+            guest.hidden = false;
+            *last = center;
+            self.speed = Vec2::ZERO;
+        }
+        let id = *id;
+        if let Some(pedal) = self.pedal_mut(id) {
+            pedal.center.value = center;
             self.find_landing_place();
         }
     }
@@ -620,17 +719,24 @@ impl Board {
     /// place is where the pedal would really land, this works across rows and
     /// does not depend on neighbours that are still moving.
     fn find_landing_place(&mut self) {
-        let Some(Gesture::Carry { id, index, .. }) = self.gesture else {
+        let Some(Gesture::Carry { index, .. }) = self.gesture else {
             return;
         };
-        let Some(from) = self.index(id) else { return };
-        let count = self.pedals.len();
-        let center = self.pedals[from].center.value;
+        let (from, _, guest) = self.gap();
+        let count = self.pedals.len() + usize::from(guest.is_some());
+        let Some(carried) = guest.or(self.pedals.get(from)) else {
+            return;
+        };
+        if self.guest.as_ref().is_some_and(|guest| guest.hidden) {
+            return;
+        }
+        let center = carried.center.value;
         // Being level with a row says more than being near its end.
         let distance = |place: Vec2| ((place - center) * Vec2::new(1.0, 2.0)).length();
         let mut slots = std::mem::take(&mut self.slots);
+        let (_, _, guest) = self.gap();
         let place_all = |to: usize, slots: &mut Vec<Slot>| {
-            arrange(sizes(&self.pedals, from, to), self.width, slots);
+            arrange(sizes(&self.pedals, guest, from, to), self.width, slots);
             slots[to].center
         };
         let current = index.min(count - 1);
@@ -685,7 +791,14 @@ impl Board {
                 self.set_down(id, Vec2::ZERO);
                 self.intents.push(Intent::Select(id));
             }
-            Gesture::Carry { id, index, .. } => self.drop_at(id, index),
+            Gesture::Carry {
+                id: Some(id),
+                index,
+                ..
+            } => self.drop_at(id, index),
+            Gesture::Carry {
+                id: None, index, ..
+            } => self.drop_guest(index),
             Gesture::Turn {
                 knob,
                 turning: false,
@@ -711,13 +824,49 @@ impl Board {
         self.connect();
     }
 
+    fn drop_guest(&mut self, index: usize) {
+        let speed = self.speed.clamp_length_max(THROW);
+        self.guest = self.guest.take().filter(|guest| !guest.hidden);
+        if let Some(guest) = &mut self.guest {
+            guest.index = index;
+            guest.waited = Some(0.0);
+            guest.pedal.set_down(speed);
+            self.intents.push(Intent::Insert { index });
+            self.intents.push(Intent::GestureEnded);
+        }
+        self.arrange();
+    }
+
+    /// Fades the guest out if it can be seen.
+    fn dismiss_guest(&mut self) {
+        if let Some(mut guest) = self.guest.take().filter(|guest| !guest.hidden) {
+            guest.pedal.leave();
+            self.leaving.push(guest.pedal);
+        }
+        self.arrange();
+    }
+
+    /// Returns whether the guest needs another step.
+    fn step_guest(&mut self, clock: Clock) -> bool {
+        let Some(guest) = &mut self.guest else {
+            return false;
+        };
+        let moving = guest.pedal.step(clock, guest.waited.is_none());
+        let Some(waited) = &mut guest.waited else {
+            return moving;
+        };
+        // A hitch is no reason to give up.
+        *waited += clock.seconds.min(0.1);
+        if *waited > PATIENCE {
+            self.dismiss_guest();
+        }
+        true
+    }
+
     /// Lets a pedal fall into its place.
     fn set_down(&mut self, id: Option<BlockId>, velocity: Vec2) {
         if let Some(index) = id.and_then(|id| self.index(id)) {
-            let pedal = &mut self.pedals[index];
-            pedal.lift.target = 0.0;
-            pedal.tilt.target = Vec2::ZERO;
-            pedal.center.velocity += velocity;
+            self.pedals[index].set_down(velocity);
         }
     }
 
@@ -746,8 +895,9 @@ impl Board {
     fn cancel(&mut self) {
         match self.gesture.take() {
             Some(Gesture::Click { id, .. }) => self.set_down(id, Vec2::ZERO),
+            Some(Gesture::Carry { id: None, .. }) => self.dismiss_guest(),
             Some(Gesture::Carry { id, .. }) => {
-                self.set_down(Some(id), self.speed.clamp_length_max(THROW));
+                self.set_down(id, self.speed.clamp_length_max(THROW));
                 self.arrange();
             }
             Some(
@@ -809,8 +959,11 @@ impl Board {
                 false
             }
             Some(Gesture::Carry { id, last, .. }) if clock.seconds > 0.0 => {
-                let id = *id;
-                let Some(pedal) = self.pedals.iter_mut().find(|p| p.view.id == id) else {
+                let pedal = match *id {
+                    Some(id) => self.pedals.iter_mut().find(|p| p.view.id == id),
+                    None => self.guest.as_mut().map(|guest| &mut guest.pedal),
+                };
+                let Some(pedal) = pedal else {
                     return false;
                 };
                 let speed = (pedal.center.value - *last) / clock.seconds;
@@ -841,8 +994,49 @@ impl Board {
 
     fn carried(&self) -> Option<BlockId> {
         match self.gesture {
-            Some(Gesture::Carry { id, .. }) => Some(id),
+            Some(Gesture::Carry { id, .. }) => id,
             _ => None,
+        }
+    }
+
+    /// A pedal in the chain, or the guest if there is no block.
+    fn pedal_mut(&mut self, id: Option<BlockId>) -> Option<&mut Pedal> {
+        match id {
+            Some(id) => self.pedals.iter_mut().find(|p| p.view.id == id),
+            None => self.guest.as_mut().map(|guest| &mut guest.pedal),
+        }
+    }
+
+    fn layer(&self, layer: Layer) -> Option<&Pedal> {
+        match layer {
+            Layer::Leaving(index) => self.leaving.get(index),
+            Layer::Chain(index) => self.pedals.get(index),
+            Layer::Guest => self.guest.as_ref().map(|guest| &guest.pedal),
+        }
+    }
+
+    /// Which pedal is out of order, where it belongs, and the guest if that is
+    /// the one. The guest counts as coming after the chain.
+    fn gap(&self) -> (usize, usize, Option<&Pedal>) {
+        let count = self.pedals.len();
+        let guest = self.guest.as_ref().filter(|guest| !guest.hidden);
+        match (&self.gesture, guest) {
+            (
+                Some(Gesture::Carry {
+                    id: Some(id),
+                    index,
+                    ..
+                }),
+                _,
+            ) => {
+                let from = self.index(*id).unwrap_or(0);
+                (from, (*index).min(count.saturating_sub(1)), None)
+            }
+            (Some(Gesture::Carry { index, .. }), Some(guest)) => {
+                (count, (*index).min(count), Some(&guest.pedal))
+            }
+            (_, Some(guest)) => (count, guest.index.min(count), Some(&guest.pedal)),
+            (_, None) => (0, 0, None),
         }
     }
 
@@ -851,8 +1045,10 @@ impl Board {
         self.drawing_order
             .iter()
             .rev()
-            .filter(|(leaving, _)| !leaving)
-            .find_map(|&(_, index)| Some((index, self.pedals[index].hit(point)?)))
+            .find_map(|&layer| match layer {
+                Layer::Chain(index) => Some((index, self.pedals[index].hit(point)?)),
+                Layer::Leaving(_) | Layer::Guest => None,
+            })
     }
 
     /// The knob that is a part of a pedal.
@@ -906,16 +1102,20 @@ impl Board {
 
     /// Gives every pedal its place, leaving a gap for a carried one.
     fn arrange(&mut self) {
-        let (from, to) = match self.gesture {
-            Some(Gesture::Carry { id, index, .. }) => {
-                let from = self.index(id).unwrap_or(0);
-                (from, index.min(self.pedals.len().saturating_sub(1)))
-            }
-            _ => (0, 0),
-        };
-        self.size = arrange(sizes(&self.pedals, from, to), self.width, &mut self.slots);
+        let mut slots = std::mem::take(&mut self.slots);
+        let (from, to, guest) = self.gap();
+        let sizes = sizes(&self.pedals, guest, from, to);
+        self.size = arrange(sizes, self.width, &mut slots);
+        self.slots = slots;
         for (position, slot) in self.slots.iter().enumerate() {
-            let pedal = &mut self.pedals[moved_index(position, from, to)];
+            let member = moved_index(position, from, to);
+            let pedal = match self.pedals.get_mut(member) {
+                Some(pedal) => pedal,
+                None => match &mut self.guest {
+                    Some(guest) => &mut guest.pedal,
+                    None => continue,
+                },
+            };
             pedal.center.target = slot.center;
             pedal.row_half = slot.row_half;
         }
@@ -995,15 +1195,14 @@ impl Board {
     /// Brings the drawing order and hover up to date.
     fn refresh(&mut self) {
         self.drawing_order.clear();
-        self.drawing_order
-            .extend((0..self.leaving.len()).map(|index| (true, index)));
-        self.drawing_order
-            .extend((0..self.pedals.len()).map(|index| (false, index)));
-        self.drawing_order
-            .sort_unstable_by_key(|&(leaving, index)| {
-                let pedals = if leaving { &self.leaving } else { &self.pedals };
-                (pedals[index].raised, !leaving, index)
-            });
+        let mut order = std::mem::take(&mut self.drawing_order);
+        order.extend((0..self.leaving.len()).map(Layer::Leaving));
+        order.extend((0..self.pedals.len()).map(Layer::Chain));
+        if self.guest.as_ref().is_some_and(|guest| !guest.hidden) {
+            order.push(Layer::Guest);
+        }
+        order.sort_unstable_by_key(|&layer| (self.layer(layer).map(|p| p.raised), layer));
+        self.drawing_order = order;
         self.hover = match &self.gesture {
             Some(gesture) => gesture.target().map(|(id, part)| Hover {
                 id,
@@ -1022,9 +1221,24 @@ impl Board {
     }
 }
 
-/// Sizes in chain order, with the pedal at `from` moved to `to`.
-fn sizes(pedals: &[Pedal], from: usize, to: usize) -> impl Iterator<Item = Vec2> {
-    (0..pedals.len()).map(move |position| pedals[moved_index(position, from, to)].view.face.size)
+/// Sizes in chain order, with the pedal at `from` moved to `to`. The guest comes
+/// after the chain.
+fn sizes(
+    pedals: &[Pedal],
+    guest: Option<&Pedal>,
+    from: usize,
+    to: usize,
+) -> impl Iterator<Item = Vec2> {
+    (0..pedals.len() + usize::from(guest.is_some())).filter_map(move |position| {
+        let pedal = pedals.get(moved_index(position, from, to)).or(guest);
+        pedal.map(|pedal| pedal.view.face.size)
+    })
+}
+
+fn sane_point(point: Vec2) -> Option<Vec2> {
+    point
+        .is_finite()
+        .then(|| point.clamp(Vec2::splat(-FAR), Vec2::splat(FAR)))
 }
 
 /// Which element is at `position` after moving the one at `from` to `to`.
