@@ -48,6 +48,7 @@ pictures!(
     "phaser",
     "reef",
     "reverb",
+    "rotunda",
     "sandstone",
     "split",
     "summit",
