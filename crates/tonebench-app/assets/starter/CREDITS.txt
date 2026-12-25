@@ -1,0 +1,37 @@
+The captures and cabinets that come with Tonebench were made by others, who
+allow everyone to use and share them. Please keep this file with them.
+
+Captures (.nam): Solid-State Clean, Boutique Edge, Chime Crunch, British Crunch,
+Modern High Gain, Tube Bass
+  From the open source library of TONE3000, unchanged except for file names.
+  https://github.com/tone-3000/neural-amp-modeler-wasm
+  Modern High Gain was captured by @pippress.
+  MIT License, reproduced below.
+
+Cabinets (.wav): 1x12 Open Back, 2x12 Open Back, 4x12 Closed Back, 8x10 Bass
+  IR: Darwin's Cat, darwinscat.com, unchanged except for file names.
+  Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+  These are not covered by Tonebench's own licence.
+
+----------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2026 TONE3000
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -1,0 +1,24 @@
+version = 2
+name = "Modern High Gain"
+
+[[blocks]]
+effect = "gate"
+
+[[blocks]]
+effect = "overdrive"
+params = { drive = 1.5, level = 4.0 }
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/Modern High Gain.nam" }
+params = { output = -3.5 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "files/4x12 Closed Back.wav" }
+params = { low_cut = 70.0 }
+
+[[blocks]]
+effect = "delay"
+bypassed = true
+params = { mix = 15.0 }

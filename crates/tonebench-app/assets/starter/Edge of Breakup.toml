@@ -1,0 +1,23 @@
+version = 2
+name = "Edge of Breakup"
+
+[[blocks]]
+effect = "overdrive"
+bypassed = true
+params = { drive = 2.5 }
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/Boutique Edge.nam" }
+params = { output = -2.0 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "files/2x12 Open Back.wav" }
+
+[[blocks]]
+effect = "delay"
+params = { mix = 18.0 }
+
+[[blocks]]
+effect = "reverb"

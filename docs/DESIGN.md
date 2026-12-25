@@ -69,6 +69,9 @@ It finds the period, then fits the partials of a stiff string and reports the fi
 
 ## Presets
 
+At the first start, a few presets and the captures they use are copied into the
+library. They are ordinary presets from then on.
+
 Presets are TOML files in `presets`. Deleted ones move to `presets/deleted`. Edits
 that were not saved are kept in `drafts`, which is also how work survives a crash.
 A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside

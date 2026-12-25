@@ -13,6 +13,7 @@ See [the design and roadmap](docs/DESIGN.md).
 - Fourteen effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
 - Stereo throughout: stereo chorus, echo and reverb stay wide even through an amp
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
+- Six ready-made rigs with amp captures and cabinets to start from
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
 - Tap tempo, with delay times and modulation rates that can follow it
@@ -74,4 +75,6 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
 
 [MIT](LICENSE). The bundled fonts are under the SIL Open Font License 1.1;
 their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
-Sources of the capture test files are listed next to them.
+Sources of the capture test files are listed next to them. The captures and
+cabinets that come with the app were made by others and have their own terms (MIT
+and CC BY 4.0), see [their credits](crates/tonebench-app/assets/starter/CREDITS.txt).

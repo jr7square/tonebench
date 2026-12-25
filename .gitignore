@@ -2,3 +2,4 @@
 *.wav
 /.claude/
 !/crates/tonebench-captures/tests/fixtures/*.wav
+!/crates/tonebench-app/assets/starter/files/*.wav

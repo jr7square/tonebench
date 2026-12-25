@@ -454,7 +454,7 @@ impl Shell {
         };
         let folder = match &block.file {
             Some(file) => file.path.parent().map(Path::to_owned),
-            None => self.store.settings.files.clone(),
+            None => (self.store.settings.files.clone()).or_else(|| self.included_files()),
         };
         if self.dialog_free(ctx) {
             self.dialog = Some(Dialog::Pick { id, need, folder });

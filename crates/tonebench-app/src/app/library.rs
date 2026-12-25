@@ -7,6 +7,7 @@
 pub mod bundle;
 pub mod folder;
 pub mod panel;
+pub mod starter;
 #[cfg(test)]
 mod tests;
 
@@ -122,6 +123,12 @@ impl Library {
 }
 
 impl Shell {
+    /// Where the captures that came with the application are.
+    pub(super) fn included_files(&self) -> Option<PathBuf> {
+        let folder = self.files.library()?.join("captures");
+        folder.is_dir().then_some(folder)
+    }
+
     /// Shows or hides the library, or asks for a file if there is none.
     pub(super) fn toggle_library(&mut self, ctx: &egui::Context) {
         if self.files.library().is_some() {

@@ -1,0 +1,18 @@
+version = 2
+name = "Chime Crunch"
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/Chime Crunch.nam" }
+params = { output = -10.0 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "files/1x12 Open Back.wav" }
+
+[[blocks]]
+effect = "tremolo"
+bypassed = true
+
+[[blocks]]
+effect = "reverb"

@@ -1,0 +1,16 @@
+version = 2
+name = "Clean Chorus"
+
+[[blocks]]
+effect = "compressor"
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/Solid-State Clean.nam" }
+params = { output = 7.0 }
+
+[[blocks]]
+effect = "chorus"
+
+[[blocks]]
+effect = "reverb"

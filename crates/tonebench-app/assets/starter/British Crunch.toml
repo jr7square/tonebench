@@ -1,0 +1,20 @@
+version = 2
+name = "British Crunch"
+
+[[blocks]]
+effect = "overdrive"
+bypassed = true
+params = { drive = 2.0 }
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/British Crunch.nam" }
+params = { output = -1.0 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "files/4x12 Closed Back.wav" }
+
+[[blocks]]
+effect = "reverb"
+params = { mix = 12.0 }

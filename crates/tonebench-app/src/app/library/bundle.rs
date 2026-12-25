@@ -26,6 +26,7 @@ use super::{
         files::{self, Added, LARGEST_PRESET, SaveError},
     },
     folder::{self, free_name, safe_name, stem},
+    starter,
 };
 
 /// Extension of packed presets.
@@ -88,6 +89,7 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
     let mut names = Vec::new();
     let mut missing = Vec::new();
     let mut total = 0;
+    let mut credits = false;
     for file in files_mut(&mut preset.blocks) {
         if let Some(done) = packed.get(&file.path) {
             file.clone_from(done);
@@ -104,12 +106,20 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
                 archive
                     .start_file(file.path.to_string_lossy(), options)
                     .map_err(io::Error::from)?;
-                file.sha256 = Some(copy(input, &mut archive)?);
+                let hash = copy(input, &mut archive)?;
+                credits |= starter::is_included(&hash);
+                file.sha256 = Some(hash);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(name),
             Err(error) => return Err(error.into()),
         }
         packed.insert(source, file.clone());
+    }
+    if credits {
+        archive
+            .start_file(starter::CREDITS_NAME, options)
+            .map_err(io::Error::from)?;
+        archive.write_all(starter::CREDITS.as_bytes())?;
     }
     let text = preset.to_toml()?;
     archive

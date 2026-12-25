@@ -886,6 +886,14 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
         },
         ..Default::default()
     };
+    if let Some(folder) = store.folder.clone() {
+        // The library notices the presets when they are there.
+        std::thread::spawn(move || {
+            if let Err(error) = library::starter::install(&folder) {
+                eprintln!("cannot add the included presets: {error}");
+            }
+        });
+    }
     let restart = Rc::<RefCell<Option<Restart>>>::default();
     let answer = restart.clone();
     eframe::run_native(

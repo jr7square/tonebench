@@ -1,0 +1,14 @@
+version = 2
+name = "Tube Bass"
+
+[[blocks]]
+effect = "compressor"
+
+[[blocks]]
+effect = "nam"
+file = { path = "files/Tube Bass.nam" }
+params = { output = -0.5 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "files/8x10 Bass.wav" }
