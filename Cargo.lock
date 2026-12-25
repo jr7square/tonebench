@@ -3541,10 +3541,9 @@ dependencies = [
 name = "tonebench-audio"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
  "jack",
- "rtrb",
  "thiserror 2.0.24",
- "tonebench-dsp",
  "tonebench-engine",
 ]
 
