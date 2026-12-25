@@ -51,6 +51,7 @@ pictures!(
     "summit",
     "tremolo",
     "wah",
+    "waterlily",
 );
 
 /// Shows a piece of gear as large as fits in `rect`.

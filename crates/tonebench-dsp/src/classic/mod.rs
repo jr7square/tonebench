@@ -25,6 +25,7 @@ mod stages;
 mod summit;
 #[cfg(test)]
 mod testing;
+mod waterlily;
 
 use crate::Descriptor;
 
@@ -39,6 +40,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     orrery::DESCRIPTOR,
     moonrise::DESCRIPTOR,
     glasshouse::DESCRIPTOR,
+    waterlily::DESCRIPTOR,
     regatta::DESCRIPTOR,
 ];
 

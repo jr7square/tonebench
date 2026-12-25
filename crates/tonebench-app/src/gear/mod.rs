@@ -81,6 +81,6 @@ pub fn lane_color(side: Side) -> Vec3 {
 pub fn is_switch(spec: &ParamSpec) -> bool {
     matches!(
         spec.id,
-        "invert_b" | "normalize" | "vibrato" | "filter_matrix"
+        "invert_b" | "normalize" | "vibrato" | "filter_matrix" | "color_switch"
     )
 }
