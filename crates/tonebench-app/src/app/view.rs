@@ -7,7 +7,7 @@ use crate::scene::Camera;
 
 /// Largest and smallest scale chosen automatically, in points per millimetre.
 /// At the smallest, a knob is still a comfortable target.
-const SCALES: std::ops::RangeInclusive<f32> = 2.6..=4.4;
+const SCALES: std::ops::RangeInclusive<f32> = 2.0..=4.4;
 /// Ratio between scales that are tried.
 const SCALE_STEP: f32 = 0.94;
 /// Share of the height a single row may fill before gear looks oversized.
@@ -295,7 +295,7 @@ mod tests {
     fn scale_shrinks_until_the_board_fits() {
         // Two rows of 90 mm as soon as 300 mm of gear does not fit across.
         let view = view(|width| Vec2::new(width, if width < 300.0 { 180.0 } else { 90.0 }));
-        assert!(view.scale() < 4.4 && view.scale() > 2.6);
+        assert!(view.scale() < 4.4 && view.scale() > 2.0);
         assert!(view.height.now * view.scale() <= view.clear.height());
         assert_eq!(view.limit(1000.0), 0.0);
     }
@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn a_tall_board_scrolls_within_its_ends() {
         let mut view = view(|width| Vec2::new(width, 600.0));
-        assert_eq!(view.scale(), 2.6);
+        assert_eq!(view.scale(), 2.0);
         assert!((view.to_window(Vec2::ZERO).y - 52.0).abs() < 0.01);
         view.wheel(-1000.0, false);
         while view.step(1.0 / 60.0) {}

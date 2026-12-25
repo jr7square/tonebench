@@ -174,8 +174,10 @@ pub fn show(
             let text = text.trim().to_lowercase().replace('\u{2212}', "-");
             text.trim_end_matches("db").trim().parse().ok()
         });
+    ui.spacing_mut().button_padding = vec2(6.0, 2.0);
+    ui.spacing_mut().interact_size = vec2(66.0, 24.0);
     let response = ui
-        .add_sized(vec2(66.0, 24.0), field)
+        .add(field)
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
         .accessible_name(format!("{name} gain"));
     ui.add_space(4.0);

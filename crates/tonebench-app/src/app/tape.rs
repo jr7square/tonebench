@@ -76,7 +76,7 @@ fn tape(
     job.wrap = egui::text::TextWrapping::truncate_at_width(gear.width() - 52.0);
     let galley = painter.layout_job(job);
     let size = vec2(galley.size().x + 26.0, HEIGHT);
-    let rect = Rect::from_center_size(gear.center_bottom() - vec2(0.0, HEIGHT / 2.0 + 7.0), size);
+    let rect = Rect::from_center_size(gear.center_bottom() - vec2(0.0, HEIGHT / 2.0 + 4.0), size);
     let problem = status.is_some_and(FileStatus::is_problem);
     let response = ui
         .interact(
