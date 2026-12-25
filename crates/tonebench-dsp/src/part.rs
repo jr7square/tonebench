@@ -25,6 +25,14 @@ pub(crate) enum Part {
         saturation: f64,
         ideality: f64,
     },
+    /// Two equal diodes, one in each direction. Neighbours that make a pair become one
+    /// by themselves, because it is faster.
+    Pair {
+        a: Node,
+        b: Node,
+        saturation: f64,
+        ideality: f64,
+    },
     /// Ebers-Moll in the transport form. `pnp` reverses all polarities.
     Transistor {
         collector: Node,
@@ -54,6 +62,14 @@ pub(crate) enum Part {
         out: Node,
         bias: f64,
     },
+    /// Without any losses or inductance of its own: the voltage from `far[0]` to
+    /// `far[1]` is `ratio` times the one from `near[0]` to `near[1]`. Give it a
+    /// coil across the near side. Two of them make a tapped winding.
+    Transformer {
+        near: [Node; 2],
+        far: [Node; 2],
+        ratio: f64,
+    },
     /// N-channel junction FET after Shichman and Hodges, without gate current.
     Jfet {
         drain: Node,
@@ -66,12 +82,58 @@ pub(crate) enum Part {
         pinch: f64,
         lambda: f64,
     },
+    /// The same, for one that always has so many volts across it that they do not
+    /// matter, which is faster.
+    SaturatedJfet {
+        drain: Node,
+        gate: Node,
+        source: Node,
+        beta: f64,
+        pinch: f64,
+    },
+}
+
+/// Makes pairs of neighbouring diodes. Does not allocate.
+pub(crate) fn pair_up(parts: &mut Vec<Part>) {
+    let mut at = 1;
+    while at < parts.len() {
+        if let (
+            Part::Diode {
+                from: a,
+                to: b,
+                saturation,
+                ideality,
+            },
+            Part::Diode {
+                from,
+                to,
+                saturation: other_saturation,
+                ideality: other_ideality,
+            },
+        ) = (parts[at - 1], parts[at])
+            && (from, to) == (b, a)
+            && saturation.to_bits() == other_saturation.to_bits()
+            && ideality.to_bits() == other_ideality.to_bits()
+        {
+            parts[at - 1] = Part::Pair {
+                a,
+                b,
+                saturation,
+                ideality,
+            };
+            parts.remove(at);
+        }
+        at += 1;
+    }
 }
 
 impl Part {
     /// Whether it needs the current through it as an unknown of its own.
     pub(crate) fn has_branch(&self) -> bool {
-        matches!(self, Self::Supply(..) | Self::Input(_) | Self::OpAmp { .. })
+        matches!(
+            self,
+            Self::Supply(..) | Self::Input(_) | Self::OpAmp { .. } | Self::Transformer { .. }
+        )
     }
 
     pub(crate) fn highest_node(&self) -> Node {
@@ -81,6 +143,8 @@ impl Part {
             }
             Self::Supply(a, _) | Self::Input(a) => a,
             Self::Diode { from, to, .. } => from.max(to),
+            Self::Transformer { near, far, .. } => near[0].max(near[1]).max(far[0]).max(far[1]),
+            Self::Pair { a, b, .. } => a.max(b),
             Self::Transistor {
                 collector,
                 base,
@@ -98,7 +162,24 @@ impl Part {
                 gate,
                 source,
                 ..
+            }
+            | Self::SaturatedJfet {
+                drain,
+                gate,
+                source,
+                ..
             } => drain.max(gate).max(source),
         }
     }
+}
+
+/// The ends of a transformer's windings with their turns, signed so that the
+/// voltages times these add up to zero, and so do the currents for one of them.
+pub(crate) fn part_turns(near: [Node; 2], far: [Node; 2], ratio: f64) -> [(Node, f64); 4] {
+    [
+        (far[0], 1.0),
+        (far[1], -1.0),
+        (near[0], -ratio),
+        (near[1], ratio),
+    ]
 }

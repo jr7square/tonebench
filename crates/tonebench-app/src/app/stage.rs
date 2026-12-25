@@ -13,9 +13,15 @@ use glam::Vec2;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{BlockId, SPLIT};
 
-use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, stereo, view::View};
+use super::{
+    lanes::Routed as _,
+    pointer::BoardEvent,
+    session::{Block, ChosenFile},
+    stereo,
+    view::View,
+};
 use crate::{
-    gear,
+    gear::{self, Look},
     motion::{BlockView, Board, Hover, Input, Intent, Placement},
     render::{self, Renderer},
     scene::{Face, PartKind, Scene},
@@ -42,8 +48,17 @@ enum Part {
 }
 
 impl Faces {
-    fn get(&mut self, id: BlockId, effect: &'static Descriptor) -> &'static Face {
-        self.unique((id, Part::First), effect.id, gear::face(effect))
+    fn get(
+        &mut self,
+        id: BlockId,
+        effect: &'static Descriptor,
+        look: Option<Look>,
+    ) -> &'static Face {
+        let (kind, face) = match look {
+            Some(look) => (look.id(), gear::captured_face(effect, look)),
+            None => (effect.id, gear::face(effect)),
+        };
+        self.unique((id, Part::First), kind, face)
     }
 
     fn merge(&mut self, id: BlockId) -> &'static Face {
@@ -95,6 +110,9 @@ pub struct Stage {
     board: Board,
     scene: Arc<Mutex<Scene>>,
     faces: Faces,
+    /// What the gear in captures looks like: nothing where that cannot be told or
+    /// is still being found out.
+    looks: HashMap<ChosenFile, Option<Look>>,
     /// What the board was last told about.
     chain: Vec<Block>,
     /// Whether the board may show something else than it was told.
@@ -113,6 +131,7 @@ impl Default for Stage {
             board: Board::new().with_ends(gear::end_faces()),
             scene: Arc::default(),
             faces: Faces::default(),
+            looks: HashMap::new(),
             chain: Vec::new(),
             stale: false,
             blocks: Vec::new(),
@@ -151,6 +170,27 @@ impl Stage {
         }
     }
 
+    /// Captures in a chain that this has not been asked about before. The answers
+    /// go to [`Self::set_look`].
+    pub fn unknown_captures(&mut self, chain: &[Block]) -> Vec<ChosenFile> {
+        let mut unknown = Vec::new();
+        for block in chain.iter().filter(|block| block.effect.id == "nam") {
+            if let Some(file) = &block.file
+                && !self.looks.contains_key(file)
+            {
+                self.looks.insert(file.clone(), None);
+                unknown.push(file.clone());
+            }
+        }
+        unknown
+    }
+
+    /// Makes blocks with this capture look like its gear.
+    pub fn set_look(&mut self, file: ChosenFile, look: Option<Look>) {
+        self.stale |= look.is_some();
+        self.looks.insert(file, look);
+    }
+
     /// Makes the next [`Self::show`] correct controls that the player left
     /// between two steps.
     pub fn straighten(&mut self) {
@@ -169,9 +209,11 @@ impl Stage {
             .zip(signals)
             .map(|(block, stereo)| {
                 let params = block.effect.params;
+                let look = block.file.as_ref().and_then(|file| self.looks.get(file));
+                let look = look.copied().flatten();
                 BlockView {
                     id: block.id,
-                    face: self.faces.get(block.id, block.effect),
+                    face: self.faces.get(block.id, block.effect, look),
                     knobs: (params.iter().zip(&block.values))
                         .map(|(spec, value)| spec.to_travel(*value))
                         .collect(),
@@ -294,7 +336,7 @@ impl Stage {
         } else if on_board {
             carry.arrived = true;
             // The block will have this face, by which the board knows it.
-            let face = self.faces.get(carry.id, carry.effect);
+            let face = self.faces.get(carry.id, carry.effect, None);
             if carry.effect.id == SPLIT.id {
                 self.board.carry_split(face, self.faces.merge(carry.id), at);
             } else {
@@ -416,6 +458,12 @@ impl Stage {
         self.scene.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Size in millimetres of what a block looks like.
+    #[cfg(test)]
+    pub fn block_size(&self, id: BlockId) -> Option<Vec2> {
+        self.view_of(id).map(|block| block.face.size)
+    }
+
     fn view_of(&self, id: BlockId) -> Option<&BlockView> {
         self.blocks.iter().find(|block| block.id == id)
     }
@@ -517,14 +565,14 @@ mod tests {
         let ids = [1, 2, 3].map(BlockId::new);
         let gain = tonebench_dsp::find_effect("gain").unwrap();
         let mut faces = Faces::default();
-        let first = faces.get(ids[0], gain);
-        let second = faces.get(ids[1], gain);
+        let first = faces.get(ids[0], gain, None);
+        let second = faces.get(ids[1], gain, None);
         assert!(!std::ptr::eq(first, second));
-        assert!(std::ptr::eq(first, faces.get(ids[0], gain)));
+        assert!(std::ptr::eq(first, faces.get(ids[0], gain, None)));
         faces.used.remove(&(ids[1], Part::First));
-        assert!(std::ptr::eq(second, faces.get(ids[2], gain)));
+        assert!(std::ptr::eq(second, faces.get(ids[2], gain, None)));
         // The boxes of a split must differ too, even if they look the same.
-        let split = faces.get(ids[1], &tonebench_engine::SPLIT);
+        let split = faces.get(ids[1], &tonebench_engine::SPLIT, None);
         let merge = faces.merge(ids[1]);
         assert!(!std::ptr::eq(split, merge));
         assert!(!std::ptr::eq(merge, faces.merge(ids[2])));

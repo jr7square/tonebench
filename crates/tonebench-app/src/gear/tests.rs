@@ -84,6 +84,10 @@ fn check_all(check: impl Fn(&Face, &Descriptor, &str)) {
     for effect in effects().chain(&tonebench_captures::EFFECTS) {
         check(face(effect), effect, effect.id);
     }
+    let nam = &tonebench_captures::EFFECTS[0];
+    for look in super::Look::all() {
+        check(super::captured_face(nam, look), nam, look.id());
+    }
     for id in IDS {
         for count in 1..=12 {
             for (title, names) in [("Wah", short), ("Stereo Modulated Something", long)] {
@@ -427,9 +431,11 @@ fn only_real_switches_are_toggles() {
         .collect();
     assert_eq!(names, ["normalize"]);
     for effect in effects() {
-        let expected: Vec<usize> = (0..effect.params.len())
-            .filter(|i| super::is_switch(&effect.params[*i]))
+        let switches = effect.params.iter().enumerate();
+        let switches: Vec<_> = switches
+            .filter(|(_, spec)| super::is_switch(spec))
+            .map(|(i, _)| i)
             .collect();
-        assert_eq!(toggles(face(effect)), expected, "{}", effect.id);
+        assert_eq!(toggles(face(effect)), switches, "{}", effect.id);
     }
 }

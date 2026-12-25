@@ -22,7 +22,9 @@ use super::{
         bundle,
         folder::{Folder, Listing},
     },
+    session::ChosenFile,
 };
+use crate::gear::Look;
 
 const EXTENSION: &str = "toml";
 /// Far more than any preset needs. Larger files are something else.
@@ -328,6 +330,8 @@ pub enum Done {
     PutBack(io::Result<PathBuf>),
     /// Unsaved edits are only in memory.
     NotKept(String),
+    /// What the gear of a capture looks like, if that could be told.
+    Recognised(ChosenFile, Option<Look>),
     /// The copy for after a crash is up to date, or could not be written.
     Guarded(Result<(), String>),
 }

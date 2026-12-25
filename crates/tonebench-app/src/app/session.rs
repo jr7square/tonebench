@@ -61,7 +61,7 @@ pub struct Block {
 
 /// A file as chosen on one occasion. Choosing it again makes another, because
 /// its contents may have changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ChosenFile {
     /// Where it is.
     pub path: PathBuf,
