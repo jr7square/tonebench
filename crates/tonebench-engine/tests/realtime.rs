@@ -2,71 +2,12 @@
 
 #![allow(clippy::unwrap_used)]
 
-use assert_no_alloc::{AllocDisabler, assert_no_alloc};
-use tonebench_engine::{BlockId, Controller, Error, MAX_BLOCKS, Preset, Processor, engine};
+mod common;
 
-// Aborts the test if the closure given to `assert_no_alloc` allocates or frees.
-#[global_allocator]
-static ALLOCATOR: AllocDisabler = AllocDisabler;
+use common::Rig;
+use tonebench_engine::{BlockId, Controller, Error, MAX_BLOCKS, Preset, engine};
 
-const RATE: f32 = 48_000.0;
-
-/// Runs a low sine through the engine and records the output.
-struct Rig {
-    controller: Controller,
-    processor: Processor,
-    time: usize,
-    output: Vec<f32>,
-}
-
-impl Rig {
-    fn new() -> Self {
-        let (controller, processor) = engine(RATE, 64);
-        Self {
-            controller,
-            processor,
-            time: 0,
-            output: Vec::new(),
-        }
-    }
-
-    fn run(&mut self, samples: usize) {
-        for _ in 0..samples.div_ceil(100) {
-            let mut left = [0.0; 100];
-            for x in &mut left {
-                *x = 0.25 * (std::f32::consts::TAU * 100.0 * self.time as f32 / RATE).sin();
-                self.time += 1;
-            }
-            let mut right = left;
-            let processor = &mut self.processor;
-            assert_no_alloc(|| processor.process(&mut left, &mut right));
-            assert_eq!(left, right);
-            self.output.extend_from_slice(&left);
-        }
-    }
-
-    fn add(&mut self, effect: &str, params: &[(&str, f32)]) -> BlockId {
-        let id = self.controller.insert(effect, usize::MAX).unwrap();
-        for (param, value) in params {
-            self.controller.set_param(id, param, *value).unwrap();
-        }
-        id
-    }
-
-    /// Largest jump between neighbouring samples since `from`.
-    fn largest_step(&self, from: usize) -> f32 {
-        self.output[from..]
-            .windows(2)
-            .map(|w| (w[1] - w[0]).abs())
-            .fold(0.0, f32::max)
-    }
-
-    fn peak(&self, last: usize) -> f32 {
-        self.output[self.output.len() - last..]
-            .iter()
-            .fold(0.0, |peak, x| peak.max(x.abs()))
-    }
-}
+const RATE: f32 = common::RATE;
 
 #[test]
 fn every_edit_is_click_free_and_allocation_free() {
@@ -178,4 +119,52 @@ fn presets_round_trip() {
     assert_eq!(saved, reread);
     assert_eq!(saved.blocks[0].params["mid_gain"], 3.0);
     assert!(Preset::from_toml("version = 99\nname = \"x\"").is_err());
+}
+
+#[test]
+fn a_replaced_effect_cannot_mute_the_chain_by_blowing_up() {
+    let folder = common::Folder::new("bomb");
+    let mut rig = Rig::new();
+    let id = rig.add_file("capture", &folder.file("a", "bomb"));
+    rig.run(4800);
+    rig.controller.replace(id, "gain").unwrap();
+    rig.amplitude = 1.0;
+    rig.run(100);
+    rig.amplitude = 0.25;
+    rig.time = 0;
+    let start = rig.output.len();
+    rig.run(1000);
+    // One buffer of silence is the price; a whole crossfade of it is a bug.
+    assert!(rig.output[start + 64..].iter().any(|x| *x != 0.0));
+    let silent = rig.output[start..].iter().filter(|x| **x == 0.0).count();
+    assert!(silent < 80, "{silent} silent samples");
+}
+
+#[test]
+fn moving_a_block_leaves_no_click_in_the_echoes() {
+    let folder = common::Folder::new("echo-click");
+    let mut rig = Rig::new();
+    let gain = rig.add("gain", &[("gain", -12.0)]);
+    rig.add_file("room", &folder.file("a", "echo 0.5"));
+    // The change happens near a crest of the sine, where a jump is largest.
+    rig.run(48_000);
+    rig.controller.move_to(gain, 1).unwrap();
+    let start = rig.output.len();
+    rig.run(3 * common::ECHO);
+    let step = rig.largest_step(start);
+    assert!(step < 0.01, "{step}");
+}
+
+#[test]
+fn settling_leaves_nothing_moving() {
+    let mut rig = Rig::new();
+    let id = rig.add("eq", &[]);
+    rig.processor.settle();
+    rig.run(4800);
+    rig.controller.replace(id, "gain").unwrap();
+    rig.controller.set_param(id, "gain", -60.0).unwrap();
+    rig.controller.set_output_gain(-20.0).unwrap();
+    rig.processor.settle();
+    rig.run(4800);
+    assert!(rig.peak(4800) < 0.25 * 0.000_101);
 }

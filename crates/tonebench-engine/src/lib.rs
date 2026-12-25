@@ -4,16 +4,28 @@
 //! the source of truth for what the player sees. The [`Processor`] belongs to
 //! the audio thread. They talk over lock-free queues, and effects removed from
 //! the chain travel back to the controller to be freed.
+//!
+//! Effects that need a file, such as captures, are registered with
+//! [`engine_with_files`] and loaded on worker threads.
 
 mod controller;
+mod file;
+mod meter;
 mod preset;
 mod processor;
+mod slot;
+#[cfg(test)]
+mod tests;
 
-pub use controller::{Block, Controller, Error};
-pub use preset::{Preset, PresetBlock, PresetError};
+use std::sync::{Arc, atomic::AtomicU32};
+
+pub use controller::{Block, Controller, Error, GAIN_RANGE_DB};
+pub use file::{BlockFile, FileKind, FileStatus, LoadError, Loader};
+pub use meter::{Level, Levels};
+pub use preset::{Preset, PresetBlock, PresetError, PresetFile};
 pub use processor::Processor;
 
-use tonebench_dsp::Effect;
+use tonebench_dsp::{Descriptor, Effect};
 
 /// Most blocks a chain can hold.
 pub const MAX_BLOCKS: usize = 16;
@@ -22,6 +34,16 @@ const MAX_SLOTS: usize = MAX_BLOCKS * 3;
 /// Most effect instances alive at once, including replaced ones.
 const MAX_EFFECTS: usize = 128;
 const COMMANDS: usize = 1024;
+
+/// Built-in effects whose sound carries on after their input stops.
+const RINGING: [&str; 2] = ["delay", "reverb"];
+
+/// Whether bypassing or removing this built-in effect lets its echoes finish
+/// instead of cutting them off.
+#[must_use]
+pub fn rings_out(effect: &Descriptor) -> bool {
+    RINGING.contains(&effect.id)
+}
 
 /// Identifies a block for as long as it exists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -43,35 +65,67 @@ impl Order {
     }
 }
 
+/// An effect instance on its way to, in, or back from the chain.
+struct Unit {
+    effect: Box<dyn Effect>,
+    /// Whether its tail is allowed to finish.
+    rings: bool,
+}
+
 enum Command {
-    /// Adds a block, silent until an `Order` places it.
-    Insert(BlockId, Box<dyn Effect>),
+    Insert {
+        id: BlockId,
+        unit: Unit,
+        bypassed: bool,
+        /// Where to report the block's output peak.
+        peak: Arc<AtomicU32>,
+    },
     Remove(BlockId),
-    Replace(BlockId, Box<dyn Effect>),
+    Replace(BlockId, Unit),
     Order(Order),
     Param(BlockId, usize, f32),
     Bypass(BlockId, bool),
-    /// Applies the following structural changes behind one short output dip.
+    /// Applies the following structural changes behind one short output dip,
+    /// without tails from the old chain.
     Duck,
+    InputGain(f32),
+    OutputGain(f32),
 }
 
 enum Garbage {
-    Effect(Box<dyn Effect>),
+    Unit(Unit),
     /// The block has left the chain completely.
-    Block(BlockId),
+    Block(BlockId, Arc<AtomicU32>),
 }
 
-/// Creates a connected controller and processor.
+/// Creates a connected controller and processor with the built-in effects.
 ///
 /// `max_block` is the largest slice processed at once; longer buffers are
 /// split.
 #[must_use]
 pub fn engine(sample_rate: f32, max_block: usize) -> (Controller, Processor) {
+    engine_with_files(sample_rate, max_block, &[])
+}
+
+/// Like [`engine`], and also offers effects that are loaded from files.
+#[must_use]
+pub fn engine_with_files(
+    sample_rate: f32,
+    max_block: usize,
+    kinds: &'static [FileKind],
+) -> (Controller, Processor) {
     let (command_tx, command_rx) = rtrb::RingBuffer::new(COMMANDS);
     // Sized so that the audio thread can always return what it was given.
     let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(MAX_EFFECTS + MAX_SLOTS);
+    let meters = Arc::default();
     (
-        Controller::new(sample_rate, command_tx, garbage_rx),
-        Processor::new(sample_rate, max_block, command_rx, garbage_tx),
+        Controller::new(
+            sample_rate,
+            kinds,
+            command_tx,
+            garbage_rx,
+            Arc::clone(&meters),
+        ),
+        Processor::new(sample_rate, max_block, command_rx, garbage_tx, meters),
     )
 }
