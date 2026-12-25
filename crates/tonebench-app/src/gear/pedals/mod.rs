@@ -32,9 +32,9 @@ macro_rules! designs {
 }
 
 designs!(
-    chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain, gate, halcyon,
-    honeycomb, keystone, mammoth, monolith, orrery, overdrive, phaser, reverb, ridgeline,
-    sandstone, stillwater, summit, tremolo, wah,
+    breakwater, chorus, compressor, delay, distortion, emerald, eq, flanger, fuzz, gain,
+    gate, halcyon, honeycomb, keystone, mammoth, monolith, orrery, overdrive, phaser,
+    reverb, ridgeline, sandstone, stillwater, summit, tremolo, wah,
 );
 
 /// Puts a knob at every place. Returns nothing unless the effect has exactly

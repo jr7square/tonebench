@@ -6,6 +6,7 @@
 //! was inspired by.
 
 mod analog;
+mod breakwater;
 mod bucket;
 #[cfg(test)]
 mod checks;
@@ -23,6 +24,7 @@ mod reference;
 mod ridgeline;
 #[cfg(test)]
 mod schematic;
+mod springs;
 mod stages;
 mod stillwater;
 mod summit;
@@ -41,6 +43,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
+    breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];
 
