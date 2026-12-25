@@ -6,6 +6,7 @@
 //! does (L. W. Nagel, "SPICE2: A computer program to simulate semiconductor
 //! circuits", UC Berkeley, 1975).
 
+use crate::live::land;
 pub(crate) use crate::part::{Node, Part, VT};
 
 /// Leaks from every node to ground so that no node floats.
@@ -266,8 +267,20 @@ fn stamp(
             low,
             high,
         } => {
-            let across = v(plus) - v(minus);
             let (low, high) = (low * power, high * power);
+            let wanted = v(plus) - v(minus);
+            let reach = if step > 0.0 {
+                let gain = std::f64::consts::TAU * bandwidth * step;
+                let slew = slew * step;
+                [
+                    (low - state.a).max(-slew) / gain,
+                    (high - state.a).min(slew) / gain,
+                ]
+            } else {
+                [-0.5, 0.5].map(|side| side * (high - low) / DC_GAIN)
+            };
+            let across = land(wanted, state.b, reach);
+            state.b = across;
             let (open, slope) = if step > 0.0 {
                 let gain = std::f64::consts::TAU * bandwidth;
                 let rise = gain * across;
@@ -297,6 +310,7 @@ fn stamp(
             m.add(branch, plus, -slope);
             m.add(branch, minus, slope);
             m.right(branch, clipped - slope * across);
+            return across != wanted;
         }
         Part::Ota {
             plus,

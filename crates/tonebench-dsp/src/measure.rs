@@ -95,8 +95,8 @@ pub(crate) fn tone_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     (2.0 * re.hypot(im) / sum) as f32
 }
 
-/// Level in dB, relative to the fundamental, of the strongest component up to
-/// 20 kHz that is not a harmonic of `hz`. Uses the last 32768 samples.
+/// Level in dB, relative to the loudest harmonic of `hz`, of the strongest component
+/// up to 20 kHz that is not one. Uses the last 32768 samples.
 pub(crate) fn alias_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     const LEN: usize = 32_768;
     let signal = &signal[signal.len() - LEN..];
@@ -110,15 +110,15 @@ pub(crate) fn alias_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     let spacing = f64::from(hz) * LEN as f64 / f64::from(rate);
     let nearest = |i: usize| (i as f64 - (i as f64 / spacing).round() * spacing).abs();
     let limit = (20_000.0 / rate * LEN as f32) as usize;
-    let fundamental = (0..limit)
-        .filter(|i| (*i as f64 - spacing).abs() < 2.0)
+    let loudest = (0..limit)
+        .filter(|i| *i as f64 > 0.5 * spacing && nearest(*i) < 2.0)
         .map(power)
         .fold(0.0, f64::max);
     let alias = (0..limit)
         .filter(|i| nearest(*i) > 5.0)
         .map(power)
         .fold(0.0, f64::max);
-    (10.0 * (alias / fundamental).log10()) as f32
+    (10.0 * (alias / loudest).log10()) as f32
 }
 
 /// In-place radix-2 transform.

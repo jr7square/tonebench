@@ -7,7 +7,7 @@ pub(crate) type Node = usize;
 /// Thermal voltage at room temperature.
 pub(crate) const VT: f64 = 0.02585;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(not(test), expect(dead_code, reason = "no pedal has all of them yet"))]
 pub(crate) enum Part {
     Resistor(Node, Node, f64),
