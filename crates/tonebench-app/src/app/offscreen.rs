@@ -208,6 +208,24 @@ impl Harness {
         }
         Ok(())
     }
+
+    /// Draws frames until every capture and cabinet of the chain is loaded, or
+    /// cannot be.
+    fn wait_for_captures(&mut self) -> Result<()> {
+        let start = Instant::now();
+        let is_loading = |shell: &Shell| {
+            let mut chain = shell.session.chain().iter();
+            chain.any(|block| {
+                shell.session.file_status(block.id) == Some(tonebench_engine::FileStatus::Loading)
+            })
+        };
+        while is_loading(&self.shell) {
+            ensure!(start.elapsed().as_secs() < 30, "a capture never loads");
+            std::thread::sleep(Duration::from_millis(5));
+            self.frame();
+        }
+        self.settle()
+    }
 }
 
 impl Drop for Harness {
@@ -383,6 +401,7 @@ pub fn screenshot(
         harness.shell.open(&harness.ctx, preset);
     }
     harness.settle()?;
+    harness.wait_for_captures()?;
     for (modifiers, key) in keys {
         harness.press(*modifiers, *key);
         harness.settle()?;

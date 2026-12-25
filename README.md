@@ -10,8 +10,12 @@ captures and cabinet impulse responses.
 or voiced by ear yet, nothing has been released, and presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
-- Twenty-two effects, each with a pedal and artwork of its own, NAM captures and cabinet impulse responses
-- Eight of them follow the circuits of well-known pedals, checked against simulated schematics; the names and looks are ours
+- Sixty-two pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
+- Fifty of them follow classics, from the Rangemaster and the Fuzz Face to the
+  Space Echo and the LA-2A. Drives and fuzzes are played from their schematics and
+  checked against a circuit simulator; the names and looks are ours
+- A gear drawer sorted by type, with a description of every pedal and a search that
+  knows the originals too
 - Mono or stereo for every block
 - Captures look like the kind of amp they were made of
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
@@ -77,6 +81,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
 
 [MIT](LICENSE). The bundled fonts are under the SIL Open Font License 1.1;
 their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
+Product names in the descriptions of pedals belong to their owners. They only say
+which circuit inspired a pedal. Tonebench is not affiliated with or endorsed by them.
+
 Sources of the capture test files are listed next to them. The captures and
 cabinets that come with the app were made by others and have their own terms (MIT
 and CC BY 4.0), see [their credits](crates/tonebench-app/assets/starter/CREDITS.txt).

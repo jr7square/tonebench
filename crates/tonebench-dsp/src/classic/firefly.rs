@@ -46,7 +46,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     kind: Kind::Tremolo,
     about: "A small lamp blinks beside a photocell and the volume pulses with it. The warm, \
             uneven throb of old American tube amplifiers.",
-    inspired_by: Some("Fender Twin Reverb (1963)"),
+    inspired_by: Some("Fender Twin Reverb tremolo (1963)"),
     params: &PARAMS,
     create: |rate| Box::new(Firefly::new(rate)),
 };
