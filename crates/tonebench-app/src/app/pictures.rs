@@ -38,6 +38,7 @@ pictures!(
     "halcyon",
     "honeycomb",
     "keystone",
+    "luna",
     "mammoth",
     "monolith",
     "nam",
