@@ -6,7 +6,7 @@
 //! does (L. W. Nagel, "SPICE2: A computer program to simulate semiconductor
 //! circuits", UC Berkeley, 1975).
 
-pub(crate) use crate::part::{Node, Part, VT};
+pub(crate) use crate::part::{Node, Part, VT, part_turns};
 
 /// Leaks from every node to ground so that no node floats.
 const GMIN: f64 = 1e-12;
@@ -221,6 +221,13 @@ fn stamp(
         Part::Inductor(a, b, _) => m.conductance(a, b, SHORT),
         Part::Supply(a, volts) => m.source(a, branch, volts * power),
         Part::Input(a) => m.source(a, branch, input),
+        // The branch is the current out of the far winding at its first end.
+        Part::Transformer { near, far, ratio } => {
+            for (node, turns) in part_turns(near, far, ratio) {
+                m.add(node, branch, -turns);
+                m.add(branch, node, turns);
+            }
+        }
         Part::Diode {
             from,
             to,

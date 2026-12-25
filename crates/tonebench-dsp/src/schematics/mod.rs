@@ -25,7 +25,9 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(sandstone,);
+pedals!(
+    sandstone,
+);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
@@ -51,6 +53,42 @@ impl Junction {
     }
 }
 
+/// A transistor by its saturation current and its forward and reverse gain. Where
+/// the first is large, as in germanium, the collector leaks by it over the last
+/// into the base.
+#[derive(Clone, Copy)]
+struct Bipolar {
+    saturation: f64,
+    forward: f64,
+    reverse: f64,
+    pnp: bool,
+}
+
+impl Bipolar {
+    fn part(self, collector: Node, base: Node, emitter: Node) -> Part {
+        Part::Transistor {
+            collector,
+            base,
+            emitter,
+            saturation: self.saturation,
+            forward: self.forward,
+            reverse: self.reverse,
+            pnp: self.pnp,
+        }
+    }
+}
+
+/// A typical single coil, for pedals that load the guitar so much that the pickup
+/// shapes the sound: an audio interface has already isolated it. Fender lists 5.6
+/// to 6.9 kohm and 2.4 to 3.0 H for its vintage-style ones; the same as in
+/// Honeycomb.
+fn pickup(from: Node, between: Node, to: Node) -> [Part; 2] {
+    [
+        Part::Resistor(from, between, 6e3),
+        Part::Inductor(between, to, 2.5),
+    ]
+}
+
 /// An op-amp by its bandwidth in hertz, its slew rate in volts per second and how
 /// far its output reaches from ground on the pedal's supply.
 #[derive(Clone, Copy)]
@@ -65,6 +103,13 @@ const UA741: Chip = Chip {
     bandwidth: 1e6,
     slew: 0.5e6,
     reach: [1.5, 8.0],
+};
+
+/// The 4558 on 9 V, after its data sheet.
+const RC4558: Chip = Chip {
+    bandwidth: 3e6,
+    slew: 1.7e6,
+    reach: [1.0, 8.0],
 };
 
 impl Chip {
@@ -86,7 +131,7 @@ mod tests {
     use super::*;
     use crate::live::distance_from_simulator;
     use crate::measure::{
-        alias_level, chord, db, effect, loudness, roughness_while_moving, run, sine,
+        alias_level, chord, db, effect, loudness, run, sine, tone_level, treble_while,
     };
 
     /// Runs a check for every pedal at the same time and reports all that fail.
@@ -103,6 +148,16 @@ mod tests {
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
+    /// Pedals that squeal by themselves when knobs are turned a certain way, as the
+    /// originals do. Two runs of an oscillator drift apart and its tone belongs to
+    /// no note, so these knobs stay where the others may go anywhere.
+    const RESTLESS: &[(&str, &[(&str, f32)])] = &[];
+
+    fn tamed(id: &str) -> &'static [(&'static str, f32)] {
+        let found = RESTLESS.iter().find(|(name, _)| *name == id);
+        found.map_or(&[], |(_, settings)| settings)
+    }
+
     fn expect(holds: bool, message: impl FnOnce() -> String) -> Result<(), String> {
         holds.then_some(()).ok_or_else(message)
     }
@@ -112,7 +167,10 @@ mod tests {
         for_all(|id, schematic| {
             let params = schematic.params.iter();
             let at = |share: f32| -> Vec<f64> {
-                let value = |p: &crate::ParamSpec| p.min + share * (p.max - p.min);
+                let value = |p: &crate::ParamSpec| {
+                    let fixed = tamed(id).iter().find(|(name, _)| *name == p.id);
+                    fixed.map_or(p.min + share * (p.max - p.min), |(_, value)| *value)
+                };
                 params.clone().map(|p| f64::from(value(p))).collect()
             };
             for values in [at(0.1), at(0.5), at(1.0)] {
@@ -136,15 +194,23 @@ mod tests {
         });
     }
 
-    /// Full-scale input with everything turned up, at the top of the neck.
+    /// Full-scale input with everything turned up, at the top of the neck. Measured
+    /// against the whole output, because some pedals leave little of the note itself
+    /// and only its octaves.
     #[test]
     fn none_alias() {
         for_all(|id, schematic| {
-            let all_up: Vec<_> = schematic.params.iter().map(|p| (p.id, p.max)).collect();
+            let mut all_up: Vec<_> = schematic.params.iter().map(|p| (p.id, p.max)).collect();
+            all_up.extend(tamed(id));
             for (rate, hz) in [(44_100.0, 1318.5), (48_000.0, 659.3)] {
                 let input = sine(hz, 1.0, rate, 40_000);
                 let output = run(&mut *effect(id, rate, &all_up), &input);
-                let level = alias_level(&output, hz, rate);
+                let last = &output[20_000..];
+                let mean = last.iter().sum::<f32>() / last.len() as f32;
+                let power =
+                    last.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / last.len() as f32;
+                let note = db(tone_level(&output, hz, rate)) - db((2.0 * power).sqrt());
+                let level = alias_level(&output, hz, rate) + note;
                 expect(level < -60.0, || {
                     format!("{id}: {level} dB, {hz} Hz at {rate}")
                 })?;
@@ -155,12 +221,34 @@ mod tests {
 
     #[test]
     fn all_are_quiet_and_smooth() {
-        for_all(|id, _| {
+        for_all(|id, schematic| {
             let silence = run(&mut *effect(id, 48_000.0, &[]), &[0.0; 4800]);
             let peak = silence.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
             expect(db(peak) < -100.0, || format!("{id}: {} dB", db(peak)))?;
-            let level = roughness_while_moving(id, 3e-4);
-            expect(level < -70.0, || format!("{id}: {level} dB"))
+            for (index, param) in schematic.params.iter().enumerate() {
+                let tamed = tamed(id);
+                if tamed.iter().any(|(name, _)| *name == param.id) {
+                    continue;
+                }
+                let treble =
+                    |travel: &dyn Fn(usize) -> f32| treble_while(id, tamed, index, 3e-4, travel);
+                let [moving, all] = treble(&|step| step as f32 / 30.0);
+                if db(moving / all) < -70.0 {
+                    continue;
+                }
+                // A fuzz pedal clips even this whisper, and its harmonics are up
+                // there all the time. Moving the knob may not add to them.
+                let still = [0.0, 0.25, 0.5, 0.75, 1.0].map(|travel| treble(&|_| travel)[0]);
+                let still = still.into_iter().fold(0.0, f32::max);
+                // Knobs that shift the resting point make a little noise in the real
+                // pedal too. It has to stay under -60 dB.
+                let level = db(moving);
+                expect(moving < 1.3 * still || level < -60.0, || {
+                    let name = param.name;
+                    format!("{id}, {name}: {level} dB, {} dB while still", db(still))
+                })?;
+            }
+            Ok(())
         });
     }
 
