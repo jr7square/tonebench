@@ -41,6 +41,7 @@ pictures!(
     "mammoth",
     "monolith",
     "nam",
+    "narrows",
     "orrery",
     "overdrive",
     "phaser",
