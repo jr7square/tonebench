@@ -8,6 +8,7 @@
 //! Effects that need a file, such as captures, are registered with
 //! [`engine_with_files`] and loaded on worker threads.
 
+mod chain;
 mod controller;
 mod file;
 mod meter;
@@ -15,8 +16,11 @@ mod preset;
 mod processor;
 mod route;
 mod slot;
+mod split;
+mod tap;
 #[cfg(test)]
 mod tests;
+mod tree;
 
 use std::sync::{Arc, atomic::AtomicU32};
 
@@ -25,16 +29,22 @@ pub use file::{BlockFile, FileKind, FileStatus, LoadError, Loader};
 pub use meter::{Level, Levels};
 pub use preset::{Preset, PresetBlock, PresetError, PresetFile};
 pub use processor::Processor;
-pub use route::{Lane, Place, SPLIT, Side};
+pub use route::{Lane, MAX_DEPTH, Place, SPLIT, Side};
 
 use tonebench_dsp::{Descriptor, Effect};
 
-/// Most blocks a chain can hold.
-pub const MAX_BLOCKS: usize = 16;
+use slot::Body;
+use split::Split;
+use tree::Entry;
+
+/// Most blocks a chain can hold, counting splits and the blocks in their lanes.
+pub const MAX_BLOCKS: usize = 32;
 /// Room for a full chain plus blocks that are still fading out.
 const MAX_SLOTS: usize = MAX_BLOCKS * 3;
-/// Most effect instances alive at once, including replaced ones.
+/// Most effect instances and splits alive at once, including replaced ones.
 const MAX_EFFECTS: usize = 128;
+/// Most arrangements on their way to or back from the processor.
+const MAX_ORDERS: usize = 256;
 const COMMANDS: usize = 1024;
 
 /// Built-in effects whose sound carries on after their input stops.
@@ -59,22 +69,6 @@ impl BlockId {
     }
 }
 
-/// Desired chain order.
-#[derive(Clone, Copy)]
-struct Order {
-    ids: [BlockId; MAX_SLOTS],
-    len: usize,
-}
-
-impl Order {
-    fn rank(&self, id: BlockId) -> usize {
-        self.ids[..self.len]
-            .iter()
-            .position(|other| *other == id)
-            .unwrap_or(usize::MAX)
-    }
-}
-
 /// An effect instance on its way to, in, or back from the chain.
 struct Unit {
     effect: Box<dyn Effect>,
@@ -85,14 +79,18 @@ struct Unit {
 enum Command {
     Insert {
         id: BlockId,
-        unit: Unit,
+        body: Body,
         bypassed: bool,
         /// Where to report the block's output peak.
         peak: Arc<AtomicU32>,
     },
+    /// Lets a block fade out, with everything in its lanes if it is a split.
     Remove(BlockId),
+    /// Removes a split whose blocks stay. Comes with their new order.
+    Dissolve(BlockId),
     Replace(BlockId, Unit),
-    Order(Order),
+    /// Every block, including departing ones, as a flat tree.
+    Order(Vec<Entry>),
     Param(BlockId, usize, f32),
     Bypass(BlockId, bool),
     /// Applies the following structural changes behind one short output dip,
@@ -100,10 +98,13 @@ enum Command {
     Duck,
     InputGain(f32),
     OutputGain(f32),
+    Mute(bool),
 }
 
 enum Garbage {
     Unit(Unit),
+    Split(Box<Split>),
+    Order(Vec<Entry>),
     /// The block has left the chain completely.
     Block(BlockId, Arc<AtomicU32>),
 }
@@ -126,7 +127,8 @@ pub fn engine_with_files(
 ) -> (Controller, Processor) {
     let (command_tx, command_rx) = rtrb::RingBuffer::new(COMMANDS);
     // Sized so that the audio thread can always return what it was given.
-    let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(MAX_EFFECTS + MAX_SLOTS);
+    let (garbage_tx, garbage_rx) = rtrb::RingBuffer::new(MAX_EFFECTS + MAX_SLOTS + MAX_ORDERS);
+    let (tap_writer, tap_reader) = tap::tap(sample_rate);
     let meters = Arc::default();
     (
         Controller::new(
@@ -135,7 +137,15 @@ pub fn engine_with_files(
             command_tx,
             garbage_rx,
             Arc::clone(&meters),
+            tap_reader,
         ),
-        Processor::new(sample_rate, max_block, command_rx, garbage_tx, meters),
+        Processor::new(
+            sample_rate,
+            max_block,
+            command_rx,
+            garbage_tx,
+            meters,
+            tap_writer,
+        ),
     )
 }

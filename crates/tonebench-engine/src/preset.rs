@@ -7,7 +7,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 1;
+use crate::{MAX_DEPTH, SPLIT};
+
+/// Written format. Version 1 is the same without lanes, tempo and notes.
+const VERSION: u32 = 2;
+const OLDEST_VERSION: u32 = 1;
 
 /// Why a preset could not be read or written.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -19,8 +23,14 @@ pub enum PresetError {
     #[error("cannot write preset: {0}")]
     Write(#[from] toml::ser::Error),
     /// The preset comes from a different format version.
-    #[error("preset version {0} is not supported (expected {VERSION})")]
+    #[error("preset version {0} is not supported (expected {OLDEST_VERSION} to {VERSION})")]
     Version(u32),
+    /// Something other than a split has blocks in lanes.
+    #[error("effect `{0}` cannot have lanes `a` and `b`; only `{split}` can", split = SPLIT.id)]
+    Lanes(String),
+    /// Splits are nested deeper than [`MAX_DEPTH`].
+    #[error("splits are nested more than {MAX_DEPTH} deep")]
+    TooDeep,
     /// The preset file could not be read or written.
     #[error("cannot access {}: {reason}", path.display())]
     Io {
@@ -99,12 +109,32 @@ impl Preset {
 
     /// Reads a preset.
     pub fn from_toml(text: &str) -> Result<Self, PresetError> {
-        let preset: Self = toml::from_str(text)?;
-        if preset.version == VERSION {
-            Ok(preset)
-        } else {
-            Err(PresetError::Version(preset.version))
+        let mut preset: Self = toml::from_str(text)?;
+        if !(OLDEST_VERSION..=VERSION).contains(&preset.version) {
+            return Err(PresetError::Version(preset.version));
         }
+        preset.check()?;
+        preset.version = VERSION;
+        Ok(preset)
+    }
+
+    /// Checks that lanes are where they can be.
+    pub(crate) fn check(&self) -> Result<(), PresetError> {
+        fn check(blocks: &[PresetBlock], depth: usize) -> Result<(), PresetError> {
+            for block in blocks {
+                if block.effect == SPLIT.id {
+                    if depth == MAX_DEPTH {
+                        return Err(PresetError::TooDeep);
+                    }
+                    check(&block.a, depth + 1)?;
+                    check(&block.b, depth + 1)?;
+                } else if !block.a.is_empty() || !block.b.is_empty() {
+                    return Err(PresetError::Lanes(block.effect.clone()));
+                }
+            }
+            Ok(())
+        }
+        check(&self.blocks, 0)
     }
 
     /// Writes a preset.
@@ -117,9 +147,9 @@ impl Preset {
         let access = |error| access_error(path, &error);
         let mut preset = Self::from_toml(&fs::read_to_string(path).map_err(access)?)?;
         let folder = folder_of(path).map_err(access)?;
-        for file in preset.files_mut() {
+        each_file(&mut preset.blocks, &mut |file| {
             file.path = simplify(&folder.join(&file.path));
-        }
+        });
         Ok(preset)
     }
 
@@ -129,11 +159,11 @@ impl Preset {
         let access = |error| access_error(path, &error);
         let folder = folder_of(path).map_err(access)?;
         let mut preset = self.clone();
-        for file in preset.files_mut() {
+        each_file(&mut preset.blocks, &mut |file| {
             if let Some(relative) = relative_to(&file.path, &folder) {
                 file.path = relative;
             }
-        }
+        });
         let text = preset.to_toml()?;
         let mut name = OsString::from(".");
         name.push(path.file_name().unwrap_or_default());
@@ -145,9 +175,15 @@ impl Preset {
             access(error)
         })
     }
+}
 
-    fn files_mut(&mut self) -> impl Iterator<Item = &mut PresetFile> {
-        self.blocks.iter_mut().filter_map(|b| b.file.as_mut())
+fn each_file(blocks: &mut [PresetBlock], change: &mut impl FnMut(&mut PresetFile)) {
+    for block in blocks {
+        if let Some(file) = &mut block.file {
+            change(file);
+        }
+        each_file(&mut block.a, change);
+        each_file(&mut block.b, change);
     }
 }
 
