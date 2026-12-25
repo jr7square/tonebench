@@ -55,6 +55,7 @@ pictures!(
     "keystone",
     "luna",
     "mammoth",
+    "meridian",
     "metropolis",
     "monolith",
     "nam",
