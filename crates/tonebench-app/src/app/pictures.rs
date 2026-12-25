@@ -26,6 +26,7 @@ pictures!(
     "chorus",
     "compressor",
     "delay",
+    "diapason",
     "distortion",
     "emerald",
     "eq",
