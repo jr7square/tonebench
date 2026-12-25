@@ -69,7 +69,7 @@ const fn signs(flip: usize) -> Lanes {
     signs
 }
 
-const PARAMS: [ParamSpec; 6] = [
+const PARAMS: [ParamSpec; 7] = [
     log("decay", "Decay", "s", [0.3, 2.8, 30.0]),
     percent("size", "Size", 100.0, 60.0),
     ParamSpec {
@@ -83,6 +83,8 @@ const PARAMS: [ParamSpec; 6] = [
     },
     log("tone", "Tone", "Hz", [1000.0, 4500.0, 16_000.0]),
     percent("modulation", "Modulation", 100.0, 35.0),
+    // Of the reverb alone: 0 is mono, and above 100 the sides are raised.
+    percent("width", "Width", 150.0, 100.0),
     percent("mix", "Mix", 100.0, 25.0),
 ];
 
@@ -195,6 +197,7 @@ struct Reverb {
     decay: Ramp,
     tone: Ramp,
     depth: Ramp,
+    width: Ramp,
     mix: Mix,
     level: Ramp,
     low_cut: Coefficients,
@@ -230,7 +233,8 @@ impl Reverb {
             decay: Ramp::new(PARAMS[0].default.ln(), control_ticks),
             tone: Ramp::new(PARAMS[3].default.ln(), control_ticks),
             depth: Ramp::new(PARAMS[4].default / 100.0, control_ticks),
-            mix: Mix::new(PARAMS[5].default, ticks),
+            width: Ramp::new(PARAMS[5].default / 100.0, ticks),
+            mix: Mix::new(PARAMS[6].default, ticks),
             level: Ramp::new(1.0, ticks),
             low_cut: Coefficients::high_pass(LOW_CUT_HZ, 0.707, rate),
             high_cut: Coefficients::default(),
@@ -456,7 +460,8 @@ impl Effect for Reverb {
             }
             3 => self.tone.set(value.ln()),
             4 => self.depth.set(value / 100.0),
-            5 => self.mix.set(value),
+            5 => self.width.set(value / 100.0),
+            6 => self.mix.set(value),
             _ => {}
         }
     }
@@ -467,6 +472,7 @@ impl Effect for Reverb {
         self.decay.snap();
         self.tone.snap();
         self.depth.snap();
+        self.width.snap();
         self.mix.snap();
         self.absorb();
         self.level.snap();
@@ -500,8 +506,9 @@ impl Effect for Reverb {
             for ((l, r), (wet_l, wet_r)) in l.iter_mut().zip(r).zip(wet_l.iter().zip(wet_r)) {
                 let (dry, wet) = self.mix.tick();
                 let wet = wet * self.level.tick();
-                *l = dry * *l + wet * wet_l;
-                *r = dry * *r + wet * *wet_r;
+                let wider = 0.5 * (wet_l - *wet_r) * (self.width.tick() - 1.0);
+                *l = dry * *l + wet * (wet_l + wider);
+                *r = dry * *r + wet * (*wet_r - wider);
             }
         }
     }

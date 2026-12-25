@@ -423,3 +423,21 @@ fn reverb_level_is_steady_across_decay() {
         assert!((low..high).contains(&level), "{decay} s: {level} dB");
     }
 }
+
+#[test]
+fn reverb_width_goes_from_mono_to_wider() {
+    let sides = |width: f32| {
+        let [left, right] = Rig::new("reverb", RATE, &[("width", width)]).run(&noise(24_000));
+        let part = |sign: f32| -> Vec<f32> {
+            let pairs = left.iter().zip(&right);
+            pairs.map(|(l, r)| 0.5 * (l + sign * r)).collect()
+        };
+        (rms(&part(1.0)), rms(&part(-1.0)))
+    };
+    let (mid, side) = sides(100.0);
+    assert!((0.7..1.4).contains(&(side / mid)), "{}", side / mid);
+    let (mono_mid, mono_side) = sides(0.0);
+    assert!(mono_side < 1e-6 && (mono_mid / mid - 1.0).abs() < 1e-3);
+    let (wide_mid, wide_side) = sides(150.0);
+    assert!((wide_side / side - 1.5).abs() < 1e-3 && (wide_mid / mid - 1.0).abs() < 1e-3);
+}

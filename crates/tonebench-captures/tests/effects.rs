@@ -185,15 +185,67 @@ fn reset_gives_a_fresh_effect() {
 }
 
 #[test]
-fn captures_are_silent_in_silence_and_mono() {
+fn captures_are_silent_in_silence_and_mono_on_request() {
     for name in MODELS {
         for rate in RATES {
             let mut fx = load_nam(&model(name), rate).unwrap();
             let silence = run(&mut *fx, &(vec![0.0; 4096], vec![0.0; 4096]), 64);
             assert!(silence.0.iter().all(|x| x.abs() < 1e-4), "{name} at {rate}");
+            fx.set_param(index("nam", "stereo"), 0.0);
+            fx.reset();
             let (l, r) = run(&mut *fx, &(noise(4096, 1), noise(4096, 2)), 64);
             assert!(l == r && l.iter().any(|x| x.abs() > 1e-3));
         }
+    }
+}
+
+#[test]
+fn each_side_of_a_stereo_signal_gets_its_own_amp() {
+    for name in MODELS {
+        let play = |left: u32, right: u32| {
+            let mut fx = load_nam(&model(name), 48_000.0).unwrap();
+            run(&mut *fx, &(noise(9600, left), noise(9600, right)), 64)
+        };
+        let (left, right) = play(1, 2);
+        assert!(left == play(1, 1).0 && right == play(2, 2).1, "{name}");
+        assert!(left != right);
+    }
+}
+
+/// The second amp pauses while the sides are the same. Waking it up must not
+/// click, depend on the block size, or leave a trace of what it last heard.
+#[test]
+fn the_second_amp_pauses_and_returns_unnoticed() {
+    const RATE: usize = 48_000;
+    let tone = |hz: f32, n: usize| 0.2 * (TAU * hz * n as f32 / RATE as f32).sin();
+    let left: Vec<f32> = (0..5 * RATE).map(|n| tone(110.0, n)).collect();
+    // Differs during the first and from the fourth second on. The tone in
+    // between stops at a zero crossing.
+    let differs = |n: usize| !(RATE..4 * RATE).contains(&n);
+    let right: Vec<f32> = (0..5 * RATE)
+        .map(|n| tone(110.0, n) + if differs(n) { tone(170.0, n) } else { 0.0 })
+        .collect();
+    let input = (left, right);
+    let step = |x: &[f32]| {
+        x.windows(2)
+            .fold(0.0_f32, |s, w| s.max((w[1] - w[0]).abs()))
+    };
+    for name in ["wavenet", "convnet", "lstm"] {
+        let mut fx = load_nam(&model(name), RATE as f32).unwrap();
+        let (l, r) = run(&mut *fx, &input, 64);
+        let mut fx = load_nam(&model(name), RATE as f32).unwrap();
+        assert!((l.clone(), r.clone()) == run(&mut *fx, &input, 7), "{name}");
+
+        // Paused: exactly the first amp. It was still running before.
+        assert!(l[4 * RATE - 1000..4 * RATE] == r[4 * RATE - 1000..4 * RATE]);
+        // Awake again: what an amp that never paused would play.
+        let mut fx = load_nam(&model(name), RATE as f32).unwrap();
+        let never = run(&mut *fx, &(input.1.clone(), input.1.clone()), 64).0;
+        let last = 5 * RATE - 1000..5 * RATE;
+        let error = r[last.clone()].iter().zip(&never[last]);
+        let error = error.fold(0.0_f32, |e, (a, b)| e.max((a - b).abs()));
+        assert!(error < 1e-3, "{name}: {error}");
+        assert!(step(&r) < 1.2 * step(&never), "{name}");
     }
 }
 

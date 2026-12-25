@@ -29,7 +29,7 @@ const PARAMS: [ParamSpec; 6] = [
     percent("mix", "Mix", 100.0, 25.0),
     log("tone", "Tone", "Hz", [800.0, 4000.0, 12_000.0]),
     percent("modulation", "Modulation", 100.0, 20.0),
-    percent("spread", "Spread", 100.0, 40.0),
+    percent("spread", "Spread", 100.0, 80.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

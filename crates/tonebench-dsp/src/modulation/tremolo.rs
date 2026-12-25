@@ -21,7 +21,7 @@ const PARAMS: [ParamSpec; 5] = [
     linear("depth", "Depth", "%", [0.0, 60.0, 100.0]),
     linear("shape", "Shape", "%", [0.0, 25.0, 100.0]),
     linear("harmonic", "Harmonic", "%", [0.0, 0.0, 100.0]),
-    linear("spread", "Spread", "deg", [0.0, 0.0, 180.0]),
+    linear("spread", "Spread", "deg", [0.0, 90.0, 180.0]),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

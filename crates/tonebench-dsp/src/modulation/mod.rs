@@ -198,7 +198,7 @@ mod tests {
                 .map(|(l, r)| 0.5 * (l - r))
                 .collect();
             let width = rms_db(&side) - rms_db(&mono(&left, &right));
-            if ["tremolo", "wah"].contains(&effect.id) {
+            if effect.id == "wah" {
                 assert_eq!(left, right, "{}", effect.id);
             } else {
                 assert!((-15.0..0.0).contains(&width), "{}: {width} dB", effect.id);

@@ -9,6 +9,7 @@ or voiced by ear yet, nothing has been released, and presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
 - Fourteen effects, NAM captures and cabinet impulse responses
+- Stereo throughout: stereo chorus, echo and reverb stay wide even through an amp
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them

@@ -50,6 +50,14 @@ On the board, lane A is orange and lane B is blue, on the boxes and the cables. 
 row never breaks inside a split: if a split is too wide, each lane wraps between
 its boxes.
 
+## Stereo
+
+The input is one instrument, copied to both sides; everything after it is stereo.
+Modulation, echo and reverb widen a mono signal by default. A NAM capture is mono,
+so it runs twice, once per side, while the sides differ. The second one pauses after
+two seconds of identical sides and warms up unheard before it returns. Its Stereo
+switch averages the sides into one amp instead, which halves the processor time.
+
 ## Tempo and tuner
 
 Presets store a tempo and the note length of every control that follows it. A
