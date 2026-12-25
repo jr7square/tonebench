@@ -14,6 +14,8 @@ pub(super) const PLANE: f32 = 32.0;
 
 /// Longest cable plug, including its strain relief.
 const PLUG: f32 = 17.0;
+/// Shortest plug, unless the cable itself is shorter still.
+const SHORT_PLUG: f32 = 7.5;
 /// How far from a jack a cable's end may be and still be drawn plugged into it.
 pub(super) const JACK_REACH: f32 = 14.0;
 /// Radius of a jack's washer.
@@ -427,7 +429,9 @@ impl DrawList {
             return;
         }
 
-        let plug = PLUG.min(length * 0.24);
+        // Patch leads between neighbours have short plugs, to leave room to bend.
+        let apart = first.truncate().distance(last.truncate());
+        let plug = PLUG.min(length * 0.24).min((apart * 0.29).max(SHORT_PLUG));
         let barrel = plug * 0.62;
         self.stations.clear();
         self.stations
