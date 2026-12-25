@@ -12,6 +12,7 @@ mod honeycomb;
 mod keystone;
 mod mammoth;
 mod monolith;
+mod moonrise;
 mod orrery;
 mod parts;
 #[cfg(test)]
@@ -35,6 +36,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
+    moonrise::DESCRIPTOR,
     regatta::DESCRIPTOR,
 ];
 

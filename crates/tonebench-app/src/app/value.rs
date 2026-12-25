@@ -3,12 +3,7 @@
 use tonebench_dsp::ParamSpec;
 
 use super::notes::{Note, can_follow};
-
-/// Whether a parameter is either off or on.
-#[must_use]
-pub fn is_switch(spec: &ParamSpec) -> bool {
-    matches!(spec.id, "invert_b" | "normalize")
-}
+pub use crate::gear::is_switch;
 
 fn is_pan(spec: &ParamSpec) -> bool {
     matches!(spec.id, "pan_a" | "pan_b")

@@ -38,6 +38,7 @@ pictures!(
     "keystone",
     "mammoth",
     "monolith",
+    "moonrise",
     "nam",
     "orrery",
     "overdrive",
