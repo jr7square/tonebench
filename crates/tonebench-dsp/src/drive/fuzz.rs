@@ -25,7 +25,7 @@ static PARAMS: [ParamSpec; 5] = [
     knob("fuzz", "Fuzz", 6.5),
     knob("bias", "Bias", 3.0),
     knob("body", "Body", 6.0),
-    knob("tone", "Tone", 4.5),
+    knob("tone", "Tone", 5.5),
     LEVEL,
 ];
 
@@ -33,7 +33,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "fuzz",
     name: "Fuzz",
     kind: Kind::Fuzz,
-    about: "Thick, woolly fuzz whose bias goes from smooth to sputtering.",
+    about: "Thick fuzz that keeps notes clear. Bias goes from smooth to sputtering.",
     inspired_by: None,
     params: &PARAMS,
     create: |rate| {
@@ -46,8 +46,9 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 const SERIES_RESISTOR: f64 = 10e3;
 /// Input range of the first stage, in volts.
 const RAIL: f64 = 3.5;
-/// Rounds the first stage's edges before the transistor.
-const BETWEEN_HZ: f64 = 1800.0;
+/// Rounds the first stage's edges before the transistor, but leaves the upper mids
+/// that let notes be told apart.
+const BETWEEN_HZ: f64 = 2800.0;
 /// Rounds off the pickup's top end before the gain.
 const INPUT_LOW_PASS_HZ: f32 = 3500.0;
 const TONE_LOW_HZ: f32 = 500.0;
@@ -64,8 +65,9 @@ const MAKEUP: [f32; 6] = [11.9, 4.6, 0.4, -1.4, -2.0, -2.3];
 /// The same over the bias knob, held back at the end where only loud notes
 /// get through.
 const BIAS_MAKEUP: [f32; 6] = [-0.8, -0.5, 0.7, 2.7, 5.5, 8.0];
-/// The same over the tone knob.
-const TONE_MAKEUP: [f32; 5] = [-5.4, -2.7, 0.8, 5.2, 5.4];
+/// The same over the tone knob, for playing all over the neck. A low chord on its
+/// own loses level towards the bright end, and high notes gain some.
+const TONE_MAKEUP: [f32; 5] = [-6.1, -3.5, -0.4, 1.8, 0.2];
 
 struct Fuzz {
     rate: f32,

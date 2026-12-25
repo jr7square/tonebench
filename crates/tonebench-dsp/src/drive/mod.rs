@@ -61,9 +61,10 @@ fn calibration<const N: usize>(points: &[f32; N], knob: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use crate::measure::{
-        alias_level, chord, db, effect, loudness, pluck, roughness_while_moving, run, sine,
+        alias_level, boost, chord, db, effect, loudness, pluck, roughness_while_moving, run, sine,
         tone_level,
     };
+    use crate::{Coefficients, Svf};
 
     /// Each effect with its drive control.
     const DRIVES: [(&str, &str); 3] = [
@@ -139,6 +140,43 @@ mod tests {
             db(end.fold(0.0_f32, |m, x| m.max(x.abs())))
         };
         assert!(tail(10.0) < tail(3.0) - 30.0);
+    }
+
+    /// The upper mids, where the ear tells notes apart, against the body of the sound,
+    /// for notes in the middle of the neck.
+    #[test]
+    fn fuzz_is_thick_but_clear() {
+        let notes: Vec<f32> = [196.0, 293.7, 392.0]
+            .into_iter()
+            .flat_map(|hz| pluck(hz, 0.13, 0.6, RATE, 24_000))
+            .collect();
+        let output = run(&mut *effect("fuzz", RATE, &[]), &notes);
+        let band = |low: f32, high: f32| {
+            let cuts = [
+                Coefficients::high_pass(low, 0.707, RATE),
+                Coefficients::low_pass(high, 0.707, RATE),
+            ];
+            let mut states = [Svf::default(); 2];
+            let power: f32 = output
+                .iter()
+                .map(|x| {
+                    let x = states[0].tick(&cuts[0], *x);
+                    states[1].tick(&cuts[1], x).powi(2)
+                })
+                .sum();
+            10.0 * power.log10()
+        };
+        let clarity = band(1200.0, 5000.0) - band(150.0, 600.0);
+        assert!((-14.0..-9.0).contains(&clarity), "{clarity} dB");
+    }
+
+    #[test]
+    fn fuzz_tone_changes_the_colour_more_than_the_level() {
+        let default = boost("fuzz", &[]);
+        for tone in [0.0, 2.5, 5.0, 7.5, 10.0] {
+            let change = boost("fuzz", &[("tone", tone)]) - default;
+            assert!(change.abs() < 1.5, "at {tone}: {change} dB");
+        }
     }
 
     #[test]
