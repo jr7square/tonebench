@@ -1,9 +1,10 @@
-//! One pedal: its animated state and which part of it the pointer is over.
+//! One box: its animated state and which part of it the pointer is over.
 
 use glam::{Vec2, Vec3};
-use tonebench_engine::BlockId;
+use tonebench_engine::{BlockId, Side};
 
 use super::BlockView;
+use super::line::Key;
 use super::spring::{Clock, Spring, Tuning};
 use crate::scene::{Controls, Face, Item, PartKind, Pose};
 
@@ -47,11 +48,19 @@ const ENTRY_LIFT: f32 = 14.0;
 
 pub(super) struct Pedal {
     pub view: BlockView,
+    /// Whether it is the box that joins the lanes of a split. Then `view.face`
+    /// is the design of that box.
+    pub merge: bool,
     /// Its target is the pedal's place in the layout.
     pub center: Spring<Vec2>,
-    pub row_half: f32,
-    /// Input and output sockets relative to the centre.
-    jacks: [Vec2; 2],
+    /// Position relative to what is being carried, if it is part of that.
+    pub carried: Option<Spring<Vec2>>,
+    /// Distance from its place down to the end of its row.
+    pub below: f32,
+    /// Height of the lanes relative to the centre, at the boxes of a split.
+    pub lanes: [f32; 2],
+    /// Input and output sockets relative to the centre, for lane A and lane B.
+    jacks: [[Vec2; 2]; 2],
     pub lift: Spring<f32>,
     pub tilt: Spring<Vec2>,
     opacity: Spring<f32>,
@@ -68,16 +77,21 @@ pub(super) struct Pedal {
 }
 
 impl Pedal {
-    pub fn new(view: &BlockView) -> Self {
+    pub fn new(view: &BlockView, merge: bool) -> Self {
+        let face = face_of(view, merge);
         let mut pedal = Self {
             view: BlockView {
                 knobs: Vec::new(),
                 defaults: Vec::new(),
+                face,
                 ..*view
             },
+            merge,
             center: Spring::default(),
-            row_half: 0.0,
-            jacks: [false, true].map(|output| find_jack(view.face, output)),
+            carried: None,
+            below: 0.0,
+            lanes: [0.0; 2],
+            jacks: [false, true].map(|output| find_jacks(face, output)),
             lift: Spring::at(ENTRY_LIFT),
             tilt: Spring::default(),
             opacity: Spring::default(),
@@ -94,13 +108,21 @@ impl Pedal {
         pedal
     }
 
+    /// The box this is.
+    pub fn key(&self) -> Key {
+        Key {
+            id: self.view.id,
+            merge: self.merge,
+        }
+    }
+
     /// A pedal that is not in the chain, with its knobs in the middle.
-    pub fn sample(face: &'static Face) -> Self {
+    pub fn sample(face: &'static Face, merge: bool) -> Self {
         let params = face.parts.iter().map(|part| match part.kind {
             PartKind::Knob { param, .. } => param + 1,
             _ => 0,
         });
-        let mut pedal = Self::new(&BlockView {
+        let view = BlockView {
             id: BlockId::default(),
             face,
             knobs: vec![0.5; params.max().unwrap_or(0)],
@@ -108,7 +130,8 @@ impl Pedal {
             bypassed: false,
             lane: tonebench_engine::Lane::Main,
             merge: None,
-        });
+        };
+        let mut pedal = Self::new(&view, merge);
         pedal.placed = true;
         pedal
     }
@@ -117,8 +140,19 @@ impl Pedal {
     pub fn appear_in_place(&mut self) {
         if !self.placed {
             self.center.snap();
+            if let Some(offset) = &mut self.carried {
+                offset.snap();
+            }
             self.placed = true;
         }
+    }
+
+    /// Lifts it to be carried by something at `origin`.
+    pub fn pick_up(&mut self, origin: Vec2, lift: f32, raised: u32) {
+        self.lift.target = lift;
+        self.raised = raised;
+        self.center.velocity = Vec2::ZERO;
+        self.carried = Some(Spring::at(self.center.value - origin));
     }
 
     /// Lets it fall into its place.
@@ -126,6 +160,9 @@ impl Pedal {
         self.lift.target = 0.0;
         self.tilt.target = Vec2::ZERO;
         self.center.velocity += velocity;
+        if let Some(offset) = self.carried.take() {
+            self.center.velocity += offset.velocity;
+        }
     }
 
     /// Fades in, or back in.
@@ -137,6 +174,7 @@ impl Pedal {
     /// Lets go of everything and fades out.
     pub fn leave(&mut self) {
         self.center = Spring::at(self.center.value);
+        self.carried = None;
         self.lift.target = ENTRY_LIFT;
         self.tilt.target = Vec2::ZERO;
         self.opacity.target = 0.0;
@@ -149,10 +187,12 @@ impl Pedal {
 
     /// Takes over the engine's state, except for the `held` parameter.
     pub fn update(&mut self, view: &BlockView, held: Option<usize>) {
-        if !std::ptr::eq(self.view.face, view.face) {
-            self.view.face = view.face;
-            self.jacks = [false, true].map(|output| find_jack(view.face, output));
+        let face = face_of(view, self.merge);
+        if !std::ptr::eq(self.view.face, face) {
+            self.view.face = face;
+            self.jacks = [false, true].map(|output| find_jacks(face, output));
         }
+        self.view.lane = view.lane;
         self.view.defaults.clone_from(&view.defaults);
         self.set_bypassed(view.bypassed);
         self.view.knobs.resize(view.knobs.len(), 0.0);
@@ -175,9 +215,13 @@ impl Pedal {
     }
 
     /// Returns whether anything still moves. Position belongs to the pointer
-    /// while the pedal is `held`.
-    pub fn step(&mut self, clock: Clock, held: bool) -> bool {
-        let mut moving = !held && clock.advance(&mut self.center, &SLIDE);
+    /// while the pedal is carried.
+    pub fn step(&mut self, clock: Clock) -> bool {
+        let held = self.carried.is_some();
+        let mut moving = match &mut self.carried {
+            Some(offset) => clock.advance(offset, &SLIDE),
+            None => clock.advance(&mut self.center, &SLIDE),
+        };
         moving |= clock.advance(&mut self.lift, &LIFT);
         if self.lift.value < 0.0 {
             // It hit the board, and bounces.
@@ -214,9 +258,18 @@ impl Pedal {
         }
     }
 
-    /// Position and height of a cable socket.
-    pub fn jack(&self, output: bool) -> Vec3 {
-        let offset = self.jacks[usize::from(output)];
+    /// Whether a box of a split belongs level with the row of `other`, as far as
+    /// a lane is concerned.
+    pub fn is_level(&self, side: Side, other: &Self) -> bool {
+        let lane = self.center.target.y + self.lanes[usize::from(side == Side::B)];
+        (lane - other.center.target.y).abs() < 1.0
+    }
+
+    /// Position and height of a cable socket. Where a box has one for each lane,
+    /// it is that of lane A unless `side` says otherwise.
+    pub fn jack(&self, output: bool, side: Option<Side>) -> Vec3 {
+        let lane = usize::from(side == Some(Side::B));
+        let offset = self.jacks[usize::from(output)][lane];
         let tilt = self.tilt.value;
         let raise = -offset.x * tilt.x.tan() - offset.y * tilt.y.tan();
         (self.center.value + offset).extend(self.view.face.height / 2.0 + self.lift.value + raise)
@@ -277,12 +330,23 @@ pub(super) fn sane_travel(travel: f32) -> f32 {
     }
 }
 
-fn find_jack(face: &Face, output: bool) -> Vec2 {
-    let edge = if output { 0.5 } else { -0.5 };
-    face.parts
-        .iter()
-        .find(|part| matches!(part.kind, PartKind::Jack { output: o } if o == output))
-        .map_or(Vec2::new(face.size.x * edge, 0.0), |part| part.center)
+/// The design of one of a block's boxes.
+pub(super) fn face_of(view: &BlockView, merge: bool) -> &'static Face {
+    view.merge.filter(|_| merge).unwrap_or(view.face)
+}
+
+/// The upper and the lower socket on one side, which may be the same.
+fn find_jacks(face: &Face, output: bool) -> [Vec2; 2] {
+    let is_wanted = |kind: &PartKind| matches!(kind, PartKind::Jack { output: o } if *o == output);
+    let jacks = || {
+        let parts = face.parts.iter().filter(|part| is_wanted(&part.kind));
+        parts.map(|part| part.center)
+    };
+    let edge = Vec2::new(face.size.x * if output { 0.5 } else { -0.5 }, 0.0);
+    [
+        jacks().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(edge),
+        jacks().max_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or(edge),
+    ]
 }
 
 /// Whether a point relative to the centre is within the rounded outline.

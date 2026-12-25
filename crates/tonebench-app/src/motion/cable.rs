@@ -4,10 +4,10 @@
 //! runs through the space between rows when the chain wraps. The rope is pulled
 //! towards it, so a swinging cable always ends up somewhere sensible.
 
-use glam::{FloatExt, Vec2, Vec3};
-use tonebench_engine::BlockId;
+use glam::{FloatExt, Vec2, Vec3, Vec4};
+use tonebench_engine::{BlockId, Side};
 
-use super::layout::GAP;
+use super::layout::{FORK, GAP};
 use super::spring::{Clock, Spring, Tuning};
 use crate::scene;
 
@@ -23,16 +23,18 @@ const PULL: f32 = 170.0;
 const DRAG: f32 = 7.0;
 /// How fast surplus length is taken up, per second.
 const REEL: f32 = 20.0;
-/// Most passes per step that shorten overstretched segments.
+/// Passes per step that shorten overstretched segments.
 const TIGHTENING_PASSES: usize = 2;
 /// Length of cable held straight by the plug.
-const PLUG: f32 = 12.0;
+const PLUG: f32 = 22.0;
 /// Size of bends in the route where it has to go round something.
 const BEND: f32 = 26.0;
 /// Resistance to bending away from the shape of the route.
 const STIFFNESS: f32 = 0.45;
 /// How far a cable droops between neighbours.
 const DROOP: f32 = 16.0;
+/// How far the sides of the droop are pushed apart.
+const BULGE: f32 = 14.0;
 /// Offset from the route too small to see.
 const REST: f32 = 0.05;
 /// Steps without movement after which rounding must have stopped a very long
@@ -49,6 +51,26 @@ const COLORS: [Vec3; 3] = [
     Vec3::new(0.02, 0.05, 0.11),
 ];
 
+/// What a cable is plugged into. As a source, a block with a side is where that
+/// lane of a split begins; as a target, where it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Socket {
+    pub id: BlockId,
+    pub side: Option<Side>,
+}
+
+/// How a cable leads to or from a lane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Fan {
+    /// From where the lanes begin to gear in one. If the lane wraps, there may be
+    /// other rows in the way until right next to the box.
+    Out { wraps: bool },
+    /// From gear in a lane to where the lanes end.
+    In { wraps: bool },
+    /// Along an empty lane at this height on the board.
+    Through(f32),
+}
+
 /// Where a cable has to go.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ends {
@@ -58,14 +80,33 @@ pub(super) struct Ends {
     pub channel: f32,
     /// Nothing is in the way, however far apart the ends are.
     pub clear: bool,
+    /// How it leads to or from a lane of a split.
+    pub fan: Option<Fan>,
+    /// How far gear holds the whole cable above the board.
+    pub lift: f32,
+    /// Whether both ends are part of the same thing being carried.
+    pub carried: bool,
+}
+
+impl Ends {
+    /// What the shape of the route depends on, wherever it is.
+    fn shape(&self) -> Vec4 {
+        let level = match self.fan {
+            Some(Fan::Through(level)) => level - self.from.y,
+            _ => 0.0,
+        };
+        let across = self.to - self.from;
+        Vec4::new(across.x, across.y, self.channel - self.from.y, level)
+    }
 }
 
 pub(super) struct Cable {
-    /// The block whose output it is plugged into, or the guitar.
-    pub source: Option<BlockId>,
-    /// The block whose input it is plugged into, or the amplifier. A cable
-    /// back to its own source is coiled up.
-    pub target: Option<BlockId>,
+    /// The output it is plugged into, or the guitar.
+    pub source: Option<Socket>,
+    /// The input it is plugged into, or the amplifier.
+    pub target: Option<Socket>,
+    /// Whether it is coiled up at its source instead of plugged in.
+    pub coiled: bool,
     /// Offset of the target plug while it moves to another socket.
     flight: Spring<Vec2>,
     color: Vec3,
@@ -75,6 +116,8 @@ pub(super) struct Cable {
     route_length: f32,
     length: f32,
     ends: Ends,
+    /// Shape of the ends that the route was planned for.
+    shape: Vec4,
     /// Time not yet simulated.
     pending: f32,
     awake: bool,
@@ -84,23 +127,28 @@ pub(super) struct Cable {
 
 impl Cable {
     /// A cable coiled up at its source.
-    pub fn new(source: Option<BlockId>, from: Vec3, color: usize) -> Self {
+    pub fn new(source: Option<Socket>, from: Vec3, color: usize) -> Self {
         let points = [from.truncate(); POINTS];
         Self {
             source,
             target: source,
+            coiled: true,
             flight: Spring::default(),
             color: COLORS[color % COLORS.len()],
             points,
             previous: points,
             route: points,
             route_length: 0.0,
+            shape: Vec4::ZERO,
             length: 0.0,
             ends: Ends {
                 from,
                 to: from,
                 channel: from.y,
                 clear: true,
+                fan: None,
+                lift: 0.0,
+                carried: false,
             },
             pending: 0.0,
             awake: false,
@@ -108,10 +156,37 @@ impl Cable {
         }
     }
 
+    /// Whether it comes from this block.
+    pub fn is_of(&self, id: BlockId) -> bool {
+        self.source.is_some_and(|source| source.id == id)
+    }
+
+    /// Follows a block whose identifier changed.
+    pub fn rename(&mut self, old: BlockId, new: BlockId) {
+        for socket in [&mut self.source, &mut self.target].into_iter().flatten() {
+            if socket.id == old {
+                socket.id = new;
+            }
+        }
+    }
+
+    /// Lies at rest between `ends`.
+    pub fn lay(&mut self, ends: Ends) {
+        self.plan(ends);
+        self.settle();
+    }
+
     /// Moves the plug from where it is to the socket at `to`.
-    pub fn plug_into(&mut self, target: Option<BlockId>, to: Vec3) {
+    pub fn plug_into(&mut self, target: Option<Socket>, to: Vec3) {
         self.target = target;
+        self.coiled = false;
         self.flight.value = self.ends.to.truncate() - to.truncate();
+    }
+
+    /// Pulls the plug back to the source, at `from`.
+    pub fn coil_up(&mut self, from: Vec3) {
+        self.plug_into(self.source, from);
+        self.coiled = true;
     }
 
     /// Applies the plug's flight, which arcs over the board.
@@ -126,9 +201,14 @@ impl Cable {
         let flying = clock.advance(&mut self.flight, &FLIGHT);
         let ends = self.fly(ends);
         if ends != self.ends {
-            self.ends = ends;
-            self.route_length = trace(&ends, &mut self.route);
-            self.awake = true;
+            let apart = (ends.shape() - self.shape).abs().max_element();
+            if ends.carried && self.ends.carried && apart < REST {
+                self.move_by((ends.from - self.ends.from).truncate());
+                self.ends = ends;
+            } else {
+                self.plan(ends);
+                self.awake = true;
+            }
         }
         if !self.awake {
             return flying;
@@ -161,56 +241,75 @@ impl Cable {
         flying || self.awake
     }
 
+    fn plan(&mut self, ends: Ends) {
+        self.ends = ends;
+        self.shape = ends.shape();
+        self.route_length = trace(&ends, &mut self.route);
+    }
+
+    /// Goes along with the gear at both ends, which is one group.
+    fn move_by(&mut self, distance: Vec2) {
+        let all = [&mut self.points, &mut self.previous, &mut self.route];
+        for point in all.into_iter().flatten() {
+            *point += distance;
+        }
+    }
+
     fn simulate(&mut self, from: Vec2, to: Vec2) {
         let surplus = (self.length - self.route_length).max(0.0);
         self.length = self.route_length + surplus * (1.0 - REEL * STEP);
         let segment = self.length / (POINTS - 1) as f32;
         let damping = 1.0 - DRAG * STEP;
-        for (i, point) in self.points.iter_mut().enumerate() {
-            let route = self.route[i];
-            let velocity = (*point - self.previous[i]) * damping;
-            self.previous[i] = *point;
-            *point += velocity + (route - *point) * (PULL * STEP * STEP);
-            let to_plug = i.min(POINTS - 1 - i) as f32 * segment;
-            if to_plug < PLUG {
-                let held = 1.0 - to_plug / PLUG;
-                *point = point.lerp(route, held * held);
+        let points = self.points.iter_mut().zip(&mut self.previous);
+        for ((point, previous), route) in points.zip(&self.route) {
+            let velocity = (*point - *previous) * damping;
+            *previous = *point;
+            *point += velocity + (*route - *point) * (PULL * STEP * STEP);
+        }
+        for i in 0..POINTS / 2 {
+            let to_plug = i as f32 * segment;
+            if to_plug >= PLUG {
+                break;
+            }
+            let held = (1.0 - to_plug / PLUG) * (1.0 - to_plug / PLUG);
+            for i in [i, POINTS - 1 - i] {
+                self.points[i] = self.points[i].lerp(self.route[i], held);
             }
         }
         self.points[0] = from;
         self.points[POINTS - 1] = to;
         // Evening out the offsets from the route avoids kinks, and leaves the
         // bends of the route itself alone.
-        let mut before = from - self.route[0];
-        let mut offset = self.points[1] - self.route[1];
-        for i in 1..POINTS - 1 {
-            let after = self.points[i + 1] - self.route[i + 1];
-            self.points[i] += ((before + after) * 0.5 - offset) * STIFFNESS;
-            (before, offset) = (offset, after);
+        let mut offsets = self.points;
+        for (offset, route) in offsets.iter_mut().zip(&self.route) {
+            *offset -= *route;
+        }
+        for (point, near) in self.points[1..].iter_mut().zip(offsets.windows(3)) {
+            *point += ((near[0] + near[2]) * 0.5 - near[1]) * STIFFNESS;
         }
         for _ in 0..TIGHTENING_PASSES {
-            let mut stretched = false;
-            for i in 1..POINTS {
-                let along = self.points[i] - self.points[i - 1];
-                if along.length_squared() <= segment * segment {
-                    continue;
-                }
-                stretched = true;
-                let distance = along.length();
-                let excess = along * ((distance - segment) / distance);
-                match i {
-                    1 => self.points[i] -= excess,
-                    _ if i == POINTS - 1 => self.points[i - 1] += excess,
-                    _ => {
-                        self.points[i - 1] += excess * 0.5;
-                        self.points[i] -= excess * 0.5;
-                    }
-                }
-            }
-            if !stretched {
-                break;
+            self.tighten(segment);
+        }
+    }
+
+    /// Shortens overstretched segments, leaving the plugs where they are.
+    fn tighten(&mut self, segment: f32) {
+        // How much of a segment is too long. Not branching lets the compiler
+        // work on several segments at once.
+        let excess = |a: Vec2, b: Vec2| {
+            let along = b - a;
+            along * (1.0 - segment / along.length()).max(0.0)
+        };
+        // Neighbours share a point, so every other segment goes first.
+        for first in [1, 2] {
+            for [a, b] in self.points[first..POINTS - 1].as_chunks_mut().0 {
+                let half = excess(*a, *b) * 0.5;
+                *a += half;
+                *b -= half;
             }
         }
+        self.points[1] -= excess(self.points[0], self.points[1]);
+        self.points[POINTS - 2] += excess(self.points[POINTS - 2], self.points[POINTS - 1]);
     }
 
     fn settle(&mut self) {
@@ -227,6 +326,7 @@ impl Cable {
         let ends = self.fly(ends);
         let blend = self.pending / STEP;
         let segment = self.length / (POINTS - 1) as f32;
+        let low = RADIUS + ends.lift.max(0.0);
         out.radius = RADIUS;
         out.color = self.color;
         out.points.clear();
@@ -234,12 +334,12 @@ impl Cable {
             // The cable drops to the board within a few centimetres of a plug.
             let hang = |end: f32, points: usize| {
                 let distance = points as f32 * segment / 18.0;
-                (end - RADIUS) * (-distance * distance).exp()
+                (end - low) * (-distance * distance).exp()
             };
             let height = hang(ends.from.z, i).max(hang(ends.to.z, POINTS - 1 - i));
             self.previous[i]
                 .lerp(self.points[i], blend)
-                .extend(RADIUS + height)
+                .extend(low + height)
         }));
         out.points[0] = ends.from;
         out.points[POINTS - 1] = ends.to;
@@ -257,49 +357,22 @@ fn ramp(x: f32, from: f32, to: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Points of a planned path before they are evenly spaced.
+const BEND_POINTS: usize = 8;
+type Path = [Vec2; 4 * BEND_POINTS + 2];
+
 /// Plans the resting shape as evenly spaced points and returns its length.
 fn trace(ends: &Ends, route: &mut [Vec2; POINTS]) -> f32 {
-    const BEND_POINTS: usize = 8;
     let (a, b) = (ends.from.truncate(), ends.to.truncate());
-    let across = b.x - a.x;
-    let detour = if ends.clear {
-        0.0
-    } else {
-        (1.0 - ramp(across, -10.0, 8.0)).max(ramp(across, GAP * 2.0, GAP * 3.5))
-    };
-    // Shrinks the detours of a cable that is being coiled up.
-    let spread = (a.distance(b) / GAP).min(1.0);
-    let stub = (across / 4.0).max(0.0).lerp(PLUG, detour) * spread;
-    // A free cable slopes; one that goes round something drops straight.
-    let inner = (across * 0.36).max(0.0).lerp(PLUG, detour) * spread;
-    let bend = BEND + (1.0 - detour) * GAP * 10.0;
-    let lower = a.y.max(b.y);
-    let y = lower + (DROOP.lerp(ends.channel - lower, detour)) * spread;
-    let corners = [
-        a,
-        a + Vec2::new(stub, 0.0),
-        Vec2::new(a.x + inner, y),
-        Vec2::new(b.x - inner, y),
-        b - Vec2::new(stub, 0.0),
-        b,
-    ];
-
-    let mut path = [a; 4 * BEND_POINTS + 2];
-    let mut used = 1;
-    for (index, corner) in corners.windows(3).enumerate() {
-        let (into, out) = (corner[0] - corner[1], corner[2] - corner[1]);
-        // Bends share the stretch between them, but not the ones at the plugs.
-        let into_share = if index == 0 { 1.0 } else { 0.5 };
-        let out_share = if index == 3 { 1.0 } else { 0.5 };
-        let start = corner[1] + into.clamp_length_max(bend.min(into.length() * into_share));
-        let end = corner[1] + out.clamp_length_max(bend.min(out.length() * out_share));
-        for i in 0..BEND_POINTS {
-            let t = i as f32 / (BEND_POINTS - 1) as f32;
-            path[used] = start.lerp(corner[1], t).lerp(corner[1].lerp(end, t), t);
-            used += 1;
+    let path = match ends.fan {
+        Some(fan) => {
+            // Too close to fan out, it takes whatever way there is.
+            let fans = ramp(b.x - a.x, 0.0, FORK / 2.0);
+            blend(fans, || around(a, b, ends), || spread(a, b, fan))
         }
-    }
-    path[used] = b;
+        None if ends.clear => around(a, b, ends),
+        None => blend(detour(a, b, ends), || droop(a, b), || around(a, b, ends)),
+    };
 
     let length: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum();
     let (mut from, mut passed) = (0, 0.0);
@@ -323,6 +396,135 @@ fn trace(ends: &Ends, route: &mut [Vec2; POINTS]) -> f32 {
     length
 }
 
+/// Goes from one path to the other as `t` goes from zero to one.
+fn blend(t: f32, from: impl Fn() -> Path, to: impl Fn() -> Path) -> Path {
+    if t <= 0.0 {
+        return from();
+    }
+    let mut path = to();
+    if t < 1.0 {
+        for (point, from) in path.iter_mut().zip(from()) {
+            *point = from.lerp(*point, t);
+        }
+    }
+    path
+}
+
+/// How much a cable has to go round something, from zero to one.
+fn detour(a: Vec2, b: Vec2, ends: &Ends) -> f32 {
+    if ends.clear {
+        return 0.0;
+    }
+    let across = b.x - a.x;
+    (1.0 - ramp(across, -10.0, 8.0)).max(ramp(across, GAP * 2.0, GAP * 3.5))
+}
+
+/// Lets a short lead hang in a round loop. Its sides stand well apart, because
+/// the plugs are drawn straight and take up most of the gap.
+fn droop(a: Vec2, b: Vec2) -> Path {
+    let slack = ((b.x - a.x) / GAP).clamp(0.0, 1.0);
+    std::array::from_fn(|i| {
+        let t = i as f32 / (4 * BEND_POINTS + 1) as f32;
+        let (u, sin) = (2.0 * t - 1.0, (t * std::f32::consts::TAU).sin());
+        let arch = 1.0 - u * u;
+        let loose = Vec2::new(-BULGE * sin, DROOP * arch * arch.sqrt());
+        let point = a.lerp(b, t) + loose * slack;
+        Vec2::new(point.x.clamp(a.x.min(b.x), a.x.max(b.x)), point.y)
+    })
+}
+
+/// Leads a cable between a split and its lane: it changes height next to the box,
+/// where nothing is in the way, and runs level along the lane.
+fn spread(a: Vec2, b: Vec2, fan: Fan) -> Path {
+    const LAST: usize = 4 * BEND_POINTS + 1;
+    let across = (b.x - a.x).max(0.0);
+    match fan {
+        Fan::Out { wraps } => {
+            let to = Vec2::new(if wraps { across.min(FORK) } else { b.x - a.x }, b.y - a.y);
+            let bend = bend(to, ramp(to.x, FORK, FORK * 2.0));
+            std::array::from_fn(|i| match i {
+                LAST => b,
+                _ => a + bend(i as f32 / (LAST - 1) as f32),
+            })
+        }
+        Fan::In { wraps } => {
+            let mut path = spread(-b, -a, Fan::Out { wraps });
+            path.reverse();
+            path.map(|point| -point)
+        }
+        Fan::Through(level) => {
+            let half = Vec2::new(a.x + across / 2.0, level);
+            let (out, back) = (bend(half - a, 1.0), bend(half - b, 1.0));
+            std::array::from_fn(|i| {
+                let t = 2.0 * i as f32 / LAST as f32;
+                if t < 1.0 {
+                    a + out(t)
+                } else {
+                    b + back(2.0 - t)
+                }
+            })
+        }
+    }
+}
+
+/// A curve from a plug to somewhere at another height, level at both ends. It
+/// gets there early if there is room. The more `free` the far end is of another
+/// plug, the less slack it needs.
+fn bend(to: Vec2, free: f32) -> impl Fn(f32) -> Vec2 {
+    let across = to.x.signum() * to.x.abs().min(FORK * 1.5);
+    let (near, far) = (1.3.lerp(1.0, free), 1.3.lerp(0.6, free));
+    move |t| {
+        // A cubic Bézier curve.
+        let rest = 1.0 - t;
+        let (first, second, end) = (3.0 * rest * rest * t, 3.0 * rest * t * t, t * t * t);
+        Vec2::new(
+            across * (first * near + second * (1.0 - far) + end),
+            to.y * (second + end),
+        )
+    }
+}
+
+/// Leads a cable past other gear: a droop between neighbours, or a detour
+/// through the channel.
+fn around(a: Vec2, b: Vec2, ends: &Ends) -> Path {
+    let across = b.x - a.x;
+    let detour = detour(a, b, ends);
+    // Shrinks the detours of a cable that is being coiled up.
+    let spread = (a.distance(b) / GAP).min(1.0);
+    let stub = (across / 4.0).max(0.0).lerp(PLUG, detour) * spread;
+    // A free cable slopes; one that goes round something drops straight.
+    let inner = (across * 0.36).max(0.0).lerp(PLUG, detour) * spread;
+    let bend = BEND + (1.0 - detour) * GAP * 10.0;
+    let lower = a.y.max(b.y);
+    let y = lower + (DROOP.lerp(ends.channel - lower, detour)) * spread;
+    let corners = [
+        a,
+        a + Vec2::new(stub, 0.0),
+        Vec2::new(a.x + inner, y),
+        Vec2::new(b.x - inner, y),
+        b - Vec2::new(stub, 0.0),
+        b,
+    ];
+
+    let mut path: Path = [a; 4 * BEND_POINTS + 2];
+    let mut used = 1;
+    for (index, corner) in corners.windows(3).enumerate() {
+        let (into, out) = (corner[0] - corner[1], corner[2] - corner[1]);
+        // Bends share the stretch between them, but not the ones at the plugs.
+        let into_share = if index == 0 { 1.0 } else { 0.5 };
+        let out_share = if index == 3 { 1.0 } else { 0.5 };
+        let start = corner[1] + into.clamp_length_max(bend.min(into.length() * into_share));
+        let end = corner[1] + out.clamp_length_max(bend.min(out.length() * out_share));
+        for i in 0..BEND_POINTS {
+            let t = i as f32 / (BEND_POINTS - 1) as f32;
+            path[used] = start.lerp(corner[1], t).lerp(corner[1].lerp(end, t), t);
+            used += 1;
+        }
+    }
+    path[used] = b;
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,6 +535,9 @@ mod tests {
             to: to.extend(16.0),
             channel,
             clear: false,
+            fan: None,
+            lift: 0.0,
+            carried: false,
         }
     }
 

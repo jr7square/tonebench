@@ -7,18 +7,24 @@
 //! next [`Board::sync`] corrects anything the engine refused.
 
 mod cable;
+mod drag;
 mod layout;
+mod line;
 mod pedal;
 mod spring;
 #[cfg(test)]
 mod tests;
 
-use glam::Vec2;
-use tonebench_engine::{BlockId, Lane, Place};
+use std::ops::Range;
 
-use self::cable::{Cable, Ends};
-use self::layout::{MARGIN, ROW_GAP, Slot, arrange};
-use self::pedal::{Pedal, sane_travel};
+use glam::Vec2;
+use tonebench_engine::{BlockId, Lane, Place, Side};
+
+use self::cable::{Cable, Ends, Fan, Socket};
+use self::drag::{EmptyLane, Guest};
+use self::layout::{ROW_GAP, Slot};
+use self::line::{Key, Kind, Token, line_up};
+use self::pedal::{Pedal, face_of, sane_travel};
 use self::spring::{Clock, Spring, Tuning};
 use crate::scene::{self, Controls, Face, Item, PartKind, Pose, Scene};
 
@@ -38,20 +44,8 @@ const FINE: f32 = 0.1;
 const UNCHANGED: f32 = 1.0e-5;
 /// Pause after which wheel movement counts as one finished gesture.
 const WHEEL_PAUSE: f32 = 0.4;
-/// How much closer another place must be before the gap moves there.
-const HYSTERESIS: f32 = 6.0;
-/// Lift of a pedal that is pressed, and of one that is carried.
+/// Lift of a pedal that is pressed.
 const PRESSED_LIFT: f32 = 2.0;
-const CARRIED_LIFT: f32 = 18.0;
-/// Most a carried pedal leans, and the speed at which it leans half as much.
-const LEAN: f32 = 0.17;
-const LEAN_SPEED: f32 = 700.0;
-/// Averaging time for pointer speed.
-const SPEED_WINDOW: f32 = 0.025;
-/// Most speed a pedal keeps when let go, in millimetres per second.
-const THROW: f32 = 600.0;
-/// How long a new pedal waits at its place for the engine to add it.
-const PATIENCE: f32 = 0.5;
 /// How far beyond the board's edges the outer cables start and end.
 const LEAD: f32 = 30.0;
 const LEAD_SHIFT: Tuning = Tuning {
@@ -147,21 +141,45 @@ pub struct Hover {
     pub part: Option<usize>,
     /// Whether the control is being operated.
     pub active: bool,
+    /// For a split, whether this is the box that joins its lanes. Then `part`
+    /// belongs to [`BlockView::merge`] instead of [`BlockView::face`].
+    pub merge: bool,
+}
+
+/// Where a box is; see [`Board::placement`].
+#[derive(Clone, Copy, Debug)]
+pub struct Placement {
+    /// Its design.
+    pub face: &'static Face,
+    /// Its centre on the board.
+    pub center: Vec2,
+}
+
+impl Hover {
+    fn key(&self) -> Key {
+        Key {
+            id: self.id,
+            merge: self.merge,
+        }
+    }
 }
 
 /// What the pointer is doing.
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     /// Holding an enclosure or empty space; may become a drag.
-    Click { id: Option<BlockId>, start: Vec2 },
-    /// Carrying a pedal, or the guest if there is no block.
+    Click { held: Option<Key>, start: Vec2 },
+    /// Carrying a pedal or a split, or the guest if there is no block.
     Carry {
-        id: Option<BlockId>,
-        /// Pointer position relative to the pedal's centre.
+        /// The box in hand.
+        held: Option<Key>,
+        /// Pointer position relative to `center`.
         grab: Vec2,
-        /// Where it would land.
+        /// Where it would land, counted in tokens of the line without it.
         index: usize,
-        /// Centre at the last step.
+        /// The centre of the box in hand, or of the guest.
+        center: Vec2,
+        /// The centre at the last step.
         last: Vec2,
     },
     /// Holding a knob.
@@ -175,7 +193,7 @@ enum Gesture {
     Wheel { knob: Knob, idle: f32 },
     /// Standing on a footswitch.
     Stomp {
-        id: BlockId,
+        key: Key,
         part: usize,
         was_bypassed: bool,
     },
@@ -183,7 +201,7 @@ enum Gesture {
 
 #[derive(Clone, Copy, Debug)]
 struct Knob {
-    id: BlockId,
+    key: Key,
     part: usize,
     param: usize,
     /// Travel before the gesture.
@@ -191,25 +209,14 @@ struct Knob {
 }
 
 impl Gesture {
-    /// The block and part being operated.
-    fn target(&self) -> Option<(BlockId, Option<usize>)> {
+    /// The box and part being operated.
+    fn target(&self) -> Option<(Key, Option<usize>)> {
         match *self {
-            Self::Click { id, .. } | Self::Carry { id, .. } => id.map(|id| (id, None)),
-            Self::Turn { knob, .. } | Self::Wheel { knob, .. } => Some((knob.id, Some(knob.part))),
-            Self::Stomp { id, part, .. } => Some((id, Some(part))),
+            Self::Click { held, .. } | Self::Carry { held, .. } => held.map(|key| (key, None)),
+            Self::Turn { knob, .. } | Self::Wheel { knob, .. } => Some((knob.key, Some(knob.part))),
+            Self::Stomp { key, part, .. } => Some((key, Some(part))),
         }
     }
-}
-
-/// A new pedal that is not in the chain yet.
-struct Guest {
-    pedal: Pedal,
-    /// Where it was dropped.
-    index: usize,
-    /// Whether it is held outside the board.
-    hidden: bool,
-    /// Seconds since it was dropped.
-    waited: Option<f32>,
 }
 
 /// Something to draw.
@@ -219,13 +226,19 @@ enum Layer {
     Leaving(usize),
     /// Index into [`Board::pedals`].
     Chain(usize),
-    Guest,
+    /// Index into [`Guest::pedals`].
+    Guest(usize),
 }
 
 /// Animated board state.
 pub struct Board {
-    /// The chain, in the engine's order.
+    /// The chain, in the order of the signal. A split has a box before and one
+    /// after what is in its lanes.
     pedals: Vec<Pedal>,
+    /// The structure of the chain.
+    line: Vec<Token>,
+    /// The part of `line` that is being carried.
+    group: Range<usize>,
     /// Removed pedals that are still fading out.
     leaving: Vec<Pedal>,
     guest: Option<Guest>,
@@ -241,19 +254,28 @@ pub struct Board {
     /// Smoothed speed of the carried pedal.
     speed: Vec2,
     hover: Option<Hover>,
-    focus: Option<(BlockId, Option<usize>)>,
+    focus: Option<(Key, Option<usize>)>,
     fine: bool,
     reduced: bool,
     width: f32,
     size: Vec2,
     times_raised: u32,
+    /// What is laid out: `line` with whatever is carried where it would land.
+    shown: Vec<Token>,
+    /// Places of `shown`.
     slots: Vec<Slot>,
+    /// Where the carried gear would end up in each position of the line.
+    landings: Vec<Vec2>,
+    /// Lanes that carried gear drops into from anywhere above them.
+    empty_lanes: Vec<EmptyLane>,
 }
 
 impl Default for Board {
     fn default() -> Self {
         let mut board = Self {
             pedals: Vec::new(),
+            line: Vec::new(),
+            group: 0..0,
             leaving: Vec::new(),
             guest: None,
             cables: Vec::new(),
@@ -271,7 +293,10 @@ impl Default for Board {
             width: 900.0,
             size: Vec2::ZERO,
             times_raised: 0,
+            shown: Vec::new(),
             slots: Vec::new(),
+            landings: Vec::new(),
+            empty_lanes: Vec::new(),
         };
         board.arrange();
         board.leads.iter_mut().for_each(Spring::snap);
@@ -291,6 +316,8 @@ impl Board {
         if millimetres.is_finite() && millimetres != self.width {
             self.width = millimetres.clamp(0.0, FAR);
             self.arrange();
+            self.plan_landings();
+            self.find_landing_place();
         }
     }
 
@@ -304,36 +331,53 @@ impl Board {
     /// board while the pointer is. After [`Intent::Insert`] it waits for the
     /// [`Board::sync`] that brings the block.
     pub fn carry(&mut self, face: &'static Face, at: Vec2) {
-        self.finish();
-        self.dismiss_guest();
-        self.pointer = sane_point(at);
-        self.times_raised += 1;
-        self.speed = Vec2::ZERO;
-        let mut pedal = Pedal::sample(face);
-        let last = self.pointer.unwrap_or_default();
-        pedal.center = Spring::at(last);
-        pedal.raised = self.times_raised;
-        pedal.lift.target = CARRIED_LIFT;
-        self.guest = Some(Guest {
-            pedal,
-            index: 0,
-            hidden: self.pointer.is_none(),
-            waited: None,
-        });
-        self.gesture = Some(Gesture::Carry {
-            id: None,
-            grab: Vec2::ZERO,
-            index: 0,
-            last,
-        });
-        self.find_landing_place();
-        self.refresh();
+        self.welcome(Guest::pedal(face), at);
+    }
+
+    /// Like [`Board::carry`], for a new split with its two boxes. It is held
+    /// halfway between them.
+    pub fn carry_split(&mut self, face: &'static Face, merge: &'static Face, at: Vec2) {
+        self.welcome(Guest::split(face, merge), at);
     }
 
     /// Puts keyboard focus on a block, or on one of its face's parts. The part
     /// is highlighted unless the pointer is over a control.
     pub fn set_focus(&mut self, focus: Option<(BlockId, Option<usize>)>) {
-        self.focus = focus.filter(|(id, _)| self.index(*id).is_some());
+        self.focus = focus
+            .filter(|(id, _)| self.index(*id).is_some())
+            .map(|(id, part)| (id.into(), part));
+    }
+
+    /// Like [`Board::set_focus`] for the knob of a parameter, on whichever box
+    /// of the block has it.
+    pub fn focus_knob(&mut self, knob: Option<(BlockId, usize)>) {
+        self.focus = knob.and_then(|(id, param)| {
+            let (pedal, part) = self.find_knob(id, param)?;
+            Some((pedal.key(), Some(part)))
+        });
+    }
+
+    /// Where a block is now, for drawing something next to it. For a split,
+    /// `merge` chooses the box that joins its lanes.
+    #[must_use]
+    pub fn placement(&self, id: BlockId, merge: bool) -> Option<Placement> {
+        let pedal = &self.pedals[self.index(Key { id, merge })?];
+        Some(Placement {
+            face: pedal.view.face,
+            center: pedal.center.value,
+        })
+    }
+
+    /// Centre and radius of the knob of a parameter, on whichever box of the
+    /// block has it.
+    #[must_use]
+    pub fn knob_placement(&self, id: BlockId, param: usize) -> Option<(Vec2, f32)> {
+        let (pedal, part) = self.find_knob(id, param)?;
+        let part = &pedal.view.face.parts[part];
+        match part.kind {
+            PartKind::Knob { radius, .. } => Some((pedal.center.value + part.center, radius)),
+            _ => None,
+        }
     }
 
     /// Updates the board to match the engine. Call after every change.
@@ -348,21 +392,26 @@ impl Board {
             }) => Some(knob),
             _ => None,
         };
+        let plan = line_up(blocks);
+        let line: Vec<Token> = plan.iter().map(|(token, _)| *token).collect();
+        // The second box of a new split that has just been dropped.
+        let mut other_box = None;
         let mut count = 0;
-        for view in blocks {
-            if self.pedals[..count].iter().any(|p| p.view.id == view.id) {
+        for (position, (token, view)) in plan.iter().enumerate() {
+            if token.kind == Kind::Divider {
                 continue;
             }
-            let known = |pedal: &Pedal| pedal.view.id == view.id;
+            let (key, view) = (token.key(), &blocks[*view]);
+            let known = |pedal: &Pedal| pedal.key() == key;
             if let Some(offset) = self.pedals[count..].iter().position(known) {
                 self.pedals[count..=count + offset].rotate_right(1);
-                let held = held.filter(|knob| knob.id == view.id);
-                if let Some((id, part)) = &mut self.focus
-                    && *id == view.id
-                    && !std::ptr::eq(self.pedals[count].view.face, view.face)
+                if let Some((focused, part)) = &mut self.focus
+                    && *focused == key
+                    && !std::ptr::eq(self.pedals[count].view.face, face_of(view, key.merge))
                 {
                     *part = None;
                 }
+                let held = held.filter(|knob| knob.key.id == key.id);
                 self.pedals[count].update(view, held.map(|knob| knob.param));
             } else if let Some(index) = self.leaving.iter().position(known) {
                 let mut pedal = self.leaving.remove(index);
@@ -370,18 +419,31 @@ impl Board {
                 pedal.enter();
                 self.pedals.insert(count, pedal);
             } else {
-                let expected = self.guest.take_if(|guest| {
-                    guest.waited.is_some()
-                        && guest.index == count
-                        && std::ptr::eq(guest.pedal.view.face, view.face)
-                });
+                let expected = if key.merge {
+                    other_box.take_if(|pedal: &mut Pedal| pedal.view.id == key.id)
+                } else {
+                    let place = line::place(&line, position);
+                    let guest = self.guest.take_if(|guest| guest.is_for(view, place));
+                    guest.and_then(|guest| {
+                        for cable in &mut self.cables {
+                            cable.rename(BlockId::default(), view.id);
+                        }
+                        let mut boxes = guest.pedals.into_iter();
+                        let first = boxes.next();
+                        other_box = boxes.next().map(|mut pedal| {
+                            pedal.view.id = view.id;
+                            pedal
+                        });
+                        first
+                    })
+                };
                 let pedal = match expected {
-                    Some(Guest { mut pedal, .. }) => {
+                    Some(mut pedal) => {
                         pedal.view.id = view.id;
                         pedal.update(view, None);
                         pedal
                     }
-                    None => Pedal::new(view),
+                    None => Pedal::new(view, key.merge),
                 };
                 self.pedals.insert(count, pedal);
             }
@@ -391,12 +453,17 @@ impl Board {
             pedal.leave();
             self.leaving.push(pedal);
         }
+        self.line = line;
 
+        self.reserve();
+        self.hold_group();
         self.arrange();
         for pedal in &mut self.pedals {
             pedal.appear_in_place();
         }
-        self.set_focus(self.focus);
+        self.place_carried();
+        self.focus = self.focus.filter(|(key, _)| self.index(*key).is_some());
+        self.plan_landings();
         self.find_landing_place();
         self.connect();
         self.refresh();
@@ -452,23 +519,21 @@ impl Board {
             reduced: self.reduced,
         };
         let mut moving = self.step_gesture(clock);
-        let carried = self.carried();
-        for pedal in &mut self.pedals {
-            moving |= pedal.step(clock, carried == Some(pedal.view.id));
-        }
-        for pedal in &mut self.leaving {
-            moving |= pedal.step(clock, false);
+        for pedal in self.pedals.iter_mut().chain(&mut self.leaving) {
+            moving |= pedal.step(clock);
         }
         self.leaving.retain(|pedal| !pedal.is_gone());
         moving |= self.step_guest(clock);
+        self.place_carried();
         for lead in &mut self.leads {
             moving |= clock.advance(lead, &LEAD_SHIFT);
         }
-        let (pedals, leaving) = (&self.pedals, &self.leaving);
+        let guests = self.guest.iter().flat_map(|guest| &guest.pedals);
+        let boxes = self.pedals.iter().chain(&self.leaving).chain(guests);
         self.cables.retain(|cable| {
-            cable.source.is_none_or(|id| {
-                let mut all = pedals.iter().chain(leaving);
-                all.any(|pedal| pedal.view.id == id)
+            cable.source.is_none_or(|Socket { id, side }| {
+                let has_it = |pedal: &Pedal| pedal.view.id == id && (side.is_none() || pedal.merge);
+                boxes.clone().any(has_it)
             })
         });
         for index in 0..self.cables.len() {
@@ -495,8 +560,10 @@ impl Board {
     /// light are left alone.
     pub fn write_scene(&self, scene: &mut Scene) {
         scene.items.truncate(self.drawing_order.len());
-        let hovered = self.hover.and_then(|hover| Some((hover.id, hover.part?)));
-        let focused = self.focus.and_then(|(id, part)| Some((id, part?)));
+        let hovered = self
+            .hover
+            .and_then(|hover| Some((hover.key(), hover.part?)));
+        let focused = self.focus.and_then(|(key, part)| Some((key, part?)));
         let marked = hovered.or(focused);
         for (position, &layer) in self.drawing_order.iter().enumerate() {
             let Some(pedal) = self.layer(layer) else {
@@ -511,7 +578,7 @@ impl Board {
                 });
             }
             let highlighted = marked
-                .filter(|(id, _)| *id == pedal.view.id)
+                .filter(|(key, _)| *key == pedal.key())
                 .map(|(_, part)| part);
             pedal.write(highlighted, &mut scene.items[position]);
         }
@@ -536,12 +603,12 @@ impl Board {
         self.pointer = Some(point);
         let Some((index, part)) = self.hit(point) else {
             self.gesture = Some(Gesture::Click {
-                id: None,
+                held: None,
                 start: point,
             });
             return;
         };
-        let id = self.pedals[index].view.id;
+        let key = self.pedals[index].key();
         self.gesture = Some(if let Some(knob) = self.knob(index, part) {
             Gesture::Turn {
                 knob,
@@ -551,16 +618,16 @@ impl Board {
         } else if let Some(part) = part {
             let was_bypassed = self.pedals[index].view.bypassed;
             self.pedals[index].stomp(true);
-            self.set_bypassed(id, !was_bypassed);
+            self.set_bypassed(key.id, !was_bypassed);
             Gesture::Stomp {
-                id,
+                key,
                 part,
                 was_bypassed,
             }
         } else {
             self.pedals[index].lift.target = PRESSED_LIFT;
             Gesture::Click {
-                id: Some(id),
+                held: Some(key),
                 start: point,
             }
         });
@@ -574,7 +641,7 @@ impl Board {
         let mut origin = None;
         match (self.gesture, knob) {
             (Some(Gesture::Turn { knob, turning, .. }), Some((_, hit)))
-                if (knob.id, knob.param) == (hit.id, hit.param) =>
+                if (knob.key, knob.param) == (hit.key, hit.param) =>
             {
                 origin = turning.then_some(knob.origin);
             }
@@ -604,7 +671,7 @@ impl Board {
         match self.gesture {
             None => {}
             Some(Gesture::Wheel { knob: current, .. })
-                if (current.id, current.param) == (knob.id, knob.param) =>
+                if (current.key, current.param) == (knob.key, knob.param) =>
             {
                 knob.origin = current.origin;
             }
@@ -621,22 +688,26 @@ impl Board {
         let hit = self.pointer.and_then(|point| self.hit(point));
         if let Some(Gesture::Wheel { knob, .. }) = self.gesture {
             let over = hit.and_then(|(index, part)| self.knob(index, part));
-            if over.is_none_or(|over| (over.id, over.param) != (knob.id, knob.param)) {
+            if over.is_none_or(|over| (over.key, over.param) != (knob.key, knob.param)) {
                 self.finish();
             }
         }
         let Some(point) = self.pointer else {
             if let Some(guest) = &mut self.guest
-                && matches!(self.gesture, Some(Gesture::Carry { id: None, .. }))
+                && matches!(self.gesture, Some(Gesture::Carry { held: None, .. }))
             {
                 guest.hidden = true;
+                self.connect_guest();
                 self.arrange();
             }
             return;
         };
         match self.gesture {
-            Some(Gesture::Click { id, start }) if point.distance(start) > CLICK_SLOP => {
-                self.gesture = id.and_then(|id| self.pick_up(id, start));
+            Some(Gesture::Click { held, start }) if point.distance(start) > CLICK_SLOP => {
+                self.gesture = None;
+                if let Some(key) = held {
+                    self.pick_up(key, start);
+                }
                 self.carry_to(point);
             }
             Some(Gesture::Carry { .. }) => self.carry_to(point),
@@ -658,7 +729,7 @@ impl Board {
             last = last.move_towards(point, TURN_SLOP);
             knob.origin = travel;
             // Catching a knob that is still moving stops it where it is.
-            if let Some(index) = self.index(knob.id) {
+            if let Some(index) = self.index(knob.key) {
                 travel = sane_travel(self.pedals[index].knobs[knob.param].value);
             }
         }
@@ -672,7 +743,7 @@ impl Board {
         // pointer comes back after going past the end.
         let travel = sane_travel(travel + (moved.x * SIDEWAYS - moved.y) / range);
         self.set_knob(knob, travel);
-        if let Some(index) = self.index(knob.id) {
+        if let Some(index) = self.index(knob.key) {
             self.pedals[index].knobs[knob.param].snap();
         }
         self.gesture = Some(Gesture::Turn {
@@ -682,133 +753,29 @@ impl Board {
         });
     }
 
-    fn pick_up(&mut self, id: BlockId, start: Vec2) -> Option<Gesture> {
-        let index = self.index(id)?;
-        self.times_raised += 1;
-        self.speed = Vec2::ZERO;
-        let pedal = &mut self.pedals[index];
-        pedal.raised = self.times_raised;
-        pedal.lift.target = CARRIED_LIFT;
-        pedal.center.velocity = Vec2::ZERO;
-        let last = pedal.center.value;
-        Some(Gesture::Carry {
-            id: Some(id),
-            grab: start - last,
-            index,
-            last,
-        })
-    }
-
-    fn carry_to(&mut self, point: Vec2) {
-        let Some(Gesture::Carry { id, grab, last, .. }) = &mut self.gesture else {
-            return;
-        };
-        let center = point - *grab;
-        if id.is_none()
-            && let Some(guest) = &mut self.guest
-            && guest.hidden
-        {
-            // Coming back is not a movement.
-            guest.hidden = false;
-            *last = center;
-            self.speed = Vec2::ZERO;
-        }
-        let id = *id;
-        if let Some(pedal) = self.pedal_mut(id) {
-            pedal.center.value = center;
-            self.find_landing_place();
-        }
-    }
-
-    /// Moves the gap to the place nearest the carried pedal. Because each
-    /// place is where the pedal would really land, this works across rows and
-    /// does not depend on neighbours that are still moving.
-    fn find_landing_place(&mut self) {
-        let Some(Gesture::Carry { index, .. }) = self.gesture else {
-            return;
-        };
-        let (from, _, guest) = self.gap();
-        let count = self.pedals.len() + usize::from(guest.is_some());
-        let Some(carried) = guest.or(self.pedals.get(from)) else {
-            return;
-        };
-        if self.guest.as_ref().is_some_and(|guest| guest.hidden) {
-            return;
-        }
-        let center = carried.center.value;
-        // Being level with a row says more than being near its end.
-        let distance = |place: Vec2| ((place - center) * Vec2::new(1.0, 2.0)).length();
-        let mut slots = std::mem::take(&mut self.slots);
-        let (_, _, guest) = self.gap();
-        let place_all = |to: usize, slots: &mut Vec<Slot>| {
-            arrange(sizes(&self.pedals, guest, from, to), self.width, slots);
-            slots[to].center
-        };
-        let current = index.min(count - 1);
-        let mut best = (
-            current,
-            distance(place_all(current, &mut slots)) - HYSTERESIS,
-        );
-        for to in (0..count).filter(|to| *to != current) {
-            let distance = distance(place_all(to, &mut slots));
-            if distance < best.1 {
-                best = (to, distance);
-            }
-        }
-
-        // Wide gear can start the same row before or after a neighbour, which
-        // then moves to the row above. Passing that neighbour decides.
-        let mut landing = best.0;
-        for _ in 0..count {
-            let place = place_all(landing, &mut slots);
-            let level = |slot: &&Slot| (slot.center.y - center.y).abs() < slot.row_half;
-            let next = slots.get(landing + 1).filter(level);
-            let before = landing.checked_sub(1).map(|index| &slots[index]);
-            let to = if next.is_some_and(|slot| center.x > slot.center.x) {
-                landing + 1
-            } else if before
-                .filter(level)
-                .is_some_and(|slot| center.x < slot.center.x)
-            {
-                landing - 1
-            } else {
-                break;
-            };
-            if place_all(to, &mut slots).distance(place) > 1.0 {
-                break;
-            }
-            landing = to;
-        }
-        if let Some(Gesture::Carry { index, .. }) = &mut self.gesture {
-            *index = landing;
-        }
-        self.slots = slots;
-        self.arrange();
-    }
-
     /// Ends the gesture as if the button was released.
     fn finish(&mut self) {
         let Some(gesture) = self.gesture.take() else {
             return;
         };
         match gesture {
-            Gesture::Click { id, .. } => {
-                self.set_down(id, Vec2::ZERO);
-                self.intents.push(Intent::Select(id));
+            Gesture::Click { held, .. } => {
+                self.put_back(held);
+                self.intents.push(Intent::Select(held.map(|key| key.id)));
             }
             Gesture::Carry {
-                id: Some(id),
+                held: Some(key),
                 index,
                 ..
-            } => self.drop_at(id, index),
+            } => self.drop_at(key.id, index),
             Gesture::Carry {
-                id: None, index, ..
+                held: None, index, ..
             } => self.drop_guest(index),
             Gesture::Turn {
                 knob,
                 turning: false,
                 ..
-            } => self.intents.push(Intent::Select(Some(knob.id))),
+            } => self.intents.push(Intent::Select(Some(knob.key.id))),
             Gesture::Turn { .. } | Gesture::Wheel { .. } | Gesture::Stomp { .. } => {
                 self.let_go(gesture);
             }
@@ -816,62 +783,10 @@ impl Board {
         self.refresh();
     }
 
-    fn drop_at(&mut self, id: BlockId, to: usize) {
-        let Some(from) = self.index(id) else { return };
-        self.set_down(Some(id), self.speed.clamp_length_max(THROW));
-        if from != to {
-            let pedal = self.pedals.remove(from);
-            self.pedals.insert(to, pedal);
-            self.intents.push(Intent::Move { id, to: to.into() });
-            self.intents.push(Intent::GestureEnded);
-        }
-        self.arrange();
-        self.connect();
-    }
-
-    fn drop_guest(&mut self, index: usize) {
-        let speed = self.speed.clamp_length_max(THROW);
-        self.guest = self.guest.take().filter(|guest| !guest.hidden);
-        if let Some(guest) = &mut self.guest {
-            guest.index = index;
-            guest.waited = Some(0.0);
-            guest.pedal.set_down(speed);
-            self.intents.push(Intent::Insert { to: index.into() });
-            self.intents.push(Intent::GestureEnded);
-        }
-        self.arrange();
-    }
-
-    /// Fades the guest out if it can be seen.
-    fn dismiss_guest(&mut self) {
-        if let Some(mut guest) = self.guest.take().filter(|guest| !guest.hidden) {
-            guest.pedal.leave();
-            self.leaving.push(guest.pedal);
-        }
-        self.arrange();
-    }
-
-    /// Returns whether the guest needs another step.
-    fn step_guest(&mut self, clock: Clock) -> bool {
-        let Some(guest) = &mut self.guest else {
-            return false;
-        };
-        let moving = guest.pedal.step(clock, guest.waited.is_none());
-        let Some(waited) = &mut guest.waited else {
-            return moving;
-        };
-        // A hitch is no reason to give up.
-        *waited += clock.seconds.min(0.1);
-        if *waited > PATIENCE {
-            self.dismiss_guest();
-        }
-        true
-    }
-
-    /// Lets a pedal fall into its place.
-    fn set_down(&mut self, id: Option<BlockId>, velocity: Vec2) {
-        if let Some(index) = id.and_then(|id| self.index(id)) {
-            self.pedals[index].set_down(velocity);
+    /// Lets a pedal that was pressed sink back.
+    fn put_back(&mut self, key: Option<Key>) {
+        if let Some(index) = key.and_then(|key| self.index(key)) {
+            self.pedals[index].set_down(Vec2::ZERO);
         }
     }
 
@@ -884,8 +799,8 @@ impl Board {
                 ..
             }
             | Gesture::Wheel { knob, .. } => (self.travel(knob) - knob.origin).abs() > UNCHANGED,
-            Gesture::Stomp { id, .. } => {
-                if let Some(index) = self.index(id) {
+            Gesture::Stomp { key, .. } => {
+                if let Some(index) = self.index(key) {
                     self.pedals[index].stomp(false);
                 }
                 true
@@ -899,10 +814,10 @@ impl Board {
 
     fn cancel(&mut self) {
         match self.gesture.take() {
-            Some(Gesture::Click { id, .. }) => self.set_down(id, Vec2::ZERO),
-            Some(Gesture::Carry { id: None, .. }) => self.dismiss_guest(),
-            Some(Gesture::Carry { id, .. }) => {
-                self.set_down(id, self.speed.clamp_length_max(THROW));
+            Some(Gesture::Click { held, .. }) => self.put_back(held),
+            Some(Gesture::Carry { held: None, .. }) => self.dismiss_guest(),
+            Some(Gesture::Carry { .. }) => {
+                self.set_group_down();
                 self.arrange();
             }
             Some(
@@ -914,10 +829,10 @@ impl Board {
                 | Gesture::Wheel { knob, .. },
             ) => self.set_knob(knob, knob.origin),
             Some(Gesture::Stomp {
-                id, was_bypassed, ..
+                key, was_bypassed, ..
             }) => {
-                self.set_bypassed(id, was_bypassed);
-                if let Some(index) = self.index(id) {
+                self.set_bypassed(key.id, was_bypassed);
+                if let Some(index) = self.index(key) {
                     self.pedals[index].stomp(false);
                 }
             }
@@ -928,13 +843,14 @@ impl Board {
     /// Ends the gesture if what it holds is about to disappear.
     fn release_stale(&mut self, blocks: &[BlockView]) {
         let Some(gesture) = self.gesture else { return };
-        let Some((id, part)) = gesture.target() else {
+        let Some((key, part)) = gesture.target() else {
             return;
         };
-        let view = blocks.iter().find(|view| view.id == id);
-        let old = self.index(id).map(|index| self.pedals[index].view.face);
+        let mut views = blocks.iter();
+        let view = views.find(|view| view.id == key.id && (!key.merge || view.merge.is_some()));
+        let old = self.index(key).map(|index| self.pedals[index].view.face);
         let remains = view.is_some_and(|view| {
-            let same_face = old.is_some_and(|face| std::ptr::eq(face, view.face));
+            let same_face = old.is_some_and(|face| std::ptr::eq(face, face_of(view, key.merge)));
             let has_knob = match gesture {
                 Gesture::Turn { knob, .. } => knob.param < view.knobs.len(),
                 // Undoing or loading during the pause ends the turn.
@@ -963,28 +879,10 @@ impl Board {
                 self.finish();
                 false
             }
-            Some(Gesture::Carry { id, last, .. }) if clock.seconds > 0.0 => {
-                let pedal = match *id {
-                    Some(id) => self.pedals.iter_mut().find(|p| p.view.id == id),
-                    None => self.guest.as_mut().map(|guest| &mut guest.pedal),
-                };
-                let Some(pedal) = pedal else {
-                    return false;
-                };
-                let speed = (pedal.center.value - *last) / clock.seconds;
-                *last = pedal.center.value;
-                self.speed = speed.lerp(self.speed, (-clock.seconds / SPEED_WINDOW).exp());
-                if self.speed.length() < 1.0 {
-                    self.speed = Vec2::ZERO;
-                }
-                // The trailing edge rises.
-                let lean = self.speed / (LEAN_SPEED + self.speed.length());
-                pedal.tilt.target = if clock.reduced {
-                    Vec2::ZERO
-                } else {
-                    lean * LEAN
-                };
-                self.speed != Vec2::ZERO
+            Some(Gesture::Carry { center, last, .. }) if clock.seconds > 0.0 => {
+                let moved = *center - *last;
+                *last = *center;
+                self.lean(moved / clock.seconds, clock)
             }
             _ => false,
         }
@@ -993,55 +891,28 @@ impl Board {
 
 /// Lookups and bookkeeping.
 impl Board {
-    fn index(&self, id: BlockId) -> Option<usize> {
-        self.pedals.iter().position(|pedal| pedal.view.id == id)
+    /// Index of a box, or of a block's first one.
+    fn index(&self, key: impl Into<Key>) -> Option<usize> {
+        let key = key.into();
+        self.pedals.iter().position(|pedal| pedal.key() == key)
     }
 
-    fn carried(&self) -> Option<BlockId> {
-        match self.gesture {
-            Some(Gesture::Carry { id, .. }) => id,
-            _ => None,
-        }
-    }
-
-    /// A pedal in the chain, or the guest if there is no block.
-    fn pedal_mut(&mut self, id: Option<BlockId>) -> Option<&mut Pedal> {
-        match id {
-            Some(id) => self.pedals.iter_mut().find(|p| p.view.id == id),
-            None => self.guest.as_mut().map(|guest| &mut guest.pedal),
-        }
+    /// The box and the part that turn a parameter.
+    fn find_knob(&self, id: BlockId, wanted: usize) -> Option<(&Pedal, usize)> {
+        let boxes = self.pedals.iter().filter(|pedal| pedal.view.id == id);
+        boxes.into_iter().find_map(|pedal| {
+            let is_wanted =
+                |kind: &PartKind| matches!(kind, PartKind::Knob { param, .. } if *param == wanted);
+            let mut parts = pedal.view.face.parts.iter();
+            Some((pedal, parts.position(|part| is_wanted(&part.kind))?))
+        })
     }
 
     fn layer(&self, layer: Layer) -> Option<&Pedal> {
         match layer {
             Layer::Leaving(index) => self.leaving.get(index),
             Layer::Chain(index) => self.pedals.get(index),
-            Layer::Guest => self.guest.as_ref().map(|guest| &guest.pedal),
-        }
-    }
-
-    /// Which pedal is out of order, where it belongs, and the guest if that is
-    /// the one. The guest counts as coming after the chain.
-    fn gap(&self) -> (usize, usize, Option<&Pedal>) {
-        let count = self.pedals.len();
-        let guest = self.guest.as_ref().filter(|guest| !guest.hidden);
-        match (&self.gesture, guest) {
-            (
-                Some(Gesture::Carry {
-                    id: Some(id),
-                    index,
-                    ..
-                }),
-                _,
-            ) => {
-                let from = self.index(*id).unwrap_or(0);
-                (from, (*index).min(count.saturating_sub(1)), None)
-            }
-            (Some(Gesture::Carry { index, .. }), Some(guest)) => {
-                (count, (*index).min(count), Some(&guest.pedal))
-            }
-            (_, Some(guest)) => (count, guest.index.min(count), Some(&guest.pedal)),
-            (_, None) => (0, 0, None),
+            Layer::Guest(index) => self.guest.as_ref()?.pedals.get(index),
         }
     }
 
@@ -1052,16 +923,17 @@ impl Board {
             .rev()
             .find_map(|&layer| match layer {
                 Layer::Chain(index) => Some((index, self.pedals[index].hit(point)?)),
-                Layer::Leaving(_) | Layer::Guest => None,
+                Layer::Leaving(_) | Layer::Guest(_) => None,
             })
     }
 
     /// The knob that is a part of a pedal.
     fn knob(&self, index: usize, part: Option<usize>) -> Option<Knob> {
-        let (part, view) = (part?, &self.pedals[index].view);
+        let (part, pedal) = (part?, &self.pedals[index]);
+        let view = &pedal.view;
         match view.face.parts.get(part)?.kind {
             PartKind::Knob { param, .. } => Some(Knob {
-                id: view.id,
+                key: pedal.key(),
                 part,
                 param,
                 origin: *view.knobs.get(param)?,
@@ -1071,19 +943,22 @@ impl Board {
     }
 
     fn travel(&self, knob: Knob) -> f32 {
-        self.index(knob.id)
+        self.index(knob.key)
             .and_then(|index| self.pedals[index].view.knobs.get(knob.param).copied())
             .unwrap_or(knob.origin)
     }
 
-    fn set_knob(&mut self, Knob { id, param, .. }: Knob, travel: f32) {
-        let Some(index) = self.index(id) else { return };
-        let pedal = &mut self.pedals[index];
-        if pedal.view.knobs[param] == travel {
+    /// Turns a knob, on both boxes of a split.
+    fn set_knob(&mut self, knob: Knob, travel: f32) {
+        let Knob { key, param, .. } = knob;
+        let id = key.id;
+        if self.travel(knob) == travel {
             return;
         }
-        pedal.view.knobs[param] = travel;
-        pedal.knobs[param].target = travel;
+        for pedal in self.pedals.iter_mut().filter(|p| p.view.id == id) {
+            pedal.view.knobs[param] = travel;
+            pedal.knobs[param].target = travel;
+        }
         // Fast pointers report many times per frame; only the latest matters.
         if let Some(Intent::SetKnob {
             id: last_id,
@@ -1099,101 +974,124 @@ impl Board {
     }
 
     fn set_bypassed(&mut self, id: BlockId, bypassed: bool) {
-        if let Some(index) = self.index(id) {
-            self.pedals[index].set_bypassed(bypassed);
-            self.intents.push(Intent::SetBypassed { id, bypassed });
+        for pedal in self.pedals.iter_mut().filter(|p| p.view.id == id) {
+            pedal.set_bypassed(bypassed);
         }
-    }
-
-    /// Gives every pedal its place, leaving a gap for a carried one.
-    fn arrange(&mut self) {
-        let mut slots = std::mem::take(&mut self.slots);
-        let (from, to, guest) = self.gap();
-        let sizes = sizes(&self.pedals, guest, from, to);
-        self.size = arrange(sizes, self.width, &mut slots);
-        self.slots = slots;
-        for (position, slot) in self.slots.iter().enumerate() {
-            let member = moved_index(position, from, to);
-            let pedal = match self.pedals.get_mut(member) {
-                Some(pedal) => pedal,
-                None => match &mut self.guest {
-                    Some(guest) => &mut guest.pedal,
-                    None => continue,
-                },
-            };
-            pedal.center.target = slot.center;
-            pedal.row_half = slot.row_half;
-        }
-        let y = |slot: Option<&Slot>| slot.map_or(MARGIN.y, |slot| slot.center.y);
-        self.leads[0].target = Vec2::new(-LEAD, y(self.slots.first()));
-        self.leads[1].target = Vec2::new(self.size.x + LEAD, y(self.slots.last()));
+        self.intents.push(Intent::SetBypassed { id, bypassed });
     }
 
     /// Plugs the cables in to match the chain. A cable stays plugged into its
     /// source, and its other plug moves.
     fn connect(&mut self) {
-        let sources = std::iter::once(None).chain(self.pedals.iter().map(|p| Some(p.view.id)));
-        for source in sources {
-            if !self.cables.iter().any(|cable| cable.source == source) {
-                let from = self.socket(source, true);
-                self.cables.push(Cable::new(source, from, self.cables_made));
-                self.cables_made += 1;
-            }
+        let line = std::mem::take(&mut self.line);
+        let mut used = vec![self.plug_in(None, line.first())];
+        for (index, token) in line.iter().enumerate() {
+            let side = match token.kind {
+                Kind::Open => Some(Side::A),
+                Kind::Divider => Some(Side::B),
+                Kind::Pedal | Kind::Close => None,
+            };
+            let source = Socket { id: token.id, side };
+            used.push(self.plug_in(Some(source), line.get(index + 1)));
         }
+        self.line = line;
+        // The rest hangs from gear that has gone.
         for index in 0..self.cables.len() {
-            let source = self.cables[index].source;
-            let next = match source.map(|id| self.index(id)) {
-                None => Some(0),
-                Some(Some(position)) => Some(position + 1),
-                Some(None) => None,
-            };
-            let target = match next {
-                Some(next) => self.pedals.get(next).map(|pedal| pedal.view.id),
-                None => source,
-            };
-            if self.cables[index].target != target || source.is_none() && target.is_none() {
-                let to = if target == source && source.is_some() {
-                    self.socket(source, true)
-                } else {
-                    self.socket(target, false)
-                };
-                self.cables[index].plug_into(target, to);
+            let cable = &self.cables[index];
+            if !used.contains(&index) && !cable.coiled && !cable.is_of(BlockId::default()) {
+                let from = self.socket(self.cables[index].source, true);
+                self.cables[index].coil_up(from);
             }
         }
     }
 
-    fn pedal(&self, id: BlockId) -> Option<&Pedal> {
-        let mut all = self.pedals.iter().chain(&self.leaving);
-        all.find(|pedal| pedal.view.id == id)
+    /// Leads the cable from `source` to what comes next in the line, and returns
+    /// its index.
+    fn plug_in(&mut self, source: Option<Socket>, next: Option<&Token>) -> usize {
+        let known = self.cables.iter().position(|cable| cable.source == source);
+        let index = known.unwrap_or_else(|| {
+            let from = self.socket(source, true);
+            self.cables.push(Cable::new(source, from, self.cables_made));
+            self.cables_made += 1;
+            self.cables.len() - 1
+        });
+        let target = next.map(|token| Socket {
+            id: token.id,
+            side: match token.kind {
+                Kind::Divider => Some(Side::A),
+                Kind::Close => Some(Side::B),
+                Kind::Pedal | Kind::Open => None,
+            },
+        });
+        if self.cables[index].coiled || self.cables[index].target != target {
+            let to = self.socket(target, false);
+            self.cables[index].plug_into(target, to);
+        }
+        index
     }
 
-    /// A pedal's socket. Without a pedal, the off-board end of a lead.
-    fn socket(&self, id: Option<BlockId>, output: bool) -> glam::Vec3 {
-        match id.and_then(|id| self.pedal(id)) {
-            Some(pedal) => pedal.jack(output),
-            None => self.leads[usize::from(!output)].value.extend(0.0),
+    /// The box that has a socket. The lanes of a split go out of its first box
+    /// and into its second; everything else is the other way round.
+    fn pedal(&self, socket: Option<Socket>, output: bool) -> Option<&Pedal> {
+        let Socket { id, side } = socket?;
+        let merge = output != side.is_some();
+        let find = |key: Key| {
+            let guests = self.guest.iter().flat_map(|guest| &guest.pedals);
+            let mut all = self.pedals.iter().chain(guests).chain(&self.leaving);
+            all.find(|pedal| pedal.key() == key)
+        };
+        let second = merge.then(|| find(Key { id, merge })).flatten();
+        second.or_else(|| find(id.into()))
+    }
+
+    /// Where a socket is. Without one, the off-board end of a lead.
+    fn socket(&self, socket: Option<Socket>, output: bool) -> glam::Vec3 {
+        match (socket, self.pedal(socket, output)) {
+            (Some(socket), Some(pedal)) => pedal.jack(output, socket.side),
+            _ => self.leads[usize::from(!output)].value.extend(0.0),
         }
     }
 
     fn ends(&self, cable: &Cable) -> Ends {
         let (source, target) = (cable.source, cable.target);
-        let coiled = source.is_some() && source == target;
-        let upper = [source, target]
+        let first = self.pedal(source, true);
+        let last = self.pedal(target, cable.coiled);
+        let (from, to) = (self.socket(source, true), self.socket(target, cable.coiled));
+        let upper = [first, last]
             .into_iter()
             .flatten()
-            .filter_map(|id| self.pedal(id))
             .min_by(|a, b| a.center.value.y.total_cmp(&b.center.value.y));
-        let carried = self.carried();
-        let is_carried = |id: Option<BlockId>| id.is_some() && id == carried;
-        Ends {
-            from: self.socket(source, true),
-            to: self.socket(target, coiled),
-            channel: upper.map_or(0.0, |pedal| {
-                pedal.center.value.y + pedal.row_half + ROW_GAP / 2.0
+        let is_carried = |pedal: Option<&Pedal>| pedal.is_some_and(|p| p.carried.is_some());
+        let side = |socket: Option<Socket>| socket.and_then(|socket| socket.side);
+        let fan = match (side(source), side(target), first) {
+            _ if cable.coiled => None,
+            (Some(side), Some(_), Some(split)) => {
+                let lane = split.lanes[usize::from(side == Side::B)];
+                Some(Fan::Through(split.center.value.y + lane))
+            }
+            (Some(side), _, Some(split)) => Some(Fan::Out {
+                wraps: last.is_some_and(|pedal| !split.is_level(side, pedal)),
             }),
+            (_, Some(side), Some(pedal)) => Some(Fan::In {
+                wraps: last.is_some_and(|split| !split.is_level(side, pedal)),
+            }),
+            _ => None,
+        };
+        Ends {
+            from,
+            to,
+            channel: upper.map_or(0.0, |pedal| {
+                pedal.center.value.y + pedal.below + ROW_GAP / 2.0
+            }),
+            carried: is_carried(first) && is_carried(last),
             clear: (source.is_none() || target.is_none())
-                && !is_carried(source)
-                && !is_carried(target),
+                && !is_carried(first)
+                && !is_carried(last),
+            fan,
+            lift: match (first, last) {
+                (Some(first), Some(last)) => first.lift.value.min(last.lift.value),
+                _ => 0.0,
+            },
         }
     }
 
@@ -1203,16 +1101,17 @@ impl Board {
         let mut order = std::mem::take(&mut self.drawing_order);
         order.extend((0..self.leaving.len()).map(Layer::Leaving));
         order.extend((0..self.pedals.len()).map(Layer::Chain));
-        if self.guest.as_ref().is_some_and(|guest| !guest.hidden) {
-            order.push(Layer::Guest);
+        if let Some(guest) = self.guest.as_ref().filter(|guest| !guest.hidden) {
+            order.extend((0..guest.pedals.len()).map(Layer::Guest));
         }
         order.sort_unstable_by_key(|&layer| (self.layer(layer).map(|p| p.raised), layer));
         self.drawing_order = order;
         self.hover = match &self.gesture {
-            Some(gesture) => gesture.target().map(|(id, part)| Hover {
-                id,
+            Some(gesture) => gesture.target().map(|(key, part)| Hover {
+                id: key.id,
                 part,
                 active: true,
+                merge: key.merge,
             }),
             None => self
                 .pointer
@@ -1221,40 +1120,14 @@ impl Board {
                     id: self.pedals[index].view.id,
                     part,
                     active: false,
+                    merge: self.pedals[index].merge,
                 }),
         };
     }
-}
-
-/// Sizes in chain order, with the pedal at `from` moved to `to`. The guest comes
-/// after the chain.
-fn sizes(
-    pedals: &[Pedal],
-    guest: Option<&Pedal>,
-    from: usize,
-    to: usize,
-) -> impl Iterator<Item = Vec2> {
-    (0..pedals.len() + usize::from(guest.is_some())).filter_map(move |position| {
-        let pedal = pedals.get(moved_index(position, from, to)).or(guest);
-        pedal.map(|pedal| pedal.view.face.size)
-    })
 }
 
 fn sane_point(point: Vec2) -> Option<Vec2> {
     point
         .is_finite()
         .then(|| point.clamp(Vec2::splat(-FAR), Vec2::splat(FAR)))
-}
-
-/// Which element is at `position` after moving the one at `from` to `to`.
-fn moved_index(position: usize, from: usize, to: usize) -> usize {
-    if position == to {
-        from
-    } else if from < to && (from..to).contains(&position) {
-        position + 1
-    } else if to < from && (to..=from).contains(&position) {
-        position - 1
-    } else {
-        position
-    }
 }
