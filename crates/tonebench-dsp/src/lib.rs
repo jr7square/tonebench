@@ -8,6 +8,7 @@ mod drive;
 mod dynamics;
 mod eq;
 mod gain;
+mod lfo;
 mod modulation;
 mod smooth;
 mod svf;
