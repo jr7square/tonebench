@@ -16,6 +16,9 @@ pub(super) const PLANE: f32 = 32.0;
 const PLUG: f32 = 17.0;
 /// Shortest plug, unless the cable itself is shorter still.
 const SHORT_PLUG: f32 = 7.5;
+/// Cables whose heights differ by less than this may be drawn in any order.
+/// Resting cables stay below it all the way to their plugs.
+const STRAND_LEVEL: f32 = 20.0;
 /// How far from a jack a cable's end may be and still be drawn plugged into it.
 pub(super) const JACK_REACH: f32 = 14.0;
 /// Radius of a jack's washer.
@@ -54,7 +57,9 @@ pub(super) struct DrawList {
     pub steps: Vec<Step>,
     /// Cable segments, for the shadow mask.
     pub cable_shadows: std::ops::Range<u32>,
+    /// With their heights. The ones not drawn yet are kept in `waiting`.
     segments: Vec<(f32, Instance)>,
+    waiting: Vec<u32>,
     path: Path,
     stations: Vec<f32>,
     /// Points of the current cable at its stations.
@@ -77,7 +82,15 @@ impl DrawList {
         for cable in &scene.cables {
             self.cable(cable, &scene.items);
         }
-        self.segments.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        // Higher cables go on top, but where strands at about the same height
+        // cross, one has to be on top all the way.
+        self.segments.sort_by(|a, b| {
+            (a.0 / STRAND_LEVEL)
+                .floor()
+                .total_cmp(&(b.0 / STRAND_LEVEL).floor())
+        });
+        self.waiting.clear();
+        self.waiting.extend(0..self.segments.len() as u32);
         self.instances.extend(self.segments.iter().map(|s| s.1));
         self.cable_shadows = 0..self.instances.len() as u32;
 
@@ -96,10 +109,9 @@ impl DrawList {
                 lowest
             }));
 
-        let mut next = 0;
         for item in scene.items.iter().filter(visible) {
             let ceiling = self.ceilings.pop().unwrap_or(f32::INFINITY);
-            next = self.cables_below(next, item.pose.lift.min(ceiling));
+            self.cables_below(item.pose.lift.min(ceiling));
             let layered = fading(item);
             if layered {
                 self.steps.push(Step::BeginLayer);
@@ -108,7 +120,7 @@ impl DrawList {
                 self.board_shadow(item);
             }
             if !layered {
-                next = self.cables_below(next, ceiling);
+                self.cables_below(ceiling);
             }
             self.item(item, atlas);
             if layered {
@@ -118,7 +130,7 @@ impl DrawList {
                 self.instances.push(instance);
             }
         }
-        self.cables_below(next, f32::INFINITY);
+        self.cables_below(f32::INFINITY);
     }
 
     fn push(&mut self, shader: Shader, instance: Instance) {
@@ -134,12 +146,18 @@ impl DrawList {
         }
     }
 
-    fn cables_below(&mut self, mut next: usize, height: f32) -> usize {
-        while next < self.segments.len() && self.segments[next].0 < height {
-            self.push(Shader::Cable, self.segments[next].1);
-            next += 1;
-        }
-        next
+    /// Draws the cable segments below `height` that were not drawn yet.
+    fn cables_below(&mut self, height: f32) {
+        let mut waiting = std::mem::take(&mut self.waiting);
+        waiting.retain(|index| {
+            let (top, instance) = self.segments[*index as usize];
+            let below = top < height;
+            if below {
+                self.push(Shader::Cable, instance);
+            }
+            !below
+        });
+        self.waiting = waiting;
     }
 
     /// Shadow of the whole enclosure on the board.
