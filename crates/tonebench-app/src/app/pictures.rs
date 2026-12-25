@@ -46,6 +46,7 @@ pictures!(
     "ridgeline",
     "sandstone",
     "split",
+    "stillwater",
     "summit",
     "tremolo",
     "wah",

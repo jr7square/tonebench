@@ -8,6 +8,7 @@ const RATE: f32 = 48_000.0;
 const WIDE: &[&str] = &[];
 const ALL: &[&str] = &[
     "ridgeline",
+    "stillwater",
 ];
 
 fn peak(x: &[f32]) -> f32 {
@@ -169,6 +170,7 @@ fn left_and_right_stay_apart_and_alike() {
 fn aliases_stay_low() {
     let cases: &[(&str, &[(&str, f32)])] = &[
         ("ridgeline", &[("echo", 10.0), ("intensity", 5.0)]),
+        ("stillwater", &[("level", 10.0), ("depth", 0.0)]),
     ];
     for &(id, settings) in cases {
         for hz in [1245.0, 4186.0] {

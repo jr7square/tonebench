@@ -24,6 +24,7 @@ mod ridgeline;
 #[cfg(test)]
 mod schematic;
 mod stages;
+mod stillwater;
 mod summit;
 #[cfg(test)]
 mod testing;
@@ -40,6 +41,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
+    stillwater::DESCRIPTOR,
 ];
 
 /// The time between repeats: smallest, default and largest, in milliseconds. By its
