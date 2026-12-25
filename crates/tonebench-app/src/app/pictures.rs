@@ -43,6 +43,7 @@ pictures!(
     "mammoth",
     "monolith",
     "nam",
+    "odeon",
     "orrery",
     "overdrive",
     "parabola",

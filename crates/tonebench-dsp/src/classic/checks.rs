@@ -5,7 +5,7 @@ use crate::{Coefficients, Kind, Svf, find_effect};
 
 const RATE: f32 = 48_000.0;
 /// Those whose output is wide although both inputs are the same.
-const WIDE: &[&str] = &[];
+const WIDE: &[&str] = &["odeon"];
 const ALL: &[&str] = &[
     "ridgeline",
     "stillwater",
@@ -14,6 +14,7 @@ const ALL: &[&str] = &[
     "parabola",
     "candela",
     "governor",
+    "odeon",
 ];
 
 fn peak(x: &[f32]) -> f32 {

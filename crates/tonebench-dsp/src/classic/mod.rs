@@ -20,6 +20,7 @@ mod keystone;
 mod mammoth;
 mod medium;
 mod monolith;
+mod odeon;
 mod orrery;
 mod parabola;
 mod parts;
@@ -51,6 +52,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     ridgeline::DESCRIPTOR,
     candela::DESCRIPTOR,
     governor::DESCRIPTOR,
+    odeon::DESCRIPTOR,
     breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];
