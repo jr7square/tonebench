@@ -1,7 +1,7 @@
 //! Preamp after the input stage of the Maestro Echoplex EP-3 of the 1970s.
 //!
 //! Guitarists left the tape machine on for this alone: one field-effect transistor
-//! on 22 V, and a control behind it that fades between the dry sound and the echo.
+//! on 22 V.
 //!
 //! Source: the factory schematic for serial numbers 12961 to 28591
 //! (<https://music-electronics-forum.com/filedata/fetch?id=912886>, read in December
@@ -9,13 +9,22 @@
 //! transistor's `beta` follows once its pinch-off voltage is assumed to be -1.7 V.
 //! Its gate conducts when driven far enough, like any silicon junction.
 //!
-//! The tape is silent here, so the original's echo volume, whose other end it is on,
-//! becomes the volume of the dry sound. What the record amplifier takes beyond its
-//! level control, a load of 500k, is left out. The taper is assumed to be linear.
+//! Behind it, the machine has no volume control, only one that fades between the dry
+//! sound and the echo by grounding one end or the other of a mixer. Without a tape that
+//! mixer costs 6 dB or more, and its silent half loads the dry one the most just when
+//! that is all the way up. So the echo's half is left out, and an ordinary volume pot of
+//! the same 500k takes the place of the fader, as in the pedals that are made of this
+//! preamp today. Its logarithmic taper is assumed.
+//!
+//! The transistor amplifies by 13 dB, of which 12 arrive with the volume all the way up.
+//! Dunlop gives its own Echoplex Preamp up to 11 dB, and light overdrive near the top
+//! (<https://r2.gear4music.com/media/8/88317/download_88317.pdf>, read in December
+//! 2026). What the record amplifier takes beyond its level control, a load of 500k, is
+//! left out.
 
 use super::Junction;
 use crate::drive::knob;
-use crate::live::{self, Schematic, Stage};
+use crate::live::{self, Schematic, Stage, audio, pot};
 use crate::part::Part::{self, Capacitor as C, Input, Jfet, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec};
 
@@ -25,8 +34,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "tarn",
     name: "Tarn",
     kind: Kind::Boost,
-    about: "The preamp of a tape echo, with the tape left out. A gentle lift that rounds the \
-            edges and makes everything sound a little fuller.",
+    about: "The preamp of a tape echo, with the tape left out. Rounds the edges and makes \
+            everything a little fuller, with a real boost near the top.",
     inspired_by: Some("Maestro Echoplex EP-3 (1970)"),
     params: &PARAMS,
     create: |rate| live::play(&SCHEMATIC, rate),
@@ -36,9 +45,9 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
     params: &PARAMS,
     stages: &[Stage {
         parts: preamp,
-        output: 11,
+        output: 10,
     }],
-    gain: 0.677,
+    gain: 1.0,
 };
 
 /// The junction of the gate. Assumed, as for any small one of silicon.
@@ -67,24 +76,15 @@ fn preamp(knobs: &[f64], parts: &mut Vec<Part>) {
         C(5, 8, 100e-9),
         R(8, 0, 500e3),
     ]);
-    // The control grounds the dry sound at one end and the echo at the other.
-    let [dry, echo] = [knobs[0], 10.0 - knobs[0]].map(|share| (50e3 * share).max(1.0));
-    parts.extend([R(8, 9, 100e3), R(9, 0, dry), R(10, 0, echo)]);
-    parts.extend([R(9, 11, 100e3), R(10, 11, 100e3)]);
-    // The echo's side, with the amplifier for the tape at rest.
-    parts.extend([R(10, 0, 100e3), C(10, 0, 470e-12), R(10, 12, 220e3)]);
-    parts.extend([
-        R(12, 0, 500e3),
-        R(12, 0, 220e3),
-        C(12, 13, 20e-9),
-        R(13, 0, 10e3),
-    ]);
+    parts.push(R(8, 9, 100e3));
+    parts.extend(pot(9, 10, 0, 500e3, audio(knobs[0])));
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::testing::{gain, rest};
     use super::*;
+    use crate::measure::boost;
 
     /// The drawing allows 20 %.
     #[test]
@@ -98,9 +98,23 @@ mod tests {
     fn it_is_flat_and_the_volume_fades_it_out() {
         let stage = &SCHEMATIC.stages[0];
         let [low, middle, high] = [100.0, 1000.0, 5000.0].map(|hz| gain(stage, &[10.0], hz));
-        assert!((1.0..3.0).contains(&middle), "{middle}");
+        assert!((11.0..13.0).contains(&middle), "{middle}");
         assert!((low - middle).abs() < 0.5, "{low}");
         assert!((high - middle).abs() < 0.5, "{high}");
         assert!(gain(stage, &[0.0], 1000.0) < -60.0);
+    }
+
+    /// A boost has to boost, and never gets quieter when it is turned up.
+    #[test]
+    fn the_volume_rises_all_the_way_to_a_real_boost() {
+        let levels: Vec<f32> = (1..=40)
+            .map(|step| boost("tarn", &[("volume", step as f32 / 4.0)]))
+            .collect();
+        for (step, pair) in levels.windows(2).enumerate() {
+            let rise = pair[1] - pair[0];
+            assert!(rise > 0.5, "{rise} dB after {}", (step + 1) as f32 / 4.0);
+        }
+        assert!(levels[39] > 9.0, "{} dB at the top", levels[39]);
+        assert!(levels[27].abs() < 1.0, "{} dB by default", levels[27]);
     }
 }
