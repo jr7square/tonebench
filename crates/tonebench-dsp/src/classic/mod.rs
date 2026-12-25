@@ -8,6 +8,7 @@
 mod analog;
 mod breakwater;
 mod bucket;
+mod candela;
 mod capstan;
 #[cfg(test)]
 mod checks;
@@ -47,6 +48,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     capstan::DESCRIPTOR,
     parabola::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
+    candela::DESCRIPTOR,
     breakwater::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];

@@ -24,6 +24,7 @@ macro_rules! pictures {
 pictures!(
     "breakwater",
     "cab",
+    "candela",
     "capstan",
     "chorus",
     "compressor",
