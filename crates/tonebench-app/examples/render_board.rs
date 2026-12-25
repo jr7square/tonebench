@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! cargo run --release --example render_board -- OUT.png [--size 1920x1200] [--zoom 4.2]
-//!     [--at X,Y] [--quality low|medium|high] [--scene showcase|full|gear]
+//!     [--at X,Y] [--quality low|medium|high] [--scene showcase|full|gear|split]
 //! cargo run --release --example render_board -- --bench [--size 3440x1440]
 //! ```
 
@@ -16,13 +16,14 @@ use anyhow::{Context, Result, bail};
 use eframe::wgpu;
 use glam::{Vec2, Vec3};
 use tonebench_app::{
-    gear::face,
+    gear::{face, lane_color, merge_face},
     render::{Quality, Renderer},
     scene::{
         Cable, Camera, Controls, Face, Finish, Item, KnobStyle, Light, Part, PartKind, Pose, Scene,
     },
 };
 use tonebench_dsp::{Descriptor, Effect, ParamSpec, Taper, find_effect};
+use tonebench_engine::{SPLIT, Side};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -38,6 +39,7 @@ fn main() -> Result<()> {
         "showcase" => showcase(),
         "full" => full_board(),
         "gear" => gear(),
+        "split" => split(),
         other => bail!("unknown scene {other}"),
     };
     if let Some(zoom) = options.zoom {
@@ -67,8 +69,11 @@ type Motion = fn(&mut Scene, f32);
 
 /// What changes between measured frames.
 const MOTIONS: &[(&str, Motion)] = &[
-    ("scrolling (everything is redrawn)", |scene, time| {
-        scene.camera.center.y = time.sin();
+    ("zooming (everything is redrawn)", |scene, time| {
+        scene.camera.pixels_per_mm = 4.4 + 0.001 * time.sin();
+    }),
+    ("scrolling", |scene, time| {
+        scene.camera.center.y = 150.0 * (4.0 * time).sin();
     }),
     ("dragging one pedal", |scene, time| {
         let pose = &mut scene.items[2].pose;
@@ -297,10 +302,12 @@ impl Gpu {
         let view = self.target(size).create_view(&Default::default());
         let tick = f64::from(self.queue.get_timestamp_period()) / 1e6;
         let (mut cpu, mut offscreen, mut present) = (Vec::new(), Vec::new(), Vec::new());
+        let mut frame = 0_u32;
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(1600) {
-            let time = start.elapsed().as_secs_f32();
-            animate(&mut scene, time);
+            // As if each frame took as long as on a fast display.
+            animate(&mut scene, frame as f32 / 120.0);
+            frame += 1;
             let mut encoder = self.device.create_command_encoder(&Default::default());
             encoder.write_timestamp(&queries, 0);
             let before = Instant::now();
@@ -619,16 +626,22 @@ fn item(face: &'static Face, x: f32, y: f32, led: f32) -> Item {
 
 /// A cable hanging between the output of one item and the input of the next.
 fn patch(from: &Item, to: &Item, color: Vec3) -> Cable {
-    let jack = |item: &Item, wanted: bool| {
-        item.face
-            .parts
-            .iter()
-            .find(|p| matches!(p.kind, PartKind::Jack { output } if output == wanted))
-            .map_or(Vec3::ZERO, |p| {
-                (item.pose.center + p.center).extend(item.pose.lift + item.face.height / 2.0)
-            })
-    };
-    let (a, b) = (jack(from, true), jack(to, false));
+    cable(jack(from, true, 0), jack(to, false, 0), color)
+}
+
+/// Position of an input or output of an item, counted from the top.
+fn jack(item: &Item, wanted: bool, index: usize) -> Vec3 {
+    item.face
+        .parts
+        .iter()
+        .filter(|p| matches!(p.kind, PartKind::Jack { output } if output == wanted))
+        .nth(index)
+        .map_or(Vec3::ZERO, |p| {
+            (item.pose.center + p.center).extend(item.pose.lift + item.face.height / 2.0)
+        })
+}
+
+fn cable(a: Vec3, b: Vec3, color: Vec3) -> Cable {
     let slack = 26.0;
     let points = (0..=12)
         .map(|i| {
@@ -814,6 +827,67 @@ fn gear() -> Scene {
         light: Light::default(),
         items,
         cables,
+    }
+}
+
+/// Two parallel lanes with a pedal each, and an amp with a switch.
+fn split() -> Scene {
+    let effect = |id| face(find_effect(id).expect("built in"));
+    let capture = tonebench_captures::EFFECTS
+        .iter()
+        .find(|effect| effect.id == "nam");
+    const LANE: f32 = 80.5;
+    let mut items = vec![
+        item(effect("overdrive"), -205.0, 20.0, 1.0),
+        item(face(&SPLIT), -105.0, 0.0, 0.0),
+        item(effect("chorus"), 0.0, 20.0 - LANE, 1.0),
+        item(effect("delay"), 0.0, 20.0 + LANE, 1.0),
+        item(merge_face(), 138.0, 0.0, 1.0),
+        item(face(capture.expect("built in")), 350.0, 0.0, 1.0),
+    ];
+    // Switches rest at either end.
+    items[4].controls.knobs = vec![0.75, 0.75, 0.3, 0.7, 1.0];
+    items[5].controls.knobs = vec![0.5, 0.6, 0.0, 1.0];
+    let lane = |from: &Item, output: usize, to: &Item, input: usize, color| {
+        lead(jack(from, true, output), jack(to, false, input), color)
+    };
+    let black = Vec3::new(0.02, 0.02, 0.022);
+    let [a, b] = [Side::A, Side::B].map(lane_color);
+    let cables = vec![
+        patch(&items[0], &items[1], black),
+        lane(&items[1], 0, &items[2], 0, a),
+        lane(&items[1], 1, &items[3], 0, b),
+        lane(&items[2], 0, &items[4], 0, a),
+        lane(&items[3], 0, &items[4], 1, b),
+        patch(&items[4], &items[5], black),
+    ];
+    Scene {
+        camera: Camera {
+            center: Vec2::new(90.0, 0.0),
+            pixels_per_mm: 3.2,
+        },
+        light: Light::default(),
+        items,
+        cables,
+    }
+}
+
+/// A lead between two heights, leaving and arriving level.
+fn lead(a: Vec3, b: Vec3, color: Vec3) -> Cable {
+    let pull = Vec3::X * 30.0;
+    let points = (0..=12)
+        .map(|i| {
+            let t = i as f32 / 12.0;
+            let (c, d) = (a.lerp(a + pull, t), (b - pull).lerp(b, t));
+            let middle = (a + pull).lerp(b - pull, t);
+            let across = c.lerp(middle, t).lerp(middle.lerp(d, t), t);
+            across.truncate().extend(16.0 - 48.0 * t * (1.0 - t))
+        })
+        .collect();
+    Cable {
+        points,
+        radius: 2.7,
+        color,
     }
 }
 

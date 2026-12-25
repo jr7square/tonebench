@@ -207,6 +207,18 @@ fn shade(s: Surface, n: vec3f, coat_n: vec3f, v: vec3f, lit: f32, open: f32) -> 
     return c;
 }
 
+// Oiled wood under a lamp of which `pool` arrives, seen `across` from the
+// middle of the view.
+fn wood(albedo: vec3f, n: vec3f, across: vec2f, pool: f32) -> vec3f {
+    let view = normalize(vec3f(-across * 0.34 + vec2f(0.0, frame.lean), 1.0));
+    let room = 0.4 + 0.6 * pool;
+    // Oil and wood reflect about equally widely, so one reflection serves both.
+    let r = reflect(-view, n);
+    let gloss = 0.068 + 0.9 * pow(1.0 - clamp(dot(n, view), 0.0, 1.0), 5.0);
+    return albedo * (frame.key * dot(n, frame.light) * pool + frame.ambient * room)
+        + gloss * (room_reflection(r, 0.47) * room + key_reflection(r, 0.47) * mix(0.15, 1.0, pool));
+}
+
 // ------------------------------------------------------------------- finishes
 
 const POWDER: i32 = 0;

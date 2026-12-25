@@ -17,7 +17,7 @@ use super::{lanes::Routed as _, pointer::BoardEvent, session::Block, view::View}
 use crate::{
     gear,
     motion::{BlockView, Board, Hover, Input, Intent},
-    render::Renderer,
+    render::{self, Renderer},
     scene::{Face, Item, PartKind, Scene},
 };
 
@@ -399,12 +399,13 @@ impl Stage {
 
     /// The shape that draws the board.
     #[must_use]
-    pub fn paint(&self, area: Rect) -> egui::PaintCallback {
+    pub fn paint(&self, ctx: &egui::Context, area: Rect) -> egui::PaintCallback {
         egui_wgpu::Callback::new_paint_callback(
             area,
             Paint {
                 scene: self.scene.clone(),
                 size: self.view.size(),
+                ctx: ctx.clone(),
             },
         )
     }
@@ -454,6 +455,19 @@ fn knob_part(face: &Face, wanted: usize) -> Option<usize> {
 struct Paint {
     scene: Arc<Mutex<Scene>>,
     size: [u32; 2],
+    ctx: egui::Context,
+}
+
+/// The usual way to use the graphics hardware, letting the renderer time itself.
+pub fn graphics_setup() -> egui_wgpu::WgpuSetup {
+    let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    let usual = setup.device_descriptor.clone();
+    setup.device_descriptor = Arc::new(move |adapter| {
+        let mut device = usual(adapter);
+        device.required_features |= render::useful_features(adapter);
+        device
+    });
+    setup.into()
 }
 
 /// Creates the renderer where [`Stage::paint`] finds it.
@@ -475,6 +489,9 @@ impl egui_wgpu::CallbackTrait for Paint {
         if let Some(renderer) = resources.get_mut::<Renderer>() {
             let scene = self.scene.lock().unwrap_or_else(PoisonError::into_inner);
             renderer.prepare(device, queue, encoder, &scene, self.size);
+            if renderer.is_draft() {
+                self.ctx.request_repaint();
+            }
         }
         Vec::new()
     }

@@ -249,7 +249,8 @@ impl Shell {
             self.stage.reveal(id);
             ctx.request_repaint();
         }
-        ui.painter().set(board_shape, self.stage.paint(area));
+        ui.painter()
+            .set(board_shape, self.stage.paint(ui.ctx(), area));
 
         self.gear_widgets(ui, clear);
         self.overlays(ui, clear);
@@ -842,6 +843,7 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
             .with_min_inner_size([760.0, 480.0]),
         wgpu_options: egui_wgpu::WgpuConfiguration {
             surface: egui_wgpu::SurfaceConfig::LOW_LATENCY,
+            wgpu_setup: stage::graphics_setup(),
             ..Default::default()
         },
         ..Default::default()
