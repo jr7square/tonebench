@@ -1,0 +1,400 @@
+//! Amplifiers that look like the one a capture was made of.
+//!
+//! Each look has the covering, grille cloth, panel and knobs that a family of
+//! real amps is known by. None shows a maker's name or logo.
+
+mod names;
+
+use glam::{Vec2, Vec3};
+use tonebench_dsp::Descriptor;
+
+pub use names::recognise;
+
+use super::builder::{Builder, LABEL_OFFSET, Name};
+use super::design::rgb;
+use super::{is_switch, pedal};
+use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
+
+macro_rules! looks {
+    ($($(#[$doc:meta])* $look:ident = $name:literal),* $(,)?) => {
+        /// What the gear of a capture looks like.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Look {
+            $($(#[$doc])* $look,)*
+            /// A stompbox in one of the usual colours.
+            Pedal(Paint),
+        }
+
+        impl Look {
+            /// Every look there is.
+            pub fn all() -> impl Iterator<Item = Self> {
+                let amps = [$(Self::$look),*].into_iter();
+                amps.chain(Paint::ALL.map(Self::Pedal))
+            }
+
+            /// Tells it from all others.
+            pub fn id(self) -> &'static str {
+                match self {
+                    $(Self::$look => concat!("amp-", $name),)*
+                    Self::Pedal(paint) => paint.id(),
+                }
+            }
+
+            fn art(self) -> Art {
+                match self {
+                    $(Self::$look => Art {
+                        name: concat!("amp-", $name),
+                        source: concat!(
+                            include_str!("common.wgsl"),
+                            include_str!(concat!($name, ".wgsl")),
+                        ),
+                    },)*
+                    Self::Pedal(_) => Art {
+                        name: "captured-pedal",
+                        source: include_str!("pedal.wgsl"),
+                    },
+                }
+            }
+        }
+    };
+}
+
+looks!(
+    /// American combos of the sixties: black, with silver cloth.
+    Blackface = "blackface",
+    /// American combos of the fifties, in lacquered tweed.
+    Tweed = "tweed",
+    /// British heads: black with gold piping and a gold panel.
+    Plexi = "plexi",
+    /// British combos with diamonds in their cloth.
+    Chime = "chime",
+    /// Heads behind a sheet of tread plate.
+    Rectifier = "rectifier",
+    /// Small Californian combos in hardwood and wicker.
+    Hardwood = "hardwood",
+    /// Black heads with a steel mesh and a silver panel.
+    Block = "block",
+    /// Ivory heads with a black mesh.
+    Ivory = "ivory",
+    /// Bright orange heads.
+    Orange = "orange",
+    /// Black British heads with white piping.
+    Stage = "stage",
+    /// Grey solid-state combos.
+    Jazz = "jazz",
+    /// Bass heads with blue and silver cloth.
+    Bass = "bass",
+    /// Hand-made heads in suede.
+    Boutique = "boutique",
+    /// Hot-rodded heads in purple.
+    Lead = "lead",
+    /// German heads in steel, lit from inside.
+    Steel = "steel",
+);
+
+/// The colour of a stompbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Paint {
+    Green,
+    Gold,
+    Black,
+    Orange,
+    Yellow,
+    Red,
+    Blue,
+    Silver,
+}
+
+impl Paint {
+    const ALL: [Self; 8] = [
+        Self::Green,
+        Self::Gold,
+        Self::Black,
+        Self::Orange,
+        Self::Yellow,
+        Self::Red,
+        Self::Blue,
+        Self::Silver,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Green => "pedal-green",
+            Self::Gold => "pedal-gold",
+            Self::Black => "pedal-black",
+            Self::Orange => "pedal-orange",
+            Self::Yellow => "pedal-yellow",
+            Self::Red => "pedal-red",
+            Self::Blue => "pedal-blue",
+            Self::Silver => "pedal-silver",
+        }
+    }
+
+    /// The enclosure and the lettering.
+    fn colors(self) -> (Finish, Vec3) {
+        let (light, dark) = (rgb(0xF6F1E4), rgb(0x17171A));
+        match self {
+            Self::Green => (Finish::PowderCoat(rgb(0x4E9A5B)), dark),
+            Self::Gold => (Finish::MetalFlake(rgb(0xC79A45)), dark),
+            Self::Black => (Finish::PowderCoat(rgb(0x1B1B1E)), light),
+            Self::Orange => (Finish::PowderCoat(rgb(0xE5702A)), dark),
+            Self::Yellow => (Finish::PowderCoat(rgb(0xE9BE2E)), dark),
+            Self::Red => (Finish::PowderCoat(rgb(0xB02A26)), light),
+            Self::Blue => (Finish::MetalFlake(rgb(0x2C5FAE)), light),
+            Self::Silver => (Finish::BrushedMetal(rgb(0xB9BCC2)), dark),
+        }
+    }
+}
+
+/// `common.wgsl` leaves room for these.
+const BORDER: f32 = 9.0;
+const PANEL: f32 = 38.0;
+/// Panel space at each end, for the lamp and the switch.
+const END: f32 = 32.0;
+
+/// Where the controls are.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Above,
+    Below,
+}
+
+struct Design {
+    size: Vec2,
+    corner: f32,
+    cover: Finish,
+    place: Place,
+    panel: Finish,
+    ink: Vec3,
+    knob: KnobStyle,
+    lamp: Vec3,
+}
+
+fn design(look: Look) -> Design {
+    let head = Vec2::new(236.0, 138.0);
+    let combo = Vec2::new(226.0, 172.0);
+    let black = Finish::Tolex(rgb(0x19191B));
+    let (cream, coal) = (rgb(0xF5EBD3), rgb(0x141416));
+    let red = rgb(0xFF2A1A);
+    match look {
+        Look::Blackface => Design {
+            size: combo,
+            corner: 5.0,
+            cover: black,
+            place: Place::Above,
+            panel: Finish::PowderCoat(rgb(0x121214)),
+            ink: rgb(0xF2F2EE),
+            knob: KnobStyle::Bakelite,
+            lamp: red,
+        },
+        Look::Tweed => Design {
+            size: combo,
+            corner: 7.0,
+            cover: Finish::PowderCoat(rgb(0xC79A4E)),
+            place: Place::Above,
+            panel: Finish::BrushedMetal(rgb(0xC9CCD0)),
+            ink: coal,
+            knob: KnobStyle::Pointer(rgb(0x1A1413)),
+            lamp: red,
+        },
+        Look::Plexi => Design {
+            size: head,
+            corner: 5.0,
+            cover: black,
+            place: Place::Below,
+            panel: Finish::BrushedMetal(rgb(0xD0A44E)),
+            ink: coal,
+            knob: KnobStyle::Capped(rgb(0xE2B75C)),
+            lamp: red,
+        },
+        Look::Chime => Design {
+            size: combo,
+            corner: 5.0,
+            cover: black,
+            place: Place::Above,
+            panel: Finish::PowderCoat(rgb(0x6B2A20)),
+            ink: cream,
+            knob: KnobStyle::Pointer(rgb(0x121214)),
+            lamp: red,
+        },
+        Look::Rectifier => Design {
+            size: head,
+            corner: 5.0,
+            cover: Finish::Tolex(rgb(0x121214)),
+            place: Place::Below,
+            panel: Finish::PowderCoat(rgb(0x141416)),
+            ink: rgb(0xE8E8E8),
+            knob: KnobStyle::Metal,
+            lamp: red,
+        },
+        Look::Hardwood => Design {
+            size: Vec2::new(212.0, 172.0),
+            corner: 5.0,
+            cover: Finish::PowderCoat(rgb(0x7A4322)),
+            place: Place::Above,
+            panel: Finish::PowderCoat(rgb(0x161514)),
+            ink: cream,
+            knob: KnobStyle::Fluted,
+            lamp: red,
+        },
+        Look::Block => Design {
+            size: head,
+            corner: 5.0,
+            cover: black,
+            place: Place::Below,
+            panel: Finish::BrushedMetal(rgb(0xAEB1B6)),
+            ink: coal,
+            knob: KnobStyle::Fluted,
+            lamp: red,
+        },
+        Look::Ivory => Design {
+            size: head,
+            corner: 5.0,
+            cover: Finish::Tolex(rgb(0xDDD4BD)),
+            place: Place::Below,
+            panel: Finish::PowderCoat(rgb(0x161618)),
+            ink: cream,
+            knob: KnobStyle::Cream,
+            lamp: rgb(0x3D8BFF),
+        },
+        Look::Orange => Design {
+            size: head,
+            corner: 6.0,
+            cover: Finish::Tolex(rgb(0xE8641A)),
+            place: Place::Below,
+            panel: Finish::PowderCoat(rgb(0xF0EADB)),
+            ink: coal,
+            knob: KnobStyle::Fluted,
+            lamp: rgb(0xFF7A1F),
+        },
+        Look::Stage => Design {
+            size: head,
+            corner: 4.0,
+            cover: Finish::Tolex(rgb(0x141416)),
+            place: Place::Below,
+            panel: Finish::BrushedMetal(rgb(0x55585D)),
+            ink: rgb(0xF4F4F4),
+            knob: KnobStyle::Pointer(rgb(0x0F0F10)),
+            lamp: red,
+        },
+        Look::Jazz => Design {
+            size: combo,
+            corner: 4.0,
+            cover: Finish::Tolex(rgb(0x3A3D40)),
+            place: Place::Above,
+            panel: Finish::BrushedMetal(rgb(0x2A2C30)),
+            ink: rgb(0xDDE9F2),
+            knob: KnobStyle::Capped(rgb(0xC6CBD1)),
+            lamp: red,
+        },
+        Look::Bass => Design {
+            size: Vec2::new(244.0, 142.0),
+            corner: 5.0,
+            cover: black,
+            place: Place::Below,
+            panel: Finish::BrushedMetal(rgb(0xC3C7CC)),
+            ink: rgb(0x16305E),
+            knob: KnobStyle::Capped(rgb(0xD6DADF)),
+            lamp: red,
+        },
+        Look::Boutique => Design {
+            size: head,
+            corner: 6.0,
+            cover: Finish::PowderCoat(rgb(0x6E6A66)),
+            place: Place::Below,
+            panel: Finish::PowderCoat(rgb(0x1B1A19)),
+            ink: rgb(0xEBCF93),
+            knob: KnobStyle::Capped(rgb(0xDDB468)),
+            lamp: rgb(0xFFB347),
+        },
+        Look::Lead => Design {
+            size: head,
+            corner: 5.0,
+            cover: Finish::Tolex(rgb(0x4B2A66)),
+            place: Place::Below,
+            panel: Finish::PowderCoat(rgb(0x141316)),
+            ink: rgb(0xF1ECF6),
+            knob: KnobStyle::Pointer(rgb(0xEDE8DC)),
+            lamp: red,
+        },
+        Look::Steel => Design {
+            size: head,
+            corner: 4.0,
+            cover: Finish::Tolex(rgb(0x131416)),
+            place: Place::Below,
+            panel: Finish::BrushedMetal(rgb(0x8E9399)),
+            ink: coal,
+            knob: KnobStyle::Metal,
+            lamp: rgb(0x4DA8FF),
+        },
+        Look::Pedal(paint) => {
+            let (cover, ink) = paint.colors();
+            Design {
+                size: Vec2::new(82.0, pedal::LENGTH),
+                corner: 6.0,
+                cover,
+                place: Place::Above,
+                panel: cover,
+                ink,
+                knob: KnobStyle::Fluted,
+                lamp: red,
+            }
+        }
+    }
+}
+
+/// The face of an effect that plays a capture of such gear.
+pub fn face(effect: &Descriptor, look: Look) -> Face {
+    let design = design(look);
+    if let Look::Pedal(_) = look {
+        return stompbox(effect, look, &design);
+    }
+    let Design { size, ink, .. } = design;
+    let mut builder = Builder::new(size);
+    let y = match design.place {
+        Place::Above => BORDER + PANEL / 2.0,
+        Place::Below => size.y - BORDER - PANEL / 2.0,
+    };
+    let panel = Vec2::new(size.x - 2.0 * BORDER, PANEL);
+    builder.plate(0.0, y, panel, 2.0, 0.8, design.panel);
+    builder.screws(0.0, y, panel);
+    let count = effect.params.len();
+    let pitch = ((panel.x - 2.0 * END) / count.max(1) as f32).min(36.0);
+    let knob_y = y - LABEL_OFFSET / 2.0 - 0.6;
+    for (param, spec) in effect.params.iter().enumerate() {
+        let x = (param as f32 - (count - 1) as f32 / 2.0) * pitch;
+        let text = &spec.name.to_uppercase();
+        let name = Name { param, text };
+        if is_switch(spec) {
+            builder.toggle(x, knob_y, name, ink);
+        } else {
+            builder.knob(x, knob_y, 9.0, design.knob, name, ink);
+        }
+    }
+    let end = (panel.x - END) / 2.0;
+    builder.led(-end, y, 3.2, design.lamp);
+    builder.footswitch(end, y, 6.0);
+    builder.finish_with(60.0, design.corner, design.cover, look.art())
+}
+
+fn stompbox(effect: &Descriptor, look: Look, design: &Design) -> Face {
+    let mut builder = Builder::new(design.size);
+    let ink = design.ink;
+    // Two rows of two, for the four parameters that captures have.
+    for (param, spec) in effect.params.iter().enumerate() {
+        let x = if param % 2 == 0 { -20.0 } else { 20.0 };
+        let y = 21.0 + 30.0 * (param / 2) as f32;
+        let text = &spec.name.to_uppercase();
+        let name = Name { param, text };
+        if is_switch(spec) {
+            builder.toggle(x, y, name, ink);
+        } else {
+            builder.bare_knob((x, y), 8.5, design.knob, name, ink);
+        }
+    }
+    let name = (Font::Michroma, Print::Ink, ink);
+    builder.title((0.0, 80.0), "CAPTURE", 5.6, name);
+    builder.led(0.0, 9.0, 1.8, design.lamp);
+    builder.footswitch(0.0, 106.0, 6.6);
+    builder.finish_with(pedal::THICKNESS, design.corner, design.cover, look.art())
+}
