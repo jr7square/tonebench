@@ -2,8 +2,36 @@
 
 use crate::circuit::{Circuit, Node};
 use crate::live::{Schematic, Stage};
-use crate::measure::{db, sine, tone_level};
+use crate::measure::{alias_level, db, effect, run, sine, tone_level};
 use crate::part::Part;
+
+/// Level in dB of the strongest component that belongs to no harmonic of the note,
+/// against the whole output: some pedals leave little of the note itself.
+pub(super) fn alias_against_all(output: &[f32], hz: f32, rate: f32) -> f32 {
+    let last = &output[output.len() / 2..];
+    let mean = last.iter().sum::<f32>() / last.len() as f32;
+    let power = last.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / last.len() as f32;
+    let note = db(tone_level(output, hz, rate)) - db((2.0 * power).sqrt());
+    alias_level(output, hz, rate) + note
+}
+
+/// The worst of it for loud notes from the middle of the neck to an octave above its
+/// end, at common rates.
+pub(super) fn worst_alias(id: &str, settings: &[(&str, f32)]) -> f32 {
+    let mut worst = f32::MIN;
+    for rate in [44_100.0, 48_000.0, 96_000.0] {
+        for hz in [440.0, 784.0, 1046.5, 1318.5, 1864.7, 2637.0] {
+            let output = run(
+                &mut *effect(id, rate, settings),
+                &sine(hz, 0.7, rate, 40_000),
+            );
+            let level = alias_against_all(&output, hz, rate);
+            println!("{id}: {level:.1} dB, {hz} Hz at {rate}");
+            worst = worst.max(level);
+        }
+    }
+    worst
+}
 
 /// Small-signal gain in dB of a stage at these values of the parameters, with an
 /// input that rests at zero.

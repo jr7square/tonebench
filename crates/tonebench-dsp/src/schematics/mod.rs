@@ -206,9 +206,7 @@ impl Gyrator {
 mod tests {
     use super::*;
     use crate::live::distance_from_simulator;
-    use crate::measure::{
-        NORMAL, alias_level, boost, chord, db, effect, run, sine, tone_level, treble_while,
-    };
+    use crate::measure::{NORMAL, boost, chord, db, effect, run, sine, treble_while};
     use crate::{Kind, find_effect};
 
     /// Runs a check for every pedal at the same time and reports all that fail.
@@ -280,12 +278,7 @@ mod tests {
             for (rate, hz) in [(44_100.0, 1318.5), (48_000.0, 659.3)] {
                 let input = sine(hz, 1.0, rate, 40_000);
                 let output = run(&mut *effect(id, rate, &all_up), &input);
-                let last = &output[20_000..];
-                let mean = last.iter().sum::<f32>() / last.len() as f32;
-                let power =
-                    last.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / last.len() as f32;
-                let note = db(tone_level(&output, hz, rate)) - db((2.0 * power).sqrt());
-                let level = alias_level(&output, hz, rate) + note;
+                let level = testing::alias_against_all(&output, hz, rate);
                 expect(level < -60.0, || {
                     format!("{id}: {level} dB, {hz} Hz at {rate}")
                 })?;
