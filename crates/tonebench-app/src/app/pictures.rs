@@ -45,6 +45,7 @@ pictures!(
     "phaser",
     "reverb",
     "sandstone",
+    "skylark",
     "split",
     "summit",
     "tremolo",

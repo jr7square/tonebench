@@ -25,7 +25,7 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(beacon, sandstone,);
+pedals!(beacon, sandstone, skylark,);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]
@@ -78,6 +78,20 @@ impl Chip {
             low: self.reach[0],
             high: self.reach[1],
         }
+    }
+}
+
+/// A small NPN transistor of silicon by its current gain. The saturation current
+/// is assumed: it gives the usual 0.65 V at 1 mA.
+fn npn([collector, base, emitter]: [Node; 3], forward: f64) -> Part {
+    Part::Transistor {
+        collector,
+        base,
+        emitter,
+        saturation: 1.2e-14,
+        forward,
+        reverse: 4.0,
+        pnp: false,
     }
 }
 
