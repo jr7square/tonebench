@@ -95,8 +95,8 @@ pub(crate) fn tone_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     (2.0 * re.hypot(im) / sum) as f32
 }
 
-/// Level in dB, relative to the loudest harmonic of `hz`, of the strongest component
-/// up to 20 kHz that is not one. Uses the last 32768 samples.
+/// Level in dB, relative to the fundamental, of the strongest component up to
+/// 20 kHz that is not a harmonic of `hz`. Uses the last 32768 samples.
 pub(crate) fn alias_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     const LEN: usize = 32_768;
     let signal = &signal[signal.len() - LEN..];
@@ -110,15 +110,15 @@ pub(crate) fn alias_level(signal: &[f32], hz: f32, rate: f32) -> f32 {
     let spacing = f64::from(hz) * LEN as f64 / f64::from(rate);
     let nearest = |i: usize| (i as f64 - (i as f64 / spacing).round() * spacing).abs();
     let limit = (20_000.0 / rate * LEN as f32) as usize;
-    let loudest = (0..limit)
-        .filter(|i| *i as f64 > 0.5 * spacing && nearest(*i) < 2.0)
+    let fundamental = (0..limit)
+        .filter(|i| (*i as f64 - spacing).abs() < 2.0)
         .map(power)
         .fold(0.0, f64::max);
     let alias = (0..limit)
         .filter(|i| nearest(*i) > 5.0)
         .map(power)
         .fold(0.0, f64::max);
-    (10.0 * (alias / loudest).log10()) as f32
+    (10.0 * (alias / fundamental).log10()) as f32
 }
 
 /// In-place radix-2 transform.
@@ -163,28 +163,42 @@ pub(crate) fn loudness(signal: &[f32], rate: f32) -> f32 {
 /// while a low note plays. Returns the worst level above about 3 kHz, where
 /// zipper noise would be, in dB relative to the output.
 pub(crate) fn roughness_while_moving(id: &str, amplitude: f32) -> f32 {
+    let params = find_effect(id).expect("effect exists").params;
+    (0..params.len())
+        .map(|index| {
+            let [treble, all] = treble_while(id, &[], index, amplitude, |step| step as f32 / 30.0);
+            db(treble / all)
+        })
+        .fold(f32::MIN, f32::max)
+}
+
+/// The peak above about 3 kHz, and that of everything, while a low note plays and
+/// a parameter goes where `travel` says, in forty steps.
+pub(crate) fn treble_while(
+    id: &str,
+    settings: &[(&str, f32)],
+    index: usize,
+    amplitude: f32,
+    travel: impl Fn(usize) -> f32,
+) -> [f32; 2] {
     const STEP: usize = 800;
     let rate = 48_000.0;
-    let params = find_effect(id).expect("effect exists").params;
+    let param = &find_effect(id).expect("effect exists").params[index];
     let input = sine(220.0, amplitude, rate, 40 * STEP);
     let cut = Coefficients::high_pass(3000.0, 0.7, rate);
     let peak = |x: &[f32]| x.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
-    let mut worst = f32::MIN;
-    for (index, param) in params.iter().enumerate() {
-        let mut fx = effect(id, rate, &[(param.id, param.min)]);
-        let mut output = Vec::new();
-        for (i, block) in input.chunks(STEP).enumerate() {
-            fx.set_param(index, param.from_travel(i as f32 / 30.0));
-            output.extend(run(&mut *fx, block));
-        }
-        let mut filters = [Svf::default(); 4];
-        let treble: Vec<f32> = output
-            .iter()
-            .map(|x| filters.iter_mut().fold(*x, |x, f| f.tick(&cut, x)))
-            .collect();
-        // Skips the onset of the note itself.
-        let level = db(peak(&treble[STEP..]) / peak(&output));
-        worst = worst.max(level);
+    let start = (param.id, param.from_travel(travel(0)));
+    let mut fx = effect(id, rate, &[settings, &[start]].concat());
+    let mut output = Vec::new();
+    for (i, block) in input.chunks(STEP).enumerate() {
+        fx.set_param(index, param.from_travel(travel(i)));
+        output.extend(run(&mut *fx, block));
     }
-    worst
+    let mut filters = [Svf::default(); 4];
+    let treble: Vec<f32> = output
+        .iter()
+        .map(|x| filters.iter_mut().fold(*x, |x, f| f.tick(&cut, x)))
+        .collect();
+    // Skips the onset of the note itself.
+    [peak(&treble[STEP..]), peak(&output)]
 }

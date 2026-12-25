@@ -10,7 +10,7 @@
 //! `circuit.rs` solves the same parts in a different, slow way, and the tests
 //! compare the two.
 
-use crate::part::{Node, Part, VT, pair_up};
+use crate::part::{Node, Part, VT, pair_up, part_turns};
 use crate::{
     Effect, ParamSpec, Ramp, Taper,
     drive::VOLTS,
@@ -145,6 +145,8 @@ struct Network<const P: usize> {
     /// Room for solving: every row has the unknowns, then the right-hand sides.
     work: Vec<f64>,
     calm: Calm<P>,
+    /// Whether it uses that. Steps of changing length need voltages it leaves out.
+    glides: bool,
 }
 
 /// The network once more, for when every op-amp amplifies without clipping or slewing
@@ -317,6 +319,7 @@ impl<const P: usize> State<P> {
         self.earlier = other.earlier;
         self.op_amps.copy_from_slice(&other.op_amps);
         self.calm = other.calm;
+        self.at_rest.copy_from_slice(&other.at_rest);
     }
 
     fn is_close(&self, other: &Self) -> bool {
@@ -357,6 +360,7 @@ impl<const P: usize> Network<P> {
             renew: vec![[0.0; 2]; stores],
             work: vec![0.0; unknowns * (unknowns + stores + 2 + ports)],
             calm: Calm::new(&[], stores),
+            glides: true,
         };
         network.turn(values, true);
         network.calm = Calm::new(&network.bends, stores);
@@ -451,6 +455,15 @@ impl<const P: usize> Network<P> {
                     match *part {
                         Part::Supply(_, volts) => add(branch, supply, volts),
                         _ => add(branch, input, 1.0),
+                    }
+                }
+                Part::Transformer { near, far, ratio } => {
+                    branch += 1;
+                    for (node, turns) in part_turns(near, far, ratio) {
+                        add(node, branch - 1, -turns);
+                        if node > 0 {
+                            add(branch, node - 1, turns);
+                        }
                     }
                 }
                 Part::Diode {
@@ -568,7 +581,7 @@ impl<const P: usize> Network<P> {
         }
         eliminate(&mut self.work, n, width);
         self.read(width);
-        if !at_rest {
+        if self.glides && !at_rest {
             self.fold();
         }
     }
@@ -640,7 +653,10 @@ impl<const P: usize> Network<P> {
                     read(port, plus, minus, 1.0);
                     port += 1;
                 }
-                Part::Resistor(..) | Part::Supply(..) | Part::Input(_) => {}
+                Part::Resistor(..)
+                | Part::Supply(..)
+                | Part::Input(_)
+                | Part::Transformer { .. } => {}
             }
         }
         read(ports + stores, self.stage.output, 0, 1.0);
@@ -876,7 +892,7 @@ impl<const P: usize> Network<P> {
             return output;
         }
         self.solve(state, input, 1.0, false);
-        state.calm = self.is_calm(&state.ports, &state.op_amps);
+        state.calm = self.glides && self.is_calm(&state.ports, &state.op_amps);
         let voltages = &state.at_rest;
         for ((store, voltage), [gain, keep]) in
             state.stores.iter_mut().zip(voltages).zip(&self.renew)
@@ -1373,8 +1389,211 @@ impl<const P: usize> Player for Playing<P> {
     }
 }
 
-fn player(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
-    fn sized<const P: usize>(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
+/// Swing of the output over a long step, as a share of how far it has been moving
+/// lately, above which it counts as a jump.
+const JUMP: f64 = 0.04;
+/// How much more or less that may be than in the long step before, or else there
+/// is a corner in between.
+const BEND: f64 = 0.0015;
+/// Parts of a sample in which a jump is followed.
+const SPLIT: usize = 6;
+/// How much of the known range of the output is forgotten in every long step.
+const FORGET: f64 = 2e-5;
+
+/// A stage played in steps of two samples while it is calm, and in small parts of
+/// one where its output jumps. Fuzz pedals jump twice in every wave and hardly
+/// move in between, so this is both cheaper and cleaner than even steps. The
+/// output is two samples late. It is the average over each sample, which softens
+/// jumps shorter than that before they alias.
+struct Striding<const P: usize> {
+    long: Network<P>,
+    short: Network<P>,
+    strides: [Stride<P>; 2],
+}
+
+#[derive(Clone, Debug)]
+struct Stride<const P: usize> {
+    state: State<P>,
+    /// The state before a long step that may have to be taken back.
+    before: State<P>,
+    /// Whether the state is one of the long network.
+    is_long: bool,
+    calm: bool,
+    /// First input of a pair, if it is waiting for the second.
+    waiting: Option<f64>,
+    /// Input at the end of the last pair, and the outputs of that pair.
+    input: f64,
+    output: [f64; 2],
+    /// How far the output went in the last long step.
+    slope: f64,
+    /// Output at the very end of the last pair, and between what it has been.
+    end: f64,
+    range: [f64; 2],
+}
+
+impl<const P: usize> Stride<P> {
+    fn new(network: &Network<P>) -> Self {
+        Self {
+            state: network.state(),
+            before: network.state(),
+            is_long: true,
+            calm: true,
+            waiting: None,
+            input: 0.0,
+            output: [0.0; 2],
+            end: 0.0,
+            slope: 0.0,
+            range: [0.0; 2],
+        }
+    }
+
+    fn copy(&mut self, other: &Self) {
+        self.state.copy(&other.state);
+        self.is_long = other.is_long;
+        self.calm = other.calm;
+        self.waiting = other.waiting;
+        self.input = other.input;
+        self.output = other.output;
+        self.end = other.end;
+        self.slope = other.slope;
+        self.range = other.range;
+    }
+
+    /// Carries the state over to steps of another length.
+    fn change(&mut self, from: &Network<P>, to: &Network<P>) {
+        let voltages = &self.state.at_rest;
+        let conductances = from.renew.iter().zip(&to.renew);
+        for ((store, v), ([old, _], [new, _])) in
+            (self.state.stores.iter_mut().zip(voltages)).zip(conductances)
+        {
+            *store += 0.5 * (new - old) * v;
+        }
+        self.state.earlier = self.state.ports;
+        self.is_long = !self.is_long;
+    }
+
+    #[inline]
+    fn tick(&mut self, long: &Network<P>, short: &Network<P>, input: f64) -> f64 {
+        let Some(first) = self.waiting.take() else {
+            self.waiting = Some(input);
+            return self.output[0];
+        };
+        let late = self.output[1];
+        let before = self.end;
+        let [low, high] = self.range;
+        let far = JUMP * (high - low) + 1e-9;
+        let bent = BEND * (high - low) + 1e-9;
+        if self.calm {
+            if !self.is_long {
+                self.change(short, long);
+            }
+            self.before.copy(&self.state);
+            let end = long.tick(&mut self.state, input);
+            if (end - before).abs() < far && (end - before - self.slope).abs() < bent {
+                self.slope = end - before;
+                self.output = [0.75 * before + 0.25 * end, 0.25 * before + 0.75 * end];
+                self.end = end;
+                self.input = input;
+                self.widen();
+                return late;
+            }
+            self.state.copy(&self.before);
+        }
+        if self.is_long {
+            self.change(long, short);
+        }
+        self.output = [first, input].map(|x| {
+            let mut sum = 0.5 * self.end;
+            for n in 1..=SPLIT {
+                let part = n as f64 / SPLIT as f64;
+                self.end = short.tick(&mut self.state, self.input + part * (x - self.input));
+                sum += self.end;
+            }
+            self.input = x;
+            (sum - 0.5 * self.end) / SPLIT as f64
+        });
+        self.widen();
+        self.calm =
+            (self.end - before).abs() < far && (self.end - before - self.slope).abs() < bent;
+        self.slope = self.end - before;
+        late
+    }
+
+    fn widen(&mut self) {
+        let [low, high] = &mut self.range;
+        *low = (*low + FORGET * (self.end - *low)).min(self.end);
+        *high = (*high + FORGET * (self.end - *high)).max(self.end);
+    }
+}
+
+impl<const P: usize> Player for Striding<P> {
+    fn rest(&mut self, values: &[f64], input: f64) -> f64 {
+        self.short.turn(values, false);
+        let [left, _] = &mut self.strides;
+        let output = self.long.rest(values, &mut left.state, input);
+        left.is_long = true;
+        left.calm = true;
+        left.waiting = None;
+        left.input = input;
+        left.output = [output; 2];
+        left.end = output;
+        left.slope = 0.0;
+        left.range = [output; 2];
+        self.part();
+        output
+    }
+
+    fn turn(&mut self, values: &[f64]) {
+        // A capacitor whose value changes keeps its charge in either length.
+        self.long.turn(values, false);
+        self.short.turn(values, false);
+    }
+
+    fn part(&mut self) {
+        let [left, right] = &mut self.strides;
+        right.copy(left);
+    }
+
+    fn is_together(&self) -> bool {
+        let [left, right] = &self.strides;
+        left.is_long == right.is_long
+            && left.calm == right.calm
+            && (left.end - right.end).abs() < 1e-7
+            && left.state.is_close(&right.state)
+    }
+
+    fn tick(&mut self, [l, r]: [f64; 2], linked: bool) -> [f64; 2] {
+        let [left, right] = &mut self.strides;
+        let l = left.tick(&self.long, &self.short, l);
+        let r = if linked {
+            l
+        } else {
+            right.tick(&self.long, &self.short, r)
+        };
+        [l, r]
+    }
+}
+
+fn player(stage: &'static Stage, values: &[f64], rate: f64, pace: Pace) -> Box<dyn Player> {
+    fn sized<const P: usize>(
+        stage: &'static Stage,
+        values: &[f64],
+        rate: f64,
+        pace: Pace,
+    ) -> Box<dyn Player> {
+        if pace == Pace::Striding {
+            let [long, short] = [0.5, SPLIT as f64].map(|steps| {
+                let mut network = Network::<P>::new(stage, values, steps * rate);
+                network.glides = false;
+                network
+            });
+            let strides = [Stride::new(&long), Stride::new(&long)];
+            return Box::new(Striding {
+                long,
+                short,
+                strides,
+            });
+        }
         let network = Network::<P>::new(stage, values, rate);
         let states = [network.state(), network.state()];
         Box::new(Playing { network, states })
@@ -1383,7 +1602,7 @@ fn player(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
         ($ports:expr, $($count:literal)*) => {
             // A size of its own for each, so that the compiler can unroll loops.
             match $ports {
-                $($count => sized::<$count>(stage, values, rate),)*
+                $($count => sized::<$count>(stage, values, rate, pace),)*
                 count => unreachable!("{count} nonlinear ports are too many"),
             }
         };
@@ -1430,16 +1649,38 @@ impl Player for Halved {
     }
 }
 
-/// An effect that plays a schematic.
-pub(crate) fn play(schematic: &'static Schematic, rate: f32) -> Box<dyn Effect> {
-    play_finely(schematic, rate, &[])
+/// Which steps a schematic is played in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Even,
+    Striding,
 }
 
-/// The same with these stages at twice the rate, for diodes that turn an op-amp's
-/// already steep edges into far steeper ones, which would alias.
+/// An effect that plays a schematic.
+pub(crate) fn play(schematic: &'static Schematic, rate: f32) -> Box<dyn Effect> {
+    play_at(schematic, rate, Pace::Even, &[])
+}
+
+/// The same for pedals that jump between the ends of their range, as fuzz does,
+/// see [`Striding`].
+pub(crate) fn play_fuzz(schematic: &'static Schematic, rate: f32) -> Box<dyn Effect> {
+    play_at(schematic, rate, Pace::Striding, &[])
+}
+
+/// The same as [`play`] with these stages at twice the rate, for diodes that turn an
+/// op-amp's already steep edges into far steeper ones, which would alias.
 pub(crate) fn play_finely(
     schematic: &'static Schematic,
     rate: f32,
+    halved: &[usize],
+) -> Box<dyn Effect> {
+    play_at(schematic, rate, Pace::Even, halved)
+}
+
+fn play_at(
+    schematic: &'static Schematic,
+    rate: f32,
+    pace: Pace,
     halved: &[usize],
 ) -> Box<dyn Effect> {
     let oversampler = Oversampler::new(rate);
@@ -1450,10 +1691,10 @@ pub(crate) fn play_finely(
     let stages = schematic.stages.iter();
     let player_at = |(index, stage): (usize, &'static Stage)| -> Box<dyn Player> {
         if halved.contains(&index) {
-            let (player, input) = (player(stage, &values, 2.0 * fine), [0.0; 2]);
+            let (player, input) = (player(stage, &values, 2.0 * fine, pace), [0.0; 2]);
             Box::new(Halved { player, input })
         } else {
-            player(stage, &values, fine)
+            player(stage, &values, fine, pace)
         }
     };
     let mut live = Live {
@@ -1571,7 +1812,7 @@ pub(crate) fn distance_from_simulator(schematic: &'static Schematic, values: &[f
         .map(|stage| {
             let mut parts = Vec::new();
             (stage.parts)(values, &mut parts);
-            let mut player = player(stage, values, RATE);
+            let mut player = player(stage, values, RATE, Pace::Even);
             let circuit = crate::circuit::Circuit::with_input(&parts, RATE, volts);
             volts = player.rest(values, volts);
             (player, circuit, stage.output)
@@ -1597,7 +1838,8 @@ pub(crate) fn distance_from_simulator(schematic: &'static Schematic, values: &[f
 mod tests {
     use super::*;
     use crate::part::Part::{
-        Capacitor as C, Diode, Inductor, Input, Jfet, OpAmp, Ota, Resistor as R, Supply, Transistor,
+        Capacitor as C, Diode, Inductor, Input, Jfet, OpAmp, Ota, Resistor as R, Supply,
+        Transformer, Transistor,
     };
 
     fn diode(from: Node, to: Node) -> Part {
@@ -1676,6 +1918,36 @@ mod tests {
         parts.push(R(8, 0, 10e3));
     }
 
+    /// A transformer with a tapped winding that feeds two diodes.
+    fn rectifier(knobs: &[f64], parts: &mut Vec<Part>) {
+        parts.extend([Input(1), C(1, 2, 10e-6), R(2, 3, 1e3)]);
+        parts.push(Inductor(3, 0, 0.5));
+        for far in [[4, 0], [0, 5]] {
+            parts.push(Transformer {
+                near: [3, 0],
+                far,
+                ratio: 1.0 + knobs[0],
+            });
+        }
+        parts.extend([diode(4, 6), diode(5, 6), R(6, 0, 10e3)]);
+    }
+
+    #[test]
+    fn a_transformer_keeps_its_ratio_and_the_power() {
+        let mut parts = vec![Input(1), R(1, 2, 100.0), Inductor(2, 0, 1e3)];
+        parts.push(Transformer {
+            near: [2, 0],
+            far: [0, 3],
+            ratio: 3.0,
+        });
+        parts.push(R(3, 0, 900.0));
+        // The load looks like 100 ohms from the near side.
+        let mut circuit = crate::circuit::Circuit::new(&parts, 48_000.0);
+        let far = circuit.tick(1.0, 3);
+        assert!((far + 1.5).abs() < 1e-3, "{far}");
+        assert!((circuit.voltage(2) - 0.5).abs() < 1e-3);
+    }
+
     static SPEC: [ParamSpec; 1] = [ParamSpec {
         id: "x",
         name: "X",
@@ -1686,7 +1958,15 @@ mod tests {
         taper: Taper::Linear,
     }];
 
-    static CIRCUITS: [Schematic; 3] = [
+    static CIRCUITS: [Schematic; 4] = [
+        Schematic {
+            params: &SPEC,
+            stages: &[Stage {
+                parts: rectifier,
+                output: 6,
+            }],
+            gain: 1.0,
+        },
         Schematic {
             params: &SPEC,
             stages: &[Stage {
@@ -1719,6 +1999,27 @@ mod tests {
             for knob in [0.0, 0.7, 1.0] {
                 let error = distance_from_simulator(schematic, &[knob]);
                 assert!(error < 0.05, "{index} at {knob}: {error}");
+            }
+        }
+    }
+
+    /// The harmonics tell, as the two are not equally late.
+    #[test]
+    fn long_steps_sound_like_even_ones() {
+        use crate::measure::{db, run, sine, tone_level};
+        for (index, schematic) in CIRCUITS.iter().enumerate() {
+            for peak in [0.001, 0.05, 1.0] {
+                let input = sine(330.0, peak, 48_000.0, 48_000);
+                let levels = [play, play_fuzz].map(|play| {
+                    let output = run(&mut *play(schematic, 48_000.0), &input);
+                    [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+                        .map(|n| db(tone_level(&output, 330.0 * n, 48_000.0)))
+                });
+                let loudest = levels[0].into_iter().fold(f32::MIN, f32::max);
+                for (even, long) in levels[0].iter().zip(&levels[1]) {
+                    let is_same = (even - long).abs() < 0.3 || even.max(*long) < loudest - 50.0;
+                    assert!(is_same, "{index} at {peak}: {levels:.2?}");
+                }
             }
         }
     }

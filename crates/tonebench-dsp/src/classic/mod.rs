@@ -6,7 +6,6 @@
 //! was inspired by.
 
 mod analog;
-mod breakwater;
 mod bucket;
 mod candela;
 mod capstan;
@@ -14,6 +13,7 @@ mod capstan;
 mod checks;
 mod emerald;
 mod governor;
+mod grotto;
 mod halcyon;
 mod honeycomb;
 mod keystone;
@@ -55,7 +55,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     candela::DESCRIPTOR,
     governor::DESCRIPTOR,
     odeon::DESCRIPTOR,
-    breakwater::DESCRIPTOR,
+    grotto::DESCRIPTOR,
     stillwater::DESCRIPTOR,
 ];
 

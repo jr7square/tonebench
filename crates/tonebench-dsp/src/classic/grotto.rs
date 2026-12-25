@@ -33,14 +33,14 @@ static PARAMS: [ParamSpec; 3] = [
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
-    id: "breakwater",
-    name: "Breakwater",
+    id: "grotto",
+    name: "Grotto",
     kind: Kind::Reverb,
     about: "Splashy, dripping spring reverb. Dwell drives the springs harder, \
-            for anything from a hint of room to a wave that breaks over the whole song.",
+            for anything from a hint of room to a cave full of falling drops.",
     inspired_by: Some("Fender Reverb Unit 6G15 (1961)"),
     params: &PARAMS,
-    create: |rate| Box::new(Breakwater::new(rate)),
+    create: |rate| Box::new(Grotto::new(rate)),
 };
 
 /// From the input to the grid of the 6K6: a 12AT7 with a tenth of its load tapped,
@@ -65,7 +65,7 @@ fn coefficients([dwell, mixer, tone]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-struct Breakwater {
+struct Grotto {
     controls: Controls<3, 3>,
     coupling: [Analog; 2],
     core: Bend,
@@ -75,7 +75,7 @@ struct Breakwater {
     mixer: (f32, OnePole),
 }
 
-impl Breakwater {
+impl Grotto {
     fn new(rate: f32) -> Self {
         Self {
             controls: Controls::new(&PARAMS, rate, coefficients),
@@ -106,7 +106,7 @@ impl Breakwater {
     }
 }
 
-impl Effect for Breakwater {
+impl Effect for Grotto {
     fn set_param(&mut self, index: usize, value: f32) {
         self.controls.set(index, value);
     }
@@ -142,7 +142,7 @@ mod tests {
         let settings = [("dwell", 0.0), ("mixer", 10.0)];
         for (hz, expected) in [(100.0, 0.0), (2546.0, -3.01)] {
             let output = run(
-                &mut *effect("breakwater", RATE, &settings),
+                &mut *effect("grotto", RATE, &settings),
                 &sine(hz, 0.1, RATE, 24_000),
             );
             let level = db(tone_level(&output, hz, RATE) / 0.1);
@@ -154,7 +154,7 @@ mod tests {
     fn dwell_and_mixer_make_more_reverb() {
         let input = pluck(196.0, 0.3, 0.8, RATE, 96_000);
         let added = |settings: &[(&str, f32)]| {
-            let mut output = run(&mut *effect("breakwater", RATE, settings), &input);
+            let mut output = run(&mut *effect("grotto", RATE, settings), &input);
             for (y, x) in output.iter_mut().zip(&input) {
                 *y -= x;
             }

@@ -9,7 +9,7 @@ const WIDE: &[&str] = &["odeon"];
 const ALL: &[&str] = &[
     "ridgeline",
     "stillwater",
-    "breakwater",
+    "grotto",
     "capstan",
     "parabola",
     "candela",
@@ -178,7 +178,7 @@ fn aliases_stay_low() {
         ("ridgeline", &[("echo", 10.0), ("intensity", 5.0)]),
         ("stillwater", &[("level", 10.0), ("depth", 0.0)]),
         ("capstan", &[("volume", 0.0)]),
-        ("breakwater", &[("dwell", 10.0), ("mixer", 10.0)]),
+        ("grotto", &[("dwell", 10.0), ("mixer", 10.0)]),
         ("parabola", &[("echo", 0.0), ("reverb", 10.0)]),
         ("candela", &[("gain", 10.0), ("reduction", 0.0)]),
     ];

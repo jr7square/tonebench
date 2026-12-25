@@ -62,6 +62,14 @@ pub(crate) enum Part {
         out: Node,
         bias: f64,
     },
+    /// Without any losses or inductance of its own: the voltage from `far[0]` to
+    /// `far[1]` is `ratio` times the one from `near[0]` to `near[1]`. Give it a
+    /// coil across the near side. Two of them make a tapped winding.
+    Transformer {
+        near: [Node; 2],
+        far: [Node; 2],
+        ratio: f64,
+    },
     /// N-channel junction FET after Shichman and Hodges, without gate current.
     Jfet {
         drain: Node,
@@ -121,7 +129,10 @@ pub(crate) fn pair_up(parts: &mut Vec<Part>) {
 impl Part {
     /// Whether it needs the current through it as an unknown of its own.
     pub(crate) fn has_branch(&self) -> bool {
-        matches!(self, Self::Supply(..) | Self::Input(_) | Self::OpAmp { .. })
+        matches!(
+            self,
+            Self::Supply(..) | Self::Input(_) | Self::OpAmp { .. } | Self::Transformer { .. }
+        )
     }
 
     pub(crate) fn highest_node(&self) -> Node {
@@ -131,6 +142,7 @@ impl Part {
             }
             Self::Supply(a, _) | Self::Input(a) => a,
             Self::Diode { from, to, .. } => from.max(to),
+            Self::Transformer { near, far, .. } => near[0].max(near[1]).max(far[0]).max(far[1]),
             Self::Pair { a, b, .. } => a.max(b),
             Self::Transistor {
                 collector,
@@ -158,4 +170,15 @@ impl Part {
             } => drain.max(gate).max(source),
         }
     }
+}
+
+/// The ends of a transformer's windings with their turns, signed so that the
+/// voltages times these add up to zero, and so do the currents for one of them.
+pub(crate) fn part_turns(near: [Node; 2], far: [Node; 2], ratio: f64) -> [(Node, f64); 4] {
+    [
+        (far[0], 1.0),
+        (far[1], -1.0),
+        (near[0], -ratio),
+        (near[1], ratio),
+    ]
 }
