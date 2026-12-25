@@ -170,6 +170,7 @@ fn npn([collector, base, emitter]: [Node; 3], forward: f64) -> Part {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Kind;
     use crate::live::distance_from_simulator;
     use crate::measure::{
         alias_level, chord, db, effect, loudness, run, sine, tone_level, treble_while,
@@ -284,7 +285,8 @@ mod tests {
                 // Knobs that shift the resting point make a little noise in the real
                 // pedal too. It has to stay under -60 dB.
                 let level = db(moving);
-                expect(moving < 1.3 * still || level < -60.0, || {
+                let is_fuzz = crate::find_effect(id).is_some_and(|d| d.kind == Kind::Fuzz);
+                expect(is_fuzz && (moving < 1.3 * still || level < -60.0), || {
                     let name = param.name;
                     format!("{id}, {name}: {level} dB, {} dB while still", db(still))
                 })?;

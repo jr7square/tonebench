@@ -31,7 +31,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     name: "Reef",
     kind: Kind::Fuzz,
     about: "Five knobs that fight each other, from tight gated fuzz to spitting, \
-            velcro-like chaos. For sounds nobody has asked for yet.",
+            velcro-like chaos. Turn Stab down and it squeals by itself, loudly.",
     inspired_by: Some("Z.Vex Fuzz Factory (1995)"),
     params: &PARAMS,
     create: |rate| live::play_fuzz(&SCHEMATIC, rate),
