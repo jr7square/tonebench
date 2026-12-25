@@ -35,7 +35,7 @@ designs!(
     beacon, branchline, breaker, breakwater, candela, capstan, cascade, chorus, clerestory,
     clipper, compressor, delay, diapason, distortion, emerald, eq, escapement, evergreen, express,
     flanger, fuzz, gain, gate, governor, halcyon, honeycomb, keystone, mammoth, metropolis,
-    monolith, narrows, nautilus, odeon, orrery, overdrive, parabola, phaser, reverb, ridgeline,
+    monolith, narrows, odeon, orrery, overdrive, parabola, phaser, polder, reverb, ridgeline,
     sandstone, skylark, stillwater, summit, tarn, toucan, tremolo, turbine, updraft, wah,
 );
 

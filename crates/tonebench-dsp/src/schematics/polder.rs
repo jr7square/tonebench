@@ -24,8 +24,8 @@ use crate::{Descriptor, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 1] = [knob("pedal", "Pedal", 5.0)];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
-    id: "nautilus",
-    name: "Nautilus",
+    id: "polder",
+    name: "Polder",
     kind: Kind::Wah,
     about: "The classic vocal wah with its treadle on a knob: a warm growl at the heel, a \
             bright cry at the toe. Leave it parked for a cutting lead tone.",

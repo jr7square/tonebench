@@ -27,7 +27,7 @@ mod testing;
 // One per line and in order, so that additions rarely collide.
 pedals!(
     beacon, branchline, breaker, cascade, clerestory, clipper, diapason, escapement, evergreen,
-    express, metropolis, narrows, nautilus, sandstone, skylark, tarn, turbine, updraft,
+    express, metropolis, narrows, polder, sandstone, skylark, tarn, turbine, updraft,
 );
 
 /// A diode by its saturation current and ideality factor.
