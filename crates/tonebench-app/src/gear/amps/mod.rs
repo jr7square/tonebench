@@ -150,7 +150,7 @@ impl Paint {
 const BORDER: f32 = 9.0;
 const PANEL: f32 = 38.0;
 /// Panel space at each end, for the lamp and the switch.
-const END: f32 = 32.0;
+const END: f32 = 28.0;
 
 /// Where the controls are.
 #[derive(Clone, Copy, PartialEq)]
@@ -228,7 +228,7 @@ fn design(look: Look) -> Design {
             lamp: red,
         },
         Look::Hardwood => Design {
-            size: Vec2::new(212.0, 172.0),
+            size: combo,
             corner: 5.0,
             cover: Finish::PowderCoat(rgb(0x7A4322)),
             place: Place::Above,
@@ -330,7 +330,7 @@ fn design(look: Look) -> Design {
         Look::Pedal(paint) => {
             let (cover, ink) = paint.colors();
             Design {
-                size: Vec2::new(82.0, pedal::LENGTH),
+                size: Vec2::new(116.0, pedal::LENGTH),
                 corner: 6.0,
                 cover,
                 place: Place::Above,
@@ -368,7 +368,7 @@ pub fn face(effect: &Descriptor, look: Look) -> Face {
         if is_switch(spec) {
             builder.toggle(x, knob_y, name, ink);
         } else {
-            builder.knob(x, knob_y, 9.0, design.knob, name, ink);
+            builder.knob(x, knob_y, 8.0, design.knob, name, ink);
         }
     }
     let end = (panel.x - END) / 2.0;
@@ -380,10 +380,17 @@ pub fn face(effect: &Descriptor, look: Look) -> Face {
 fn stompbox(effect: &Descriptor, look: Look, design: &Design) -> Face {
     let mut builder = Builder::new(design.size);
     let ink = design.ink;
-    // Two rows of two, for the four parameters that captures have.
+    // The tone controls next to the gain, everything else below.
+    let top = effect.params.len().div_ceil(2);
     for (param, spec) in effect.params.iter().enumerate() {
-        let x = if param % 2 == 0 { -20.0 } else { 20.0 };
-        let y = 21.0 + 30.0 * (param / 2) as f32;
+        let (row, column) = (param / top, param % top);
+        let count = if row == 0 {
+            top
+        } else {
+            effect.params.len() - top
+        };
+        let x = (column as f32 - (count - 1) as f32 / 2.0) * 27.0;
+        let y = 21.0 + 30.0 * row as f32;
         let text = &spec.name.to_uppercase();
         let name = Name { param, text };
         if is_switch(spec) {

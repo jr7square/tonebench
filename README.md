@@ -17,7 +17,8 @@ See [the design and roadmap](docs/DESIGN.md).
 - A gear drawer sorted by type, with a description of every pedal and a search that
   knows the originals too
 - Mono or stereo for every block
-- Captures look like the kind of amp they were made of
+- Captures look like the kind of amp they were made of, with gain, bass, mid, treble
+  and volume knobs
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
 - Six ready-made rigs with amp captures and cabinets to start from
 - Preset library with search, a set list, and `.tonebench` files that carry

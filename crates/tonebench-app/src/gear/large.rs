@@ -5,7 +5,7 @@
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
 
-use super::builder::{Builder, LABEL_OFFSET, Name, cell_width, text_width};
+use super::builder::{Builder, KNOB_CLEARANCE, LABEL_OFFSET, Name, cell_width, text_width};
 use super::design::rgb;
 use super::is_switch;
 use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
@@ -43,10 +43,12 @@ fn face(effect: &Descriptor, smallest: Vec2, art: Art) -> Face {
         .map(|p| p.name.to_uppercase())
         .collect();
     let radius = if labels.len() <= 4 { 9.5 } else { 8.0 };
-    let cell = labels
-        .iter()
-        .map(|l| cell_width(l, radius))
-        .fold(0.0, f32::max);
+    // Long names may reach under neighbours with short ones, but not past the ends.
+    let cells: Vec<f32> = labels.iter().map(|l| cell_width(l, radius)).collect();
+    let between = cells.windows(2).map(|pair| (pair[0] + pair[1]) / 2.0);
+    let ends = [cells.first(), cells.last()].into_iter().flatten().copied();
+    let knob = 2.0 * (radius + KNOB_CLEARANCE);
+    let cell = between.chain(ends).fold(knob, f32::max);
     let title = effect.name.to_uppercase();
     let badge = Vec2::new(text_width(&title, NAME_CAP) * 1.35 + 12.0, 13.0);
     let ends = 2.0 * (BORDER + PANEL_END);

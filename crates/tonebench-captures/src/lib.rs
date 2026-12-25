@@ -12,6 +12,7 @@ mod convolver;
 mod nam;
 mod network;
 mod resample;
+mod tone;
 mod wav;
 
 use std::{fs::File, io::Read, path::Path};

@@ -13,12 +13,15 @@ use crate::{
     network::Network,
     read_file,
     resample::{MAX_SLICE, RateAdapter},
+    tone::{self, Tone},
 };
 
 const INPUT: usize = 0;
-const OUTPUT: usize = 1;
-const NORMALIZE: usize = 2;
-const SIZE: usize = 3;
+const BASS: usize = 1;
+const TREBLE: usize = 3;
+const OUTPUT: usize = 4;
+const NORMALIZE: usize = 5;
+const SIZE: usize = 6;
 
 /// Seconds the second side runs unheard after a pause. It has to replace all
 /// that the network remembers, which is under 0.1 s for the usual captures.
@@ -50,9 +53,13 @@ const fn unit(id: &'static str, name: &'static str) -> ParamSpec {
     }
 }
 
-const PARAMS: [ParamSpec; 4] = [
-    level("input", "Input"),
-    level("output", "Output"),
+const PARAMS: [ParamSpec; 7] = [
+    // How hard the amp is driven. Presets know it and the volume by older names.
+    level("input", "Gain"),
+    tone::knob("bass", "Bass"),
+    tone::knob("mid", "Mid"),
+    tone::knob("treble", "Treble"),
+    level("output", "Volume"),
     // On from 0.5: evens out level differences between captures.
     unit("normalize", "Normalize"),
     // Captures that hold several sizes trade accuracy for processor time.
@@ -201,6 +208,7 @@ impl Link {
 struct Nam {
     channels: [Channel; 2],
     link: Link,
+    tone: Tone,
     input: Ramp,
     output: Ramp,
     output_db: f32,
@@ -218,6 +226,7 @@ impl Nam {
         let mut nam = Self {
             channels: networks.map(|network| Channel::new(network, rate)),
             link: Link::new(rate),
+            tone: Tone::new(rate as f32),
             input: Ramp::new(1.0, smoothing),
             output: Ramp::new(1.0, smoothing),
             output_db: PARAMS[OUTPUT].default,
@@ -254,6 +263,7 @@ impl Nam {
     fn clear(&mut self) {
         self.channels.iter_mut().for_each(Channel::reset);
         self.link.reset();
+        self.tone.clear();
     }
 
     /// Runs the second capture where it is needed. `left` is what the first one
@@ -308,6 +318,7 @@ impl Nam {
             self.clear();
         }
         for (l, r) in left.iter_mut().zip(right) {
+            self.tone.tick([l, r]);
             let mut gain = self.output.tick();
             if self.mute > 0 {
                 self.mute -= 1;
@@ -323,6 +334,7 @@ impl Effect for Nam {
     fn set_param(&mut self, index: usize, value: f32) {
         match index {
             INPUT => self.input.set(db_to_gain(value)),
+            BASS..=TREBLE => self.tone.set(index - BASS, value),
             OUTPUT => {
                 self.output_db = value;
                 self.update_output();
@@ -351,6 +363,7 @@ impl Effect for Nam {
         self.mute = 0;
         self.change_size();
         self.clear();
+        self.tone.reset();
         self.input.snap();
         self.output.snap();
     }

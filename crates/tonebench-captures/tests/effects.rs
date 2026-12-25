@@ -306,6 +306,31 @@ fn normalize_follows_the_loudness_in_the_file() {
     );
 }
 
+/// Settings in the middle play the capture as it is, wherever they come from.
+#[test]
+fn an_amp_has_gain_tone_and_volume() {
+    let level = |settings: &[(&str, f32)], hz: f32| {
+        let mut fx = load_nam(&model("wavenet"), 48_000.0).unwrap();
+        for (param, value) in settings {
+            fx.set_param(index("nam", param), *value);
+        }
+        fx.reset();
+        gain_at(&mut *fx, hz, 48_000.0)
+    };
+    let flat = [("bass", 5.0), ("mid", 5.0), ("treble", 5.0)];
+    for (param, hz) in [("bass", 50.0), ("mid", 600.0), ("treble", 9_000.0)] {
+        let plain = level(&[], hz);
+        assert!(level(&flat, hz) == plain);
+        for (value, expected) in [(0.0, -12.0), (10.0, 12.0)] {
+            let change = level(&[(param, value)], hz) - plain;
+            // Overtones of the amp lie outside the range of the knob.
+            assert!((change - expected).abs() < 2.0, "{param} {value}: {change}");
+        }
+    }
+    let change = level(&[("output", -6.0)], 600.0) - level(&[], 600.0);
+    assert!((change + 6.0).abs() < 0.01, "volume: {change}");
+}
+
 #[test]
 fn changing_size_mutes_instead_of_clicking() {
     let mut fx = load_nam(&model("slimmable_container"), 48_000.0).unwrap();
