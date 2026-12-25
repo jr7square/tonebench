@@ -5,6 +5,7 @@
 //! `circuit.rs`). Names and looks are our own; descriptions say which pedal each
 //! was inspired by.
 
+mod bucket;
 mod emerald;
 mod halcyon;
 mod honeycomb;
@@ -15,6 +16,7 @@ mod orrery;
 mod parts;
 #[cfg(test)]
 mod reference;
+mod regatta;
 #[cfg(test)]
 mod schematic;
 mod stages;
@@ -33,6 +35,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     mammoth::DESCRIPTOR,
     honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
+    regatta::DESCRIPTOR,
 ];
 
 /// Share of an audio-taper pot at a 0 to 10 knob: a tenth of it half way up.
