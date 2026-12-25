@@ -430,5 +430,12 @@ fn only_real_switches_are_toggles() {
         .map(|i| nam.params[*i].id)
         .collect();
     assert_eq!(names, ["normalize"]);
-    assert!(effects().all(|effect| toggles(face(effect)).is_empty()));
+    for effect in effects() {
+        let switches = effect.params.iter().enumerate();
+        let switches: Vec<_> = switches
+            .filter(|(_, spec)| super::is_switch(spec))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(toggles(face(effect)), switches, "{}", effect.id);
+    }
 }

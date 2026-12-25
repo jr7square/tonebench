@@ -1,12 +1,25 @@
 //! Measures single stages with the slow simulator.
 
 use crate::circuit::{Circuit, Node};
-use crate::live::Stage;
+use crate::live::{Schematic, Stage};
 use crate::measure::{db, sine, tone_level};
 
-/// Small-signal gain in dB of a stage at these values of the parameters.
+/// Small-signal gain in dB of a stage at these values of the parameters, with an
+/// input that rests at zero.
 pub(super) fn gain(stage: &Stage, values: &[f64], hz: f32) -> f32 {
     gain_around(0.0, stage, values, hz)
+}
+
+/// The same for one stage of a pedal, with an input that rests where the stages
+/// before it do.
+pub(super) fn gain_within(schematic: &Schematic, index: usize, values: &[f64], hz: f32) -> f32 {
+    let before = schematic.stages[..index].iter();
+    let rest = before.fold(0.0, |rest, stage| {
+        let mut parts = Vec::new();
+        (stage.parts)(values, &mut parts);
+        Circuit::with_input(&parts, 1.0, rest).voltage(stage.output)
+    });
+    gain_around(rest, &schematic.stages[index], values, hz)
 }
 
 /// The same for a stage whose input rests at a voltage.

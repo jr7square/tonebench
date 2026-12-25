@@ -91,5 +91,5 @@ pub fn lane_color(side: Side) -> Vec3 {
 
 /// Whether a parameter only knows off and on, which a range cannot tell.
 fn is_switch(spec: &ParamSpec) -> bool {
-    matches!(spec.id, "invert_b" | "normalize")
+    matches!(spec.id, "invert_b" | "normalize" | "high_peak")
 }

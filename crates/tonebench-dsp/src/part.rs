@@ -25,6 +25,14 @@ pub(crate) enum Part {
         saturation: f64,
         ideality: f64,
     },
+    /// Two equal diodes, one in each direction. Neighbours that make a pair become one
+    /// by themselves, because it is faster.
+    Pair {
+        a: Node,
+        b: Node,
+        saturation: f64,
+        ideality: f64,
+    },
     /// Ebers-Moll in the transport form. `pnp` reverses all polarities.
     Transistor {
         collector: Node,
@@ -66,6 +74,49 @@ pub(crate) enum Part {
         pinch: f64,
         lambda: f64,
     },
+    /// The same, for one that always has so many volts across it that they do not
+    /// matter, which is faster.
+    SaturatedJfet {
+        drain: Node,
+        gate: Node,
+        source: Node,
+        beta: f64,
+        pinch: f64,
+    },
+}
+
+/// Makes pairs of neighbouring diodes. Does not allocate.
+pub(crate) fn pair_up(parts: &mut Vec<Part>) {
+    let mut at = 1;
+    while at < parts.len() {
+        if let (
+            Part::Diode {
+                from: a,
+                to: b,
+                saturation,
+                ideality,
+            },
+            Part::Diode {
+                from,
+                to,
+                saturation: other_saturation,
+                ideality: other_ideality,
+            },
+        ) = (parts[at - 1], parts[at])
+            && (from, to) == (b, a)
+            && saturation.to_bits() == other_saturation.to_bits()
+            && ideality.to_bits() == other_ideality.to_bits()
+        {
+            parts[at - 1] = Part::Pair {
+                a,
+                b,
+                saturation,
+                ideality,
+            };
+            parts.remove(at);
+        }
+        at += 1;
+    }
 }
 
 impl Part {
@@ -81,6 +132,7 @@ impl Part {
             }
             Self::Supply(a, _) | Self::Input(a) => a,
             Self::Diode { from, to, .. } => from.max(to),
+            Self::Pair { a, b, .. } => a.max(b),
             Self::Transistor {
                 collector,
                 base,
@@ -94,6 +146,12 @@ impl Part {
                 plus, minus, out, ..
             } => plus.max(minus).max(out),
             Self::Jfet {
+                drain,
+                gate,
+                source,
+                ..
+            }
+            | Self::SaturatedJfet {
                 drain,
                 gate,
                 source,

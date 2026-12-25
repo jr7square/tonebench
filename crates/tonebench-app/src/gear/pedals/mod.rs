@@ -32,9 +32,10 @@ macro_rules! designs {
 }
 
 designs!(
-    beacon, breaker, chorus, clipper, compressor, delay, distortion, emerald, eq, flanger, fuzz,
-    gain, gate, halcyon, honeycomb, keystone, mammoth, monolith, narrows, orrery, overdrive,
-    phaser, reverb, sandstone, skylark, summit, tarn, tremolo, updraft, wah,
+    beacon, branchline, breaker, cascade, chorus, clerestory, clipper, compressor, delay,
+    distortion, emerald, eq, escapement, evergreen, express, flanger, fuzz, gain, gate, halcyon,
+    honeycomb, keystone, mammoth, monolith, narrows, orrery, overdrive, phaser, reverb, sandstone,
+    skylark, summit, tarn, tremolo, updraft, wah,
 );
 
 /// Puts a knob at every place. Returns nothing unless the effect has exactly
