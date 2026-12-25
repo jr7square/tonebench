@@ -35,6 +35,11 @@ impl Circuit {
     /// Settles at rest with no input. `rate` is the simulation's own rate; use
     /// 8 to 16 times the audio rate.
     pub(crate) fn new(parts: &[Part], rate: f64) -> Self {
+        Self::with_input(parts, rate, 0.0)
+    }
+
+    /// Settles at rest with a constant input.
+    pub(crate) fn with_input(parts: &[Part], rate: f64, input: f64) -> Self {
         let nodes = parts.iter().map(Part::highest_node).max().unwrap_or(0);
         let branches = parts.iter().filter(|p| p.has_branch()).count();
         let mut circuit = Self {
@@ -46,7 +51,8 @@ impl Circuit {
         };
         // Bringing the supply up slowly finds the resting point reliably.
         for i in 1..=50 {
-            circuit.solve(0.0, f64::from(i) / 50.0);
+            let power = f64::from(i) / 50.0;
+            circuit.solve(input * power, power);
         }
         circuit.settle();
         circuit.step = 1.0 / rate;

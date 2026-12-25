@@ -43,6 +43,7 @@ pictures!(
     "overdrive",
     "phaser",
     "reverb",
+    "sandstone",
     "split",
     "summit",
     "tremolo",

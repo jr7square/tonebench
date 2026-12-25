@@ -14,16 +14,15 @@ mod dynamics;
 mod eq;
 mod gain;
 mod lfo;
-#[allow(dead_code, reason = "the first pedal that uses it comes next")]
 mod live;
 #[cfg(test)]
 mod measure;
 mod modulation;
 mod one_pole;
 mod oversample;
-#[allow(dead_code, reason = "the first pedal that uses it comes next")]
 mod part;
 mod pitch;
+mod schematics;
 mod shaper;
 mod smooth;
 mod svf;
@@ -192,6 +191,7 @@ pub fn effects() -> impl Iterator<Item = &'static Descriptor> {
         dynamics::EFFECTS,
         drive::EFFECTS,
         classic::EFFECTS,
+        schematics::EFFECTS,
         modulation::EFFECTS,
         time::EFFECTS,
     ]

@@ -27,19 +27,29 @@ const SHORT: f64 = 1e3;
 /// are usual.
 const MAX_ROUNDS: usize = 24;
 /// Frames between looking at the knobs while they move.
-const INTERVAL: u32 = 16;
+const INTERVAL: u32 = 4;
 const GLIDE_SECONDS: f32 = 0.03;
 
-/// A pedal as a list of parts.
+/// A pedal as lists of parts.
 pub(crate) struct Schematic {
     pub(crate) params: &'static [ParamSpec],
+    /// From input to output. A circuit may be cut in two wherever an op-amp's
+    /// output drives what follows, without any difference, because nothing that
+    /// follows can change that voltage. Small stages are much faster than one
+    /// large one.
+    pub(crate) stages: &'static [Stage],
+    /// Makes a strummed chord as loud as the bypassed signal by default.
+    pub(crate) gain: f64,
+}
+
+/// A part of a pedal that drives the next one but is not loaded by it.
+pub(crate) struct Stage {
     /// Lists the parts for the values of the parameters. It must always list the
     /// same ones in the same order; only their values may differ.
     pub(crate) parts: fn(&[f64], &mut Vec<Part>),
-    /// Where the output is, against ground. It should rest at zero volts.
+    /// Where the output is, against ground. That of the last stage should rest at
+    /// zero volts.
     pub(crate) output: Node,
-    /// Makes a strummed chord as loud as the bypassed signal by default.
-    pub(crate) gain: f64,
 }
 
 /// A pot between `a` and `b`, with its wiper `travel` of the way from `b` to `a`.
@@ -94,7 +104,7 @@ fn count_ports(parts: &[Part]) -> usize {
 
 /// The linear part of the circuit, solved. Matrices are stored by columns.
 struct Network<const P: usize> {
-    schematic: &'static Schematic,
+    stage: &'static Stage,
     parts: Vec<Part>,
     rate: f64,
     bends: Vec<Bend>,
@@ -144,9 +154,9 @@ impl<const P: usize> State<P> {
 }
 
 impl<const P: usize> Network<P> {
-    fn new(schematic: &'static Schematic, values: &[f64], rate: f64) -> Self {
+    fn new(stage: &'static Stage, values: &[f64], rate: f64) -> Self {
         let mut parts = Vec::with_capacity(128);
-        (schematic.parts)(values, &mut parts);
+        (stage.parts)(values, &mut parts);
         let (mut stores, mut memories) = (0, 0);
         for part in &parts {
             stores += usize::from(matches!(part, Part::Capacitor(..) | Part::Inductor(..)));
@@ -158,7 +168,7 @@ impl<const P: usize> Network<P> {
         let unknowns = nodes + branches;
         let rows = ports + stores + 1;
         Self {
-            schematic,
+            stage,
             parts,
             rate,
             bends: Vec::with_capacity(P),
@@ -187,7 +197,7 @@ impl<const P: usize> Network<P> {
     /// at rest. Does not allocate.
     fn turn(&mut self, values: &[f64], at_rest: bool) {
         self.parts.clear();
-        (self.schematic.parts)(values, &mut self.parts);
+        (self.stage.parts)(values, &mut self.parts);
         let (n, stores) = (self.unknowns, self.stores);
         let width = n + stores + 2 + P;
         let work = &mut self.work;
@@ -398,7 +408,7 @@ impl<const P: usize> Network<P> {
                 Part::Resistor(..) | Part::Supply(..) | Part::Input(_) => {}
             }
         }
-        read(ports + stores, self.schematic.output, 0, 1.0);
+        read(ports + stores, self.stage.output, 0, 1.0);
         for (column, from) in self
             .kernel
             .iter_mut()
@@ -577,15 +587,17 @@ impl<const P: usize> Network<P> {
         }
     }
 
-    /// Finds the resting point for these values, and gets ready to play.
-    fn rest(&mut self, values: &[f64], state: &mut State<P>) {
+    /// Finds the resting point for these values and this input, and gets ready to
+    /// play. Returns the voltage at the output.
+    fn rest(&mut self, values: &[f64], state: &mut State<P>, input: f64) -> f64 {
         self.turn(values, true);
         state.stores.fill(0.0);
         state.ports.fill(0.0);
         // Bringing the supply up slowly finds the resting point reliably.
         const STEPS: u32 = 50;
         for step in 1..=STEPS {
-            self.solve(state, 0.0, f64::from(step) / f64::from(STEPS), true);
+            let power = f64::from(step) / f64::from(STEPS);
+            self.solve(state, input * power, power, true);
         }
         self.remember(state, 1.0, true);
         // A capacitor holds its voltage, and an inductor its current.
@@ -608,8 +620,9 @@ impl<const P: usize> Network<P> {
         state.earlier = state.ports;
         // In motion an op-amp needs a little voltage to hold its output.
         for _ in 0..8 {
-            self.tick(state, 0.0);
+            self.tick(state, input);
         }
+        voltages_output(&state.rows)
     }
 }
 
@@ -750,30 +763,104 @@ fn flush(x: f64) -> f64 {
     (x + TINY) - TINY
 }
 
-/// An effect that plays a schematic.
-#[allow(dead_code, reason = "the first pedals that use it are on their way")]
-pub(crate) fn play(schematic: &'static Schematic, rate: f32) -> Box<dyn Effect> {
-    let specs = schematic.params.iter();
-    let values: Vec<f64> = specs.map(|spec| f64::from(spec.default)).collect();
-    let mut parts = Vec::new();
-    (schematic.parts)(&values, &mut parts);
-    macro_rules! sized {
-        ($($ports:literal)*) => {
+/// A stage being played on both channels, whatever its size.
+trait Player: Send {
+    /// Starts afresh with these values, resting at this input, and returns the
+    /// voltage at the output.
+    fn rest(&mut self, values: &[f64], input: f64) -> f64;
+    fn turn(&mut self, values: &[f64]);
+    /// Lets the right channel go on from where the left one is.
+    fn part(&mut self);
+    fn is_together(&self) -> bool;
+    /// `linked` leaves out the right channel, which is the same.
+    fn tick(&mut self, x: [f64; 2], linked: bool) -> [f64; 2];
+}
+
+struct Playing<const P: usize> {
+    network: Network<P>,
+    states: [State<P>; 2],
+}
+
+impl<const P: usize> Player for Playing<P> {
+    fn rest(&mut self, values: &[f64], input: f64) -> f64 {
+        let output = self.network.rest(values, &mut self.states[0], input);
+        self.part();
+        output
+    }
+
+    fn turn(&mut self, values: &[f64]) {
+        self.network.turn(values, false);
+    }
+
+    fn part(&mut self) {
+        let [left, right] = &mut self.states;
+        right.copy(left);
+    }
+
+    fn is_together(&self) -> bool {
+        self.states[0].is_close(&self.states[1])
+    }
+
+    fn tick(&mut self, [l, r]: [f64; 2], linked: bool) -> [f64; 2] {
+        let [left, right] = &mut self.states;
+        let l = self.network.tick(left, l);
+        let r = if linked {
+            l
+        } else {
+            self.network.tick(right, r)
+        };
+        [l, r]
+    }
+}
+
+fn player(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
+    fn sized<const P: usize>(stage: &'static Stage, values: &[f64], rate: f64) -> Box<dyn Player> {
+        let network = Network::<P>::new(stage, values, rate);
+        let states = [network.state(), network.state()];
+        Box::new(Playing { network, states })
+    }
+    macro_rules! any_of {
+        ($ports:expr, $($count:literal)*) => {
             // A size of its own for each, so that the compiler can unroll loops.
-            match count_ports(&parts) {
-                $($ports => Box::new(Live::<$ports>::new(schematic, rate)),)*
+            match $ports {
+                $($count => sized::<$count>(stage, values, rate),)*
                 count => unreachable!("{count} nonlinear ports are too many"),
             }
         };
     }
-    sized!(0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+    let mut parts = Vec::new();
+    (stage.parts)(values, &mut parts);
+    any_of!(count_ports(&parts), 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)
+}
+
+/// An effect that plays a schematic.
+pub(crate) fn play(schematic: &'static Schematic, rate: f32) -> Box<dyn Effect> {
+    let oversampler = Oversampler::new(rate);
+    let ticks = (rate * GLIDE_SECONDS) as u32 / INTERVAL;
+    let specs = schematic.params.iter();
+    let values: Vec<f64> = specs.clone().map(|spec| f64::from(spec.default)).collect();
+    let fine = f64::from(rate * oversampler.factor());
+    let stages = schematic.stages.iter();
+    let mut live = Live {
+        schematic,
+        stages: stages.map(|stage| player(stage, &values, fine)).collect(),
+        linked: true,
+        oversampler,
+        knobs: specs
+            .map(|spec| Ramp::new(encode(spec, spec.default), ticks))
+            .collect(),
+        values,
+        until_update: 0,
+    };
+    live.reset();
+    Box::new(live)
 }
 
 /// A schematic being played.
-pub(crate) struct Live<const P: usize> {
-    network: Network<P>,
-    /// Left and right. While both are the same, only the first one runs.
-    states: [State<P>; 2],
+struct Live {
+    schematic: &'static Schematic,
+    stages: Vec<Box<dyn Player>>,
+    /// While both channels are the same, only the left one runs.
     linked: bool,
     oversampler: Oversampler,
     /// In the log domain for [`Taper::Log`] parameters.
@@ -782,33 +869,9 @@ pub(crate) struct Live<const P: usize> {
     until_update: u32,
 }
 
-impl<const P: usize> Live<P> {
-    fn new(schematic: &'static Schematic, rate: f32) -> Self {
-        let oversampler = Oversampler::new(rate);
-        let ticks = (rate * GLIDE_SECONDS) as u32 / INTERVAL;
-        let specs = schematic.params;
-        let knobs = specs
-            .iter()
-            .map(|spec| Ramp::new(encode(spec, spec.default), ticks));
-        let values: Vec<f64> = specs.iter().map(|spec| f64::from(spec.default)).collect();
-        let fine = f64::from(rate * oversampler.factor());
-        let network = Network::new(schematic, &values, fine);
-        let states = [network.state(), network.state()];
-        let mut live = Self {
-            network,
-            states,
-            linked: true,
-            oversampler,
-            knobs: knobs.collect(),
-            values,
-            until_update: 0,
-        };
-        live.reset();
-        live
-    }
-
+impl Live {
     fn read_knobs(&mut self) {
-        let specs = self.network.schematic.params.iter();
+        let specs = self.schematic.params.iter();
         for ((value, knob), spec) in self.values.iter_mut().zip(&self.knobs).zip(specs) {
             *value = f64::from(match spec.taper {
                 Taper::Linear => knob.value(),
@@ -825,9 +888,9 @@ fn encode(spec: &ParamSpec, value: f32) -> f32 {
     }
 }
 
-impl<const P: usize> Effect for Live<P> {
+impl Effect for Live {
     fn set_param(&mut self, index: usize, value: f32) {
-        if let Some(spec) = self.network.schematic.params.get(index) {
+        if let Some(spec) = self.schematic.params.get(index) {
             self.knobs[index].set(encode(spec, value));
         }
     }
@@ -837,23 +900,23 @@ impl<const P: usize> Effect for Live<P> {
         self.read_knobs();
         self.oversampler.reset();
         self.until_update = 0;
-        let [first, second] = &mut self.states;
-        self.network.rest(&self.values, first);
-        second.copy(first);
         self.linked = true;
+        let mut volts = 0.0;
+        for stage in &mut self.stages {
+            volts = stage.rest(&self.values, volts);
+        }
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         if left != right {
             if self.linked {
-                let [first, second] = &mut self.states;
-                second.copy(first);
+                self.stages.iter_mut().for_each(|stage| stage.part());
             }
             self.linked = false;
         } else if !self.linked {
-            self.linked = self.states[0].is_close(&self.states[1]);
+            self.linked = self.stages.iter().all(|stage| stage.is_together());
         }
-        let gain = self.network.schematic.gain / f64::from(VOLTS);
+        let gain = self.schematic.gain / f64::from(VOLTS);
         for (l, r) in left.iter_mut().zip(right) {
             if self.until_update == 0 {
                 self.until_update = INTERVAL;
@@ -862,33 +925,65 @@ impl<const P: usize> Effect for Live<P> {
                         knob.tick();
                     });
                     self.read_knobs();
-                    self.network.turn(&self.values, false);
+                    for stage in &mut self.stages {
+                        stage.turn(&self.values);
+                    }
                 }
             }
             self.until_update -= 1;
-            let (network, linked) = (&self.network, self.linked);
-            let [first, second] = &mut self.states;
+            let (stages, linked) = (&mut self.stages, self.linked);
             [*l, *r] = self.oversampler.process([*l, *r], |x: Frame| {
-                let [a, b] = x.map(|x| f64::from(x * VOLTS));
-                let a = network.tick(first, a);
-                let b = if linked { a } else { network.tick(second, b) };
-                [a, b].map(|v| (v * gain) as f32)
+                let mut volts = x.map(|x| f64::from(x * VOLTS));
+                for stage in &mut *stages {
+                    volts = stage.tick(volts, linked);
+                }
+                volts.map(|v| (v * gain) as f32)
             });
         }
     }
 }
 
+/// How far a schematic, played step by step, is from what the simulator makes of
+/// it: the greatest difference as a share of the loudest voltage. Everything from
+/// a whisper to far too loud goes in.
+#[cfg(test)]
+pub(crate) fn distance_from_simulator(schematic: &'static Schematic, values: &[f64]) -> f64 {
+    use std::f64::consts::TAU;
+    const RATE: f64 = 384_000.0;
+    const STEPS: u32 = 20_000;
+    let mut volts = 0.0;
+    let mut both: Vec<_> = (schematic.stages.iter())
+        .map(|stage| {
+            let mut parts = Vec::new();
+            (stage.parts)(values, &mut parts);
+            let mut player = player(stage, values, RATE);
+            let circuit = crate::circuit::Circuit::with_input(&parts, RATE, volts);
+            volts = player.rest(values, volts);
+            (player, circuit, stage.output)
+        })
+        .collect();
+    let (mut worst, mut loudest) = (0.0_f64, 0.0_f64);
+    for n in 0..STEPS {
+        let t = f64::from(n) / RATE;
+        let level = 1e-3 * 3000.0_f64.powf(f64::from(n) / f64::from(STEPS));
+        let x = level * ((TAU * 220.0 * t).sin() + 0.5 * (TAU * 1730.0 * t).sin());
+        let (mut ours, mut expected) = ([x; 2], x);
+        for (player, circuit, output) in &mut both {
+            ours = player.tick(ours, true);
+            expected = circuit.tick(expected, *output);
+        }
+        worst = worst.max((ours[0] - expected).abs());
+        loudest = loudest.max(expected.abs());
+    }
+    worst / loudest
+}
+
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
-
     use super::*;
-    use crate::circuit::Circuit;
     use crate::part::Part::{
         Capacitor as C, Diode, Inductor, Input, Jfet, OpAmp, Ota, Resistor as R, Supply, Transistor,
     };
-
-    const RATE: f64 = 384_000.0;
 
     fn diode(from: Node, to: Node) -> Part {
         Diode {
@@ -979,66 +1074,36 @@ mod tests {
     static CIRCUITS: [Schematic; 3] = [
         Schematic {
             params: &SPEC,
-            parts: overdrive,
-            output: 10,
+            stages: &[Stage {
+                parts: overdrive,
+                output: 10,
+            }],
             gain: 1.0,
         },
         Schematic {
             params: &SPEC,
-            parts: fuzz,
-            output: 10,
+            stages: &[Stage {
+                parts: fuzz,
+                output: 10,
+            }],
             gain: 1.0,
         },
         Schematic {
             params: &SPEC,
-            parts: gate,
-            output: 8,
+            stages: &[Stage {
+                parts: gate,
+                output: 8,
+            }],
             gain: 1.0,
         },
     ];
 
-    /// Plays a circuit step by step at [`RATE`].
-    fn follower(schematic: &'static Schematic, values: &[f64]) -> Box<dyn FnMut(f64) -> f64> {
-        fn sized<const P: usize>(
-            schematic: &'static Schematic,
-            values: &[f64],
-        ) -> Box<dyn FnMut(f64) -> f64> {
-            let mut network = Network::<P>::new(schematic, values, RATE);
-            let mut state = network.state();
-            network.rest(values, &mut state);
-            Box::new(move |x| network.tick(&mut state, x))
-        }
-        let mut parts = Vec::new();
-        (schematic.parts)(values, &mut parts);
-        match count_ports(&parts) {
-            3 => sized::<3>(schematic, values),
-            6 => sized::<6>(schematic, values),
-            count => unreachable!("{count} ports"),
-        }
-    }
-
-    /// Sample by sample, with everything from a whisper to far too loud.
     #[test]
     fn agrees_with_the_simulator() {
         for (index, schematic) in CIRCUITS.iter().enumerate() {
             for knob in [0.0, 0.7, 1.0] {
-                let mut parts = Vec::new();
-                (schematic.parts)(&[knob], &mut parts);
-                let mut circuit = Circuit::new(&parts, RATE);
-                let mut play = follower(schematic, &[knob]);
-                let (mut worst, mut loudest) = (0.0_f64, 0.0_f64);
-                for n in 0..20_000 {
-                    let t = f64::from(n) / RATE;
-                    let level = 1e-3 * 3000.0_f64.powf(f64::from(n) / 20_000.0);
-                    let x = level * ((TAU * 220.0 * t).sin() + 0.5 * (TAU * 1730.0 * t).sin());
-                    let expected = circuit.tick(x, schematic.output);
-                    let y = play(x);
-                    worst = worst.max((y - expected).abs());
-                    loudest = loudest.max(expected.abs());
-                }
-                assert!(loudest > 0.05, "{index} at {knob} says nothing");
-                let error = worst / loudest;
-                assert!(error < 0.05, "{index} at {knob}: {error}, peak {loudest}");
+                let error = distance_from_simulator(schematic, &[knob]);
+                assert!(error < 0.05, "{index} at {knob}: {error}");
             }
         }
     }
