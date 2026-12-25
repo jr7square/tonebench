@@ -356,13 +356,7 @@ impl Stage {
     /// The shape that draws the board.
     #[must_use]
     pub fn paint(&self, area: Rect) -> egui::PaintCallback {
-        egui_wgpu::Callback::new_paint_callback(
-            area,
-            Paint {
-                scene: self.scene.clone(),
-                size: self.view.size(),
-            },
-        )
+        paint(area, &self.scene, self.view.size())
     }
 
     fn window_rect(&self, center: Vec2, size: Vec2) -> Rect {
@@ -397,6 +391,12 @@ fn knob_part(face: &Face, wanted: usize) -> Option<usize> {
     let is_wanted =
         |kind: &PartKind| matches!(kind, PartKind::Knob { param, .. } if *param == wanted);
     face.parts.iter().position(|part| is_wanted(&part.kind))
+}
+
+/// The shape that draws a scene, with a size in pixels.
+pub fn paint(area: Rect, scene: &Arc<Mutex<Scene>>, size: [u32; 2]) -> egui::PaintCallback {
+    let scene = scene.clone();
+    egui_wgpu::Callback::new_paint_callback(area, Paint { scene, size })
 }
 
 struct Paint {

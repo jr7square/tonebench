@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::files;
+use super::{files, tuning::TUNINGS};
 
 /// Buffer sizes offered, in samples.
 pub const BUFFERS: [u32; 4] = [64, 128, 256, 512];
@@ -18,6 +18,8 @@ pub const BUFFERS: [u32; 4] = [64, 128, 256, 512];
 pub const INPUT_GAINS: RangeInclusive<f32> = -24.0..=24.0;
 /// Output gains offered, in decibels.
 pub const OUTPUT_GAINS: RangeInclusive<f32> = -60.0..=12.0;
+/// Reference pitches offered, in Hz.
+pub const REFERENCES: RangeInclusive<f32> = 430.0..=450.0;
 /// Output gain until the player raises it, quiet enough for any headphones.
 pub const FIRST_OUTPUT_GAIN: f32 = -30.0;
 
@@ -37,6 +39,30 @@ pub struct Settings {
     pub ports: Option<PortChoice>,
     /// Where the last capture or impulse response was.
     pub files: Option<PathBuf>,
+    /// How the tuner is set.
+    pub tuner: TunerSettings,
+}
+
+/// Choices made on the tuner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TunerSettings {
+    /// Frequency of the A above middle C in Hz.
+    pub reference: f32,
+    /// Which strings are expected, as [`super::tuning::Tuning::id`].
+    pub tuning: String,
+    /// Whether tuning is silent.
+    pub mute: bool,
+}
+
+impl Default for TunerSettings {
+    fn default() -> Self {
+        Self {
+            reference: 440.0,
+            tuning: TUNINGS[0].id.to_owned(),
+            mute: true,
+        }
+    }
 }
 
 /// Chosen audio ports, by [`tonebench_audio::Port::id`].
@@ -57,6 +83,7 @@ impl Default for Settings {
             output_gain: FIRST_OUTPUT_GAIN,
             ports: None,
             files: None,
+            tuner: TunerSettings::default(),
         }
     }
 }
@@ -76,6 +103,7 @@ impl Settings {
         };
         settings.input_gain = limit(settings.input_gain, INPUT_GAINS, 0.0);
         settings.output_gain = limit(settings.output_gain, OUTPUT_GAINS, FIRST_OUTPUT_GAIN);
+        settings.tuner.reference = limit(settings.tuner.reference, REFERENCES, 440.0);
         Ok(settings)
     }
 }
@@ -184,6 +212,7 @@ mod tests {
             input: "Interface: \"X\":capture_AUX1".to_owned(),
             output: ["a:l", "a:r"].map(str::to_owned),
         });
+        store.settings.tuner.tuning = "dadgad".to_owned();
         store.save();
         let saved = store.settings.clone();
         drop(store);
@@ -210,5 +239,8 @@ mod tests {
         assert_eq!(settings, Settings::default());
         let settings = Settings::from_toml("output_gain = 90.0").unwrap();
         assert_eq!(settings.output_gain, 12.0);
+        let settings = Settings::from_toml("[tuner]\nreference = 4400.0").unwrap();
+        assert_eq!(settings.tuner.reference, 450.0);
+        assert!(settings.tuner.mute);
     }
 }

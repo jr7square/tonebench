@@ -116,6 +116,9 @@ pub struct Session {
     loading: bool,
     /// Input and output gain in decibels.
     gains: [f32; 2],
+    /// Whether the output is to be silent, and whether the engine knows.
+    muted: bool,
+    engine_muted: bool,
     /// Whether to replace the engine's chain in one go.
     reload: bool,
     progress: Progress,
@@ -156,6 +159,8 @@ impl Session {
             loaded: HashMap::new(),
             loading: false,
             gains: [0.0; 2],
+            muted: false,
+            engine_muted: false,
             reload: false,
             progress: Progress::default(),
         }
@@ -165,6 +170,7 @@ impl Session {
     /// chain and its history stay.
     pub fn connect(&mut self, controller: Controller) {
         self.controller = controller;
+        self.engine_muted = false;
         self.links.clear();
         self.reload = true;
     }
@@ -173,6 +179,22 @@ impl Session {
     /// part of the preset or its history.
     pub fn set_gains(&mut self, input: f32, output: f32) {
         self.gains = [input, output];
+    }
+
+    /// Silences the output, or lets it be heard again.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+    }
+
+    /// Whether the engine has been told to be silent.
+    #[cfg(test)]
+    pub fn is_muted(&self) -> bool {
+        self.engine_muted
+    }
+
+    /// Appends what the instrument played since the last call.
+    pub fn read_input(&mut self, into: &mut Vec<f32>) {
+        self.controller.read_input(into);
     }
 
     /// Levels since the last call.
@@ -506,6 +528,11 @@ impl Session {
         }
         if self.controller.output_gain() != output {
             self.controller.set_output_gain(output)?;
+            self.sent(false);
+        }
+        if self.engine_muted != self.muted {
+            self.controller.set_muted(self.muted)?;
+            self.engine_muted = self.muted;
             self.sent(false);
         }
         if self.reload {

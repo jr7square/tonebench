@@ -25,6 +25,8 @@ pub mod style;
 mod tape;
 #[cfg(test)]
 mod tests;
+mod tuner;
+pub mod tuning;
 pub mod value;
 pub mod view;
 
@@ -55,6 +57,7 @@ use self::{
     settings::Store,
     silent::Silent,
     stage::Stage,
+    tuner::Tuner,
 };
 use crate::motion::{Input, Intent};
 
@@ -87,6 +90,8 @@ pub struct Shell {
     document: Document,
     drawer: Option<Drawer>,
     popup: Option<Popup>,
+    /// Takes the place of the board while it is open.
+    tuner: Option<Tuner>,
     selected: Option<BlockId>,
     /// Whether the player is getting around by keyboard, which needs clearer
     /// marks than the pointer does.
@@ -152,6 +157,7 @@ impl Shell {
             document: Document::default(),
             drawer: Some(Drawer::default()),
             popup: None,
+            tuner: None,
             selected: None,
             by_keyboard: false,
             editing: None,
@@ -189,13 +195,16 @@ impl Shell {
         self.guard_closing(&ctx);
         self.take_dropped_files(&ctx);
         self.watch_levels(&ctx, now);
+        self.listen(&ctx, now);
 
         // The board goes behind the chrome, but is drawn once this frame's
         // input has been handled.
         let area = ui.max_rect();
         let board_shape = ui.painter().add(egui::Shape::Noop);
         self.top_bar(ui);
-        self.drawer(ui);
+        if self.tuner.is_none() {
+            self.drawer(ui);
+        }
         let clear = ui.available_rect_before_wrap();
         self.stage.set_area(area, clear, ctx.pixels_per_point());
 
@@ -227,10 +236,13 @@ impl Shell {
             self.stage.reveal(id);
             ctx.request_repaint();
         }
-        ui.painter().set(board_shape, self.stage.paint(area));
-
-        self.gear_widgets(ui, clear);
-        self.overlays(ui, clear);
+        if self.tuner.is_some() {
+            self.show_tuner(ui, board_shape, area, clear);
+        } else {
+            ui.painter().set(board_shape, self.stage.paint(area));
+            self.gear_widgets(ui, clear);
+            self.overlays(ui, clear);
+        }
         self.popups(&ctx);
         self.show_notice(&ctx, clear, now);
         self.set_cursor(&ctx);
@@ -271,7 +283,8 @@ impl Shell {
 
     fn handle_pointer(&mut self, ui: &Ui, clear: Rect, now: f64) {
         let ctx = ui.ctx();
-        let blocked = self.popup.is_some() || self.stage.carried().is_some();
+        let blocked =
+            self.popup.is_some() || self.tuner.is_some() || self.stage.carried().is_some();
         let layer = ui.layer_id();
         let is_board = |position: Pos2| {
             !blocked
@@ -428,6 +441,10 @@ impl Shell {
         if self.popup.is_some() {
             return;
         }
+        if self.tuner.is_some() {
+            self.tuner_keys(ctx);
+            return;
+        }
         if !typing && let Some((id, Some(param))) = focus {
             self.start_typing(ctx, id, param);
         }
@@ -494,6 +511,7 @@ impl Shell {
                 }
             }
             Command::Audio => self.open_audio_panel(ctx),
+            Command::Tuner => self.toggle_tuner(ctx),
             Command::Help => self.popup = Some(Popup::Help),
             Command::Previous => self.select_neighbour(ctx, -1),
             Command::Next => self.select_neighbour(ctx, 1),

@@ -34,12 +34,19 @@ struct Args {
     /// Keys to press before taking the picture, such as "Right Shift+Up F1"
     #[arg(long, value_delimiter = ' ', value_parser = parse_key, requires = "screenshot")]
     keys: Vec<(Modifiers, Key)>,
+    /// Tones in Hz for the tuner to hear before taking the picture, such as
+    /// "82.4 110.2"; 0 is silence
+    #[arg(long, value_delimiter = ' ', requires = "screenshot")]
+    tones: Vec<f64>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
     if let Some(file) = args.screenshot {
-        offscreen::screenshot(&file, args.size, args.scale, args.preset, &args.keys)
+        let Args {
+            size, scale, keys, ..
+        } = args;
+        offscreen::screenshot(&file, size, scale, args.preset, &keys, &args.tones)
     } else if args.bench {
         offscreen::bench(args.size, args.scale, args.preset)
     } else {

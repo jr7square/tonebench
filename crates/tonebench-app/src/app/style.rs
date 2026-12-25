@@ -158,6 +158,8 @@ pub enum Icon {
     Bin,
     /// Shortcuts.
     Keyboard,
+    /// Tuner.
+    Tuner,
     /// Search.
     Search,
     /// Close.
@@ -251,6 +253,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             for x in [6.5, 10.2, 13.8, 17.5] {
                 painter.circle_filled(at(x, 10.0), 0.9, color);
             }
+        }
+        Icon::Tuner => {
+            // A tuning fork.
+            line(&[(8.0, 3.0), (8.0, 9.5)]);
+            line(&[(16.0, 3.0), (16.0, 9.5)]);
+            arc(12.0, 9.5, 4.0, 0.0, 180.0);
+            line(&[(12.0, 13.5), (12.0, 21.5)]);
         }
         Icon::Search => {
             painter.circle_stroke(at(10.5, 10.5), 6.5 * SIZE / 24.0, stroke);

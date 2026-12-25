@@ -59,6 +59,10 @@ impl Shell {
     pub(super) fn apply_gains(&mut self) {
         let settings = &self.store.settings;
         (self.session).set_gains(settings.input_gain, settings.output_gain);
+        // Follows from what is open, so that sound comes back however the tuner
+        // is closed.
+        let tuning = self.tuner.is_some();
+        self.session.set_muted(tuning && settings.tuner.mute);
     }
 
     pub(super) fn watch_levels(&mut self, ctx: &egui::Context, now: f64) {

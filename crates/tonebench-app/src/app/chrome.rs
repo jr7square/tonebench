@@ -109,6 +109,14 @@ impl Shell {
                         true,
                         Command::Help,
                     );
+                    button(
+                        ui,
+                        Icon::Tuner,
+                        "Tuner",
+                        plain(Key::T),
+                        true,
+                        Command::Tuner,
+                    );
                     ui.add_space(6.0);
                     self.audio_status(ui);
                     let free = Rect::from_min_max(

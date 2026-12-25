@@ -23,6 +23,9 @@ const FRAME: f64 = 1.0 / 144.0;
 /// Simulated time after which movement should have ended.
 const SETTLE_SECONDS: f64 = 5.0;
 
+/// How long each tone of a screenshot is played, enough for every message.
+const TONE_SECONDS: f64 = 3.0;
+
 /// Drives a [`Shell`] with made-up time and input.
 pub struct Harness {
     /// The interface.
@@ -40,10 +43,50 @@ pub struct Harness {
     pub commands: Vec<ViewportCommand>,
     /// Everything on screen, as told to assistive technology.
     pub nodes: Vec<(NodeId, Node)>,
+    /// What the instrument plays, instead of there being no live audio.
+    pub tone: Option<Tone>,
     /// When the interface wants its next frame.
     pub repaint: Duration,
     textures: egui::TexturesDelta,
     primitives: Vec<ClippedPrimitive>,
+}
+
+/// A made-up instrument for the tuner to hear.
+pub struct Tone {
+    /// Frequency in Hz. Zero is silence.
+    pub frequency: f64,
+    /// Level relative to full scale.
+    pub level: f64,
+    time: f64,
+    phase: f64,
+}
+
+impl Tone {
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    /// Starts to play.
+    #[must_use]
+    pub fn new(frequency: f64) -> Self {
+        Self {
+            frequency,
+            level: 0.1,
+            time: 0.0,
+            phase: 0.0,
+        }
+    }
+
+    pub(super) fn play(&mut self, seconds: f64) -> Vec<f32> {
+        let rate = f64::from(Self::SAMPLE_RATE);
+        let before = (self.time * rate).round();
+        self.time += seconds;
+        let count = ((self.time * rate).round() - before) as usize;
+        let samples = (0..count).map(|_| {
+            self.phase += self.frequency / rate * std::f64::consts::TAU;
+            let overtones = (2.0 * self.phase).sin() + 0.5 * (3.0 * self.phase).sin();
+            (self.level * (self.phase.sin() + overtones) / 2.5) as f32
+        });
+        samples.collect()
+    }
 }
 
 impl Harness {
@@ -64,6 +107,7 @@ impl Harness {
             close_requested: false,
             commands: Vec::new(),
             nodes: Vec::new(),
+            tone: None,
             repaint: Duration::ZERO,
             textures: egui::TexturesDelta::default(),
             primitives: Vec::new(),
@@ -126,6 +170,10 @@ impl Harness {
             events: std::mem::take(&mut self.events),
             ..egui::RawInput::default()
         };
+        if let Some(tone) = &mut self.tone {
+            let samples = tone.play(FRAME);
+            self.shell.hear(Tone::SAMPLE_RATE, &samples, self.time);
+        }
         let start = Instant::now();
         let output = self.ctx.run_ui(input, |ui| self.shell.ui(ui));
         self.primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -311,13 +359,15 @@ fn extent([width, height]: [u32; 2]) -> wgpu::Extent3d {
     }
 }
 
-/// Draws the interface at rest into a PNG file, after pressing `keys`.
+/// Draws the interface at rest into a PNG file, after pressing `keys` and letting
+/// the tuner hear `tones`, one after the other.
 pub fn screenshot(
     file: &Path,
     size: [u32; 2],
     scale: f32,
     preset: Option<PathBuf>,
     keys: &[(Modifiers, Key)],
+    tones: &[f64],
 ) -> Result<()> {
     let gpu = Gpu::new(size, scale)?;
     let mut harness = Harness::new(size, scale);
@@ -328,6 +378,12 @@ pub fn screenshot(
     for (modifiers, key) in keys {
         harness.press(*modifiers, *key);
         harness.settle()?;
+    }
+    for tone in tones {
+        harness.tone = Some(Tone::new(*tone));
+        for _ in 0..(TONE_SECONDS / FRAME) as usize {
+            harness.frame();
+        }
     }
     save(&gpu, &mut harness, file)
 }

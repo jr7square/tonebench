@@ -16,6 +16,7 @@ mod measure;
 mod modulation;
 mod one_pole;
 mod oversample;
+mod pitch;
 mod shaper;
 mod smooth;
 mod svf;
@@ -24,6 +25,7 @@ mod time;
 
 pub use eq::Eq;
 pub use gain::Gain;
+pub use pitch::{PITCH_RANGE, Pitch, PitchDetector};
 pub use smooth::Ramp;
 pub use svf::{Coefficients, Svf};
 

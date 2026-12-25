@@ -21,7 +21,7 @@ use super::{
 
 const SCALE: f32 = 1.6;
 
-fn harness(effects: &[&str]) -> Harness {
+pub(super) fn harness(effects: &[&str]) -> Harness {
     let mut harness = Harness::new([1920, 1800], SCALE);
     harness.settle().unwrap();
     for id in effects {
@@ -47,7 +47,7 @@ fn value(harness: &Harness, index: usize, param: usize) -> f32 {
 }
 
 /// Middle of a widget, found the way a screen reader does.
-fn find(harness: &Harness, label: &str) -> Pos2 {
+pub(super) fn find(harness: &Harness, label: &str) -> Pos2 {
     let named = |(_, node): &&_| {
         let node: &eframe::egui::accesskit::Node = node;
         node.label() == Some(label) || node.value() == Some(label)
@@ -61,37 +61,37 @@ fn find(harness: &Harness, label: &str) -> Pos2 {
     min.lerp(pos2(bounds.x1 as f32, bounds.y1 as f32), 0.5)
 }
 
-fn press(harness: &mut Harness, at: Pos2) {
+pub(super) fn press(harness: &mut Harness, at: Pos2) {
     harness.move_to(at);
     harness.frame();
     harness.button(at, true);
     harness.frame();
 }
 
-fn drag(harness: &mut Harness, from: Pos2, to: Pos2) {
+pub(super) fn drag(harness: &mut Harness, from: Pos2, to: Pos2) {
     for step in 1..=20 {
         harness.move_to(from.lerp(to, step as f32 / 20.0));
         harness.frame();
     }
 }
 
-fn release(harness: &mut Harness, at: Pos2) {
+pub(super) fn release(harness: &mut Harness, at: Pos2) {
     harness.button(at, false);
     harness.settle().unwrap();
 }
 
-fn click(harness: &mut Harness, label: &str) {
+pub(super) fn click(harness: &mut Harness, label: &str) {
     let at = find(harness, label);
     press(harness, at);
     release(harness, at);
 }
 
-fn key(harness: &mut Harness, key: Key) {
+pub(super) fn key(harness: &mut Harness, key: Key) {
     harness.press(Modifiers::NONE, key);
     harness.settle().unwrap();
 }
 
-fn command(harness: &mut Harness, key: Key) {
+pub(super) fn command(harness: &mut Harness, key: Key) {
     harness.press(Modifiers::COMMAND, key);
     harness.settle().unwrap();
 }

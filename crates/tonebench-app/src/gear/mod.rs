@@ -13,6 +13,7 @@ mod large;
 mod pedal;
 #[cfg(test)]
 mod tests;
+pub mod tuner;
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};

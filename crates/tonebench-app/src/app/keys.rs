@@ -21,6 +21,8 @@ pub enum Command {
     Gear,
     /// Show the audio settings.
     Audio,
+    /// Show or hide the tuner.
+    Tuner,
     /// Show or hide this list.
     Help,
     /// Select the previous block.
@@ -87,6 +89,7 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
         Key::Enter => Some(Command::Type),
         Key::G => Some(Command::Gear),
         Key::A => Some(Command::Audio),
+        Key::T => Some(Command::Tuner),
         Key::Space => Some(Command::Bypass),
         Key::S => Some(Command::Swap),
         Key::F => Some(Command::File),
@@ -172,6 +175,7 @@ pub const HELP: [(&str, &[Shortcut]); 4] = [
             (&["CMD+Shift+S"], "Save as"),
             (&["CMD+N", "CMD+O"], "New or open"),
             (&["A"], "Audio settings"),
+            (&["T"], "Tuner"),
         ],
     ),
 ];
