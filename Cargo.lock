@@ -3532,9 +3532,11 @@ dependencies = [
  "bytemuck",
  "eframe",
  "glam",
+ "png",
  "pollster",
  "tonebench-dsp",
  "tonebench-engine",
+ "ttf-parser",
 ]
 
 [[package]]

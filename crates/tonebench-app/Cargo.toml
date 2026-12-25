@@ -14,5 +14,9 @@ bytemuck = "1.25.2"
 eframe = { version = "0.38.1", features = ["wgpu"] }
 glam = "0.34.4"
 pollster = "1.0.3"
+ttf-parser = "0.25.1"
 tonebench-dsp.workspace = true
 tonebench-engine.workspace = true
+
+[dev-dependencies]
+png = "0.18.1"
