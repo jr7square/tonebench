@@ -7,6 +7,12 @@
 //! a follower. As 250 pF lead to that pot, only the upper half of the reverb gets
 //! through and the bass always stays dry.
 //!
+//! Tone is the wiper of a linear pot of 50k with 10 nF from its lower end to ground.
+//! The level falls from 179 Hz on, at any setting, up to where the part of the pot
+//! below the wiper stops it: 318 Hz with the knob at 10, 1.6 kHz at 2, never at 0.
+//! So it is that upper corner which moves. Fully down, 4 dB are gone at 400 Hz but
+//! 18 dB at 2.5 kHz, which leaves the body and takes the drip.
+//!
 //! What limits the drive is the core of the tank's coil. R. Elliott measured where:
 //! about 250 mA for one of 8 ohms (sound-au.com/articles/reverb.htm, read in
 //! December 2026). With 2.3 mA/V of a 6K6 and the 53:1 of a transformer from 22.8k to
@@ -137,7 +143,8 @@ impl Effect for Grotto {
 
 #[cfg(test)]
 mod tests {
-    use crate::measure::{db, effect, loudness, pluck, run, sine, tone_level};
+    use crate::measure::{db, effect, loudness, noise, pluck, run, sine, tone_level};
+    use crate::{Coefficients, Svf};
 
     const RATE: f32 = 48_000.0;
 
@@ -152,6 +159,40 @@ mod tests {
             );
             let level = db(tone_level(&output, hz, RATE) / 0.1);
             assert!((level - expected).abs() < 0.2, "{hz} Hz: {level}");
+        }
+    }
+
+    /// Against the whole network solved node by node, from the plate to the output,
+    /// with Mixer at 4: what Tone takes away from the tail, as nothing else is left.
+    #[test]
+    fn tone_takes_the_drip_and_leaves_the_body() {
+        let mut input = noise(0.02, 2400);
+        input.resize(48_000, 0.0);
+        let tail = |tone: f32, hz: f32| {
+            let output = run(&mut *effect("grotto", RATE, &[("tone", tone)]), &input);
+            let band = [
+                Coefficients::high_pass(0.9 * hz, 0.7, RATE),
+                Coefficients::low_pass(1.1 * hz, 0.7, RATE),
+            ];
+            let mut states = [[Svf::default(); 2]; 3];
+            let heard = output[9600..].iter().map(|x| {
+                states
+                    .iter_mut()
+                    .fold(*x, |x, [a, b]| b.tick(&band[1], a.tick(&band[0], x)))
+            });
+            10.0 * heard.map(|x| x * x).sum::<f32>().log10()
+        };
+        for (hz, expected) in [
+            (400.0, [2.8, 4.3]),
+            (1000.0, [5.0, 10.4]),
+            (2500.0, [5.8, 17.7]),
+        ] {
+            let full = tail(10.0, hz);
+            let lost = [5.0, 0.0].map(|tone| full - tail(tone, hz));
+            println!("{hz} Hz: {lost:.1?}");
+            for (lost, expected) in lost.iter().zip(expected) {
+                assert!((lost - expected).abs() < 1.0, "{hz} Hz: {lost}");
+            }
         }
     }
 

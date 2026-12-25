@@ -18,9 +18,12 @@
 //! zenodo.org/records/3746119, CC BY 4.0). Its answer to a click shows:
 //! - chirps that bend towards a transition frequency of about 6.5 kHz;
 //! - a level that falls by 6 dB per octave from 300 Hz on;
-//! - a wash of noise that fills the time between the chirps at once and outlasts them
-//!   in the treble. Waves are scattered all along a spring; a small network of
-//!   delays stands for that here.
+//! - a wash of noise that fills the time between the chirps at once, and echoes that
+//!   blur into it: after 0.4 s hardly one stands out. Waves are scattered all along a
+//!   spring. A small network of delays stands for the first of it, and two all-pass
+//!   filters on the way back blur each echo a little more than the one before;
+//! - a tail in which no note stands out. A network of so few delays would whistle if
+//!   it rang for long, so this one is short and leaves the tail to the springs.
 //!
 //! The dimensions of the two tanks differ, so only these traits were taken over.
 //!
@@ -67,12 +70,22 @@ const SCATTER: [f64; LINES] = [
     0.009_31, 0.013_27, 0.017_93, 0.023_11, 0.029_47, 0.035_83, 0.041_57, 0.047_29,
 ];
 /// Seconds in which the wash falls by 60 dB, and the corner of what it loses besides.
-const WASH_DECAY: f64 = 1.6;
+/// How long, how much and from where on, and the blur below, are fitted to the real
+/// tank's echoes and to how even its tail is.
+const WASH_DECAY: f64 = 0.4;
 const WASH_DAMPING: f32 = 14_000.0;
 /// How much is scattered.
-const WASH: f32 = 0.24;
+const WASH: f32 = 0.45;
 /// Long waves hardly notice what scatters short ones.
-const WASH_FROM: f32 = 1100.0;
+const WASH_FROM: f32 = 2600.0;
+
+/// Seconds that the all-pass filters hold back what they blur, for each side and
+/// spring, and how much they do.
+const BLUR: [[f64; 4]; 2] = [
+    [0.001_24, 0.001_32, 0.001_48, 0.001_40],
+    [0.002_84, 0.002_68, 0.003_16, 0.003_32],
+];
+const BLURRED: f32 = 0.3;
 
 /// Scattered waves: a network of delays with a Householder matrix between them.
 struct Wash {
@@ -118,6 +131,43 @@ impl Wash {
     }
 }
 
+/// All-pass filters, one after the other.
+struct Blur {
+    line: Vec<[[f32; 4]; 2]>,
+    at: usize,
+    lengths: [Lanes4; 2],
+}
+
+impl Blur {
+    fn new(rate: f32) -> Self {
+        let lengths = BLUR.map(|filter| filter.map(|s| (s * f64::from(rate)).round() as usize));
+        let longest = lengths.as_flattened().iter().max().map_or(1, |n| n + 1);
+        Self {
+            line: vec![[[0.0; 4]; 2]; longest.next_power_of_two()],
+            at: 0,
+            lengths,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.fill([[0.0; 4]; 2]);
+    }
+
+    #[inline]
+    fn tick(&mut self, mut x: [f32; 4]) -> [f32; 4] {
+        let mask = self.line.len() - 1;
+        for (n, lengths) in self.lengths.iter().enumerate() {
+            let late: [f32; 4] =
+                from_fn(|i| self.line[self.at.wrapping_sub(lengths[i]) & mask][n][i]);
+            let kept: [f32; 4] = from_fn(|i| flush(x[i] - BLURRED * late[i]));
+            self.line[self.at & mask][n] = kept;
+            x = from_fn(|i| late[i] + BLURRED * kept[i]);
+        }
+        self.at = self.at.wrapping_add(1);
+        x
+    }
+}
+
 pub(super) struct Springs {
     /// One row of all sections for every sample of the stretched delays.
     rows: Vec<[Lanes; SECTIONS]>,
@@ -129,10 +179,11 @@ pub(super) struct Springs {
     /// What is on its way, without its dispersion.
     line: Vec<Lanes>,
     at: usize,
-    lengths: Lanes4,
+    lengths: [usize; LANES],
     loss: [f32; 2],
     damping: f32,
     damped: Lanes,
+    blur: Blur,
     top: [Coefficients; 4],
     steep: [[Svf; 4]; 2],
     wash: Wash,
@@ -152,10 +203,17 @@ impl Springs {
         });
         // The chain delays low notes too.
         let chain = |k: f64| SECTIONS as f64 * k * (1.0 - DISPERSION) / (1.0 + DISPERSION);
-        let lengths: Lanes4 = from_fn(|lane| {
-            let (side, spring) = (lane % 2, lane / 2);
+        let blur = Blur::new(rate);
+        let lengths: [usize; LANES] = from_fn(|lane| {
+            let (side, spring) = (lane % 2, lane / 2 % 2);
             let trip = TRIP[spring] * TANKS[side][spring] * precise;
-            (trip - chain(stretch[spring])).round() as usize
+            let length = (trip - chain(stretch[spring])).round() as usize;
+            // Being blurred takes time.
+            if lane < 4 {
+                length
+            } else {
+                length - blur.lengths[0][lane % 4] - blur.lengths[1][lane % 4]
+            }
         });
         let longest = lengths.iter().fold(0, |most, length| most.max(*length));
         Self {
@@ -169,6 +227,7 @@ impl Springs {
             loss: TRIP.map(|trip| 10.0_f64.powf(-3.0 * trip / DECAY) as f32),
             damping: OnePole::coefficient(DAMPING, rate),
             damped: [0.0; LANES],
+            blur,
             top: STEEP.map(|q| Coefficients::low_pass(TOP, q, rate)),
             steep: [[Svf::default(); 4]; 2],
             wash: Wash::new(rate),
@@ -182,6 +241,7 @@ impl Springs {
         self.before.fill([[0.0; LANES]; 2]);
         self.line.fill([0.0; LANES]);
         self.damped = [0.0; LANES];
+        self.blur.reset();
         self.steep = [[Svf::default(); 4]; 2];
         self.wash.reset();
         self.long.1 = Default::default();
@@ -216,10 +276,8 @@ impl Springs {
     fn trips(&mut self, input: Frame) -> Lanes {
         let mask = self.line.len() - 1;
         // Lanes: forth on both springs, left and right of each, then back.
-        let mut x: Lanes = from_fn(|lane| {
-            let length = self.lengths[lane % 4];
-            self.line[self.at.wrapping_sub(length) & mask][lane]
-        });
+        let mut x: Lanes =
+            from_fn(|lane| self.line[self.at.wrapping_sub(self.lengths[lane]) & mask][lane]);
         let a = DISPERSION as f32;
         let rest = 1.0 - a * a;
         let row = &mut self.rows[self.row];
@@ -235,14 +293,14 @@ impl Springs {
         let change: Lanes = from_fn(|i| self.damping * (x[i] - self.damped[i]));
         let kept: Lanes = from_fn(|i| self.damped[i] + change[i]);
         self.damped = from_fn(|i| flush(kept[i] + change[i]));
+        let blurred = self.blur.tick(from_fn(|i| kept[i]));
         self.line[self.at & mask] = from_fn(|lane| {
             let loss = self.loss[lane / 2 % 2];
             // What arrives at one end sets out from the other.
-            let back = loss * kept[(lane + 4) % LANES];
             flush(if lane < 4 {
-                input[lane % 2] + back
+                input[lane % 2] + loss * kept[lane + 4]
             } else {
-                back
+                loss * blurred[lane - 4]
             })
         });
         self.at = self.at.wrapping_add(1);
@@ -325,6 +383,85 @@ mod tests {
             let decay = 60.0 * 2.0 / (level(0.5) - level(2.5));
             println!("{rate}: {decay:.2} s");
             assert!((2.75..4.0).contains(&decay), "{decay}");
+        }
+    }
+
+    fn click(rate: f32, seconds: f32) -> [Vec<f32>; 2] {
+        let mut springs = Springs::new(rate);
+        let output: Vec<Frame> = (0..(seconds * rate) as usize)
+            .map(|n| springs.tick([if n == 0 { 1.0 } else { 0.0 }; 2]))
+            .collect();
+        [0, 1].map(|side| output.iter().map(|x| x[side]).collect())
+    }
+
+    /// How far single echoes rise above the rest between 0.4 and 0.9 s, around 1.5 kHz.
+    /// Those of the real tank do by 4 dB.
+    #[test]
+    fn late_echoes_blur() {
+        for rate in [44_100.0, 96_000.0] {
+            for output in click(rate, 0.9) {
+                let band = [
+                    Coefficients::high_pass(1150.0, 0.7, rate),
+                    Coefficients::low_pass(1950.0, 0.7, rate),
+                ];
+                let mut states = [Svf::default(); 2];
+                let heard: Vec<f32> = output
+                    .iter()
+                    .map(|x| {
+                        states
+                            .iter_mut()
+                            .zip(&band)
+                            .fold(*x, |x, (f, c)| f.tick(c, x))
+                    })
+                    .collect();
+                let late = &heard[(0.4 * rate) as usize..];
+                let mut levels: Vec<f32> = late
+                    .chunks_exact((0.004 * rate) as usize)
+                    .map(|part| 10.0 * part.iter().map(|x| x * x).sum::<f32>().log10())
+                    .collect();
+                // What the decay does to them.
+                let (count, fall) = (levels.len() as f32, 60.0 * 0.004 / 2.7);
+                for (n, level) in levels.iter_mut().enumerate() {
+                    *level += fall * (n as f32 - 0.5 * count);
+                }
+                levels.sort_by(f32::total_cmp);
+                let peaks = levels[levels.len() * 95 / 100] - levels[levels.len() / 2];
+                println!("{rate}: {peaks:.1} dB");
+                assert!(peaks < 6.0, "{peaks} dB");
+            }
+        }
+    }
+
+    /// The tail has no notes of its own. The mean square of its spectrum's power, over
+    /// the square of its mean, is 2 for noise, 4 for the real tank and high for a few
+    /// notes that ring.
+    #[test]
+    fn the_tail_does_not_whistle() {
+        const SPAN: usize = 80;
+        let rate = 44_100.0;
+        for output in click(rate, 1.05) {
+            let tail = &output[(0.25 * rate) as usize..];
+            let len = tail.len() as f64;
+            let power: Vec<f64> = (0..1200)
+                .map(|n| {
+                    let step = std::f64::consts::TAU * (400.0 + n as f64 * 1.25) / f64::from(rate);
+                    let mut sum = [0.0; 2];
+                    for (i, x) in tail.iter().enumerate() {
+                        let window = (std::f64::consts::PI * i as f64 / len).sin().powi(2);
+                        let (sin, cos) = (step * i as f64).sin_cos();
+                        sum[0] += f64::from(*x) * window * cos;
+                        sum[1] += f64::from(*x) * window * sin;
+                    }
+                    sum[0].powi(2) + sum[1].powi(2)
+                })
+                .collect();
+            let ratios = power.windows(SPAN).map(|part| {
+                let mean = part.iter().sum::<f64>() / SPAN as f64;
+                (part[SPAN / 2] / mean).powi(2)
+            });
+            let evenness = ratios.sum::<f64>() / (power.len() - SPAN + 1) as f64;
+            println!("{evenness:.2}");
+            assert!(evenness < 5.0, "{evenness}");
         }
     }
 }
