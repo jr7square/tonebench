@@ -4,13 +4,30 @@
 //! the Leslie", DAFx-02: each rotor is a delay for its Doppler shift, and a level
 //! and a brightness that follow the way it faces. The horn is light and gets up
 //! to speed quickly; the drum takes several times as long.
+//!
+//! The horn's voice follows the measurements in that paper (figures 7, 8 and 12), of
+//! a model 600, which has the same horn as the other models: strongest from 1.4 to
+//! 3 kHz, weak below 600 Hz, falling quickly above 4 kHz, and about 10 dB louder in
+//! front than behind. By choice the top falls later and more gently here, since a
+//! guitar has less of it to spare than an organ. Of the drum the paper only says that
+//! its throb in level matters most.
+//!
+//! These cabinets cross over at 800 Hz, and the horn itself falls off below that, so
+//! the slopes are steep: 24 dB per octave after Linkwitz and Riley (S. Linkwitz,
+//! "Active Crossover Networks for Noncoincident Drivers", J. Audio Eng. Soc. 24(1),
+//! 1976), whose halves are in phase everywhere and add up to a flat response. Once the
+//! rotors turn, their distances differ, and the crossover dips a little at some angles.
+//!
+//! Left out: reflections inside the cabinet, and the distortion of the valve amplifier.
+//! The latter needs oversampling to stay clean in the treble, and an overdrive in front
+//! of the pedal does it with more control.
 
 use std::f32::consts::FRAC_1_SQRT_2;
 
 use super::delay::DelayLine;
 use super::{Controls, OnePole, crossfade, flush, linear, log};
 use crate::lfo::Lfo;
-use crate::{Descriptor, Effect, Kind, ParamSpec};
+use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 6] = [
     linear("fast", "Fast", "", [0.0, 0.0, 1.0]),
@@ -35,6 +52,13 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 const CROSSOVER_HZ: f32 = 800.0;
 /// Above this the horn is a beam.
 const BEAM_HZ: f32 = 2500.0;
+/// How much more of the beam arrives from the front, and less from behind.
+const BEAM: f32 = 0.5;
+/// Where the horn is strongest, and by how much.
+const PRESENCE_HZ: f32 = 2200.0;
+const PRESENCE_DB: f32 = 3.0;
+/// Where its treble ends.
+const TOP_HZ: f32 = 6500.0;
 
 struct Make {
     /// Turns per second, slow and fast.
@@ -43,7 +67,7 @@ struct Make {
     inertia: f32,
     /// Seconds that sound takes from the axis to the mouth.
     reach: f32,
-    /// How much quieter it is from behind.
+    /// How much louder it is from the front, and quieter from behind.
     swell: f32,
 }
 
@@ -51,13 +75,13 @@ const HORN: Make = Make {
     speeds: [0.8, 6.7],
     inertia: 1.0,
     reach: 0.000_55,
-    swell: 0.38,
+    swell: 0.52,
 };
 const DRUM: Make = Make {
     speeds: [0.67, 5.8],
     inertia: 3.5,
     reach: 0.000_22,
-    swell: 0.30,
+    swell: 0.38,
 };
 
 #[derive(Debug, Default)]
@@ -82,9 +106,13 @@ struct Rotary {
     horn: Rotor,
     drum: Rotor,
     lines: [[DelayLine; 2]; 2],
-    crossover: f32,
+    /// Low-pass and high-pass, both used twice.
+    crossover: [Coefficients; 2],
     beam: f32,
-    split: [[OnePole; 2]; 2],
+    split: [[Svf; 4]; 2],
+    /// The horn's presence and its end of the treble.
+    voice: [Coefficients; 2],
+    voices: [[Svf; 2]; 2],
     beams: [OnePole; 2],
     fast: f32,
     /// Share of the way to the new speed per sample.
@@ -107,9 +135,17 @@ impl Rotary {
             horn: Rotor::default(),
             drum: Rotor::default(),
             lines: [[line(), line()], [line(), line()]],
-            crossover: OnePole::coefficient(CROSSOVER_HZ, sample_rate),
+            crossover: [
+                Coefficients::low_pass(CROSSOVER_HZ, FRAC_1_SQRT_2, sample_rate),
+                Coefficients::high_pass(CROSSOVER_HZ, FRAC_1_SQRT_2, sample_rate),
+            ],
             beam: OnePole::coefficient(BEAM_HZ, sample_rate),
             split: Default::default(),
+            voice: [
+                Coefficients::bell(PRESENCE_HZ, 0.6, PRESENCE_DB, sample_rate),
+                Coefficients::low_pass(TOP_HZ, 0.8, sample_rate),
+            ],
+            voices: Default::default(),
             beams: Default::default(),
             fast: 0.0,
             share: 0.0,
@@ -134,9 +170,7 @@ impl Rotary {
         // Opposite each other at most.
         let apart = width * 0.01 * 0.25;
         self.places = [0.5 - apart, 0.5 + apart];
-        let make_up = 1.0 + 0.30 * self.depth;
-        let (dry, wet) = crossfade(mix * 0.01, 1.0);
-        (self.dry, self.wet) = (dry, wet * make_up);
+        (self.dry, self.wet) = crossfade(mix * 0.01, 1.0);
     }
 }
 
@@ -161,6 +195,7 @@ impl Effect for Rotary {
         let lines = self.lines.as_flattened_mut();
         lines.iter_mut().for_each(DelayLine::clear);
         self.split = Default::default();
+        self.voices = Default::default();
         self.beams = Default::default();
     }
 
@@ -173,9 +208,13 @@ impl Effect for Rotary {
             self.horn.turn(&HORN, self.fast, self.share, rate);
             self.drum.turn(&DRUM, self.fast, self.share, rate);
             for (channel, x) in [l, r].into_iter().enumerate() {
-                let [first, second] = &mut self.split[channel];
-                let low = second.low_pass(self.crossover, first.low_pass(self.crossover, *x));
-                let high = *x - low;
+                let [low, high] = &self.crossover;
+                let [a, b, c, d] = &mut self.split[channel];
+                let low = b.tick(low, a.tick(low, *x));
+                let high = d.tick(high, c.tick(high, *x));
+                let [presence, top] = &self.voice;
+                let [a, b] = &mut self.voices[channel];
+                let high = b.tick(top, a.tick(presence, high));
                 let place = self.places[channel];
                 let mut wet = 0.0;
                 // The rotors turn in opposite directions.
@@ -190,15 +229,16 @@ impl Effect for Rotary {
                     let facing = self.depth * rotor.lfo.sine(place);
                     let line = &mut self.lines[channel][i];
                     line.push(band);
-                    let y = line.read(1.0 + kind.reach * rate * (1.0 - facing));
+                    // At rest both rotors are equally far away, or they would
+                    // cancel each other around the crossover.
+                    let y = line.read(1.0 + rate * (HORN.reach - kind.reach * facing));
                     let y = if i == 1 {
                         let dull = self.beams[channel].low_pass(self.beam, y);
-                        // From behind, half of the beam is lost.
-                        dull + (y - dull) * (1.0 - 0.5 * FRAC_1_SQRT_2 * (self.depth - facing))
+                        dull + (y - dull) * (1.0 + BEAM * facing)
                     } else {
                         y
                     };
-                    wet += self.levels[i] * y * (1.0 - kind.swell * (self.depth - facing));
+                    wet += self.levels[i] * y * (1.0 + kind.swell * facing);
                 }
                 *x = flush(self.dry * *x + self.wet * wet);
             }
@@ -208,7 +248,7 @@ impl Effect for Rotary {
 
 #[cfg(test)]
 mod tests {
-    use crate::modulation::testing::{RATE, build, index, run, sine};
+    use crate::modulation::testing::{RATE, build, index, mono, rms_db, run, sine};
 
     /// Turns per second of the horn, from how often the level of a high note
     /// passes its middle.
@@ -223,6 +263,39 @@ mod tests {
             .windows(2)
             .filter(|x| x[0] < middle && x[1] >= middle);
         rises.count() as f32 * RATE / x.len() as f32
+    }
+
+    /// Mean power in dB of the left channel and of the mono sum, over ten seconds
+    /// in which both rotors turn several times.
+    fn mean(depth: f32, hz: f32) -> [f32; 2] {
+        let mut fx = build("rotary", &[("depth", depth)]);
+        let (left, right) = run(&mut *fx, &sine(hz, 528_000));
+        [&left, &mono(&left, &right)].map(|x| rms_db(&x[48_000..]) + 3.01)
+    }
+
+    #[test]
+    fn the_crossover_adds_no_hump() {
+        // Without rotation the lows and the crossover come through unchanged.
+        for hz in [60.0, 125.0, 250.0, 400.0, 500.0, 650.0, 800.0] {
+            let [level, _] = mean(0.0, hz);
+            assert!(level.abs() < 1.0, "{hz} Hz: {level} dB");
+        }
+        for hz in [125.0, 250.0, 500.0, 650.0, 800.0, 1000.0] {
+            let [level, mono] = mean(70.0, hz);
+            assert!((-2.0..1.0).contains(&level), "{hz} Hz: {level} dB");
+            assert!(level - mono < 5.0, "{hz} Hz: {level} {mono} dB in mono");
+        }
+    }
+
+    #[test]
+    fn the_horn_has_presence_and_a_soft_top() {
+        for depth in [0.0, 70.0] {
+            let [body, presence, bright, top] =
+                [400.0, 2500.0, 5000.0, 10_000.0].map(|hz| mean(depth, hz)[0]);
+            assert!((2.0..5.0).contains(&(presence - body)), "{presence} dB");
+            assert!((0.0..3.0).contains(&(bright - body)), "{bright} dB");
+            assert!((-12.0..-5.0).contains(&(top - body)), "{top} dB");
+        }
     }
 
     #[test]
