@@ -25,7 +25,9 @@ macro_rules! pedals {
 mod testing;
 
 // One per line and in order, so that additions rarely collide.
-pedals!(branchline, escapement, evergreen, express, sandstone,);
+pedals!(
+    branchline, clerestory, escapement, evergreen, express, sandstone,
+);
 
 /// A diode by its saturation current and ideality factor.
 #[derive(Clone, Copy)]

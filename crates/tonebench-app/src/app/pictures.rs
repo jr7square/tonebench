@@ -25,6 +25,7 @@ pictures!(
     "branchline",
     "cab",
     "chorus",
+    "clerestory",
     "compressor",
     "delay",
     "distortion",
