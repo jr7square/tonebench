@@ -36,6 +36,7 @@ pictures!(
     "clipper",
     "comet",
     "compressor",
+    "cremona",
     "delay",
     "distortion",
     "emerald",

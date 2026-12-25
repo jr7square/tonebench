@@ -13,6 +13,7 @@ mod capstan;
 #[cfg(test)]
 mod checks;
 mod compander;
+mod cremona;
 mod emerald;
 mod galilean;
 mod glasshouse;
@@ -58,6 +59,7 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     waterlily::DESCRIPTOR,
     regatta::DESCRIPTOR,
     galilean::DESCRIPTOR,
+    cremona::DESCRIPTOR,
     capstan::DESCRIPTOR,
     parabola::DESCRIPTOR,
     ridgeline::DESCRIPTOR,

@@ -190,6 +190,8 @@ pub(super) struct Response {
 pub(super) enum Link {
     /// A resistor in the signal's way.
     Series(f64),
+    /// A resistor and a capacitor side by side in the signal's way.
+    Bridged(f64, f64),
     /// A capacitor in the signal's way.
     Coupling(f64),
     /// A resistor to ground.
@@ -214,6 +216,12 @@ impl Response {
                     volts = add(&multiply(&volts, &across), &current, 1.0);
                     current = multiply(&current, &across);
                     one = multiply(&one, &across);
+                }
+                Link::Bridged(ohms, farads) => {
+                    let lag = [1.0, ohms * farads];
+                    volts = add(&multiply(&volts, &lag), &current, ohms);
+                    current = multiply(&current, &lag);
+                    one = multiply(&one, &lag);
                 }
                 Link::Load(ohms) => current = add(&current, &volts, 1.0 / ohms),
                 Link::Ground(farads) => {
@@ -634,6 +642,9 @@ mod tests {
     fn a_ladder_has_the_response_of_its_parts() {
         let simple = Response::chain(&[Link::Series(10e3), Link::Ground(10e-9)]);
         assert!((db(simple.gain(1591.55) as f32) + 3.01).abs() < 0.01);
+        let halved = Response::chain(&[Link::Bridged(10e3, 10e-9), Link::Load(10e3)]);
+        assert!((halved.gain(1.0) - 0.5).abs() < 1e-4);
+        assert!((halved.gain(1e6) - 1.0).abs() < 1e-4);
         // The analysis of the CE-2 puts these filters' poles at 6.6 and 6.9 kHz.
         let corners: Vec<f64> = roots(&filter().denominator)
             .iter()
