@@ -5,7 +5,7 @@ use glam::Vec2;
 /// Space around the rows.
 pub(super) const MARGIN: Vec2 = Vec2::new(40.0, 28.0);
 /// Space between pedals, wide enough for plugs and a drooping cable.
-pub(super) const GAP: f32 = 28.0;
+pub(super) const GAP: f32 = 36.0;
 /// Space between rows, wide enough for a cable.
 pub(super) const ROW_GAP: f32 = 36.0;
 

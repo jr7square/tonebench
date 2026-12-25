@@ -6,9 +6,12 @@ use std::sync::LazyLock;
 use glam::Vec3;
 use tonebench_engine::engine;
 
+use super::layout::GAP;
 use super::*;
 use crate::scene::{Finish, KnobStyle, Part};
 
+/// Distance between neighbouring narrow pedals.
+const PITCH: f32 = 66.0 + GAP;
 const RATES: [f32; 3] = [30.0, 60.0, 144.0];
 const KNOB: Vec2 = Vec2::new(-11.0, -34.0);
 const SWITCH: Vec2 = Vec2::new(0.0, 40.0);
@@ -90,7 +93,7 @@ impl Rig {
             pointer: Vec2::ZERO,
         };
         rig.board
-            .set_width(2.0 * MARGIN.x + per_row as f32 * 94.0 - 28.0);
+            .set_width(2.0 * MARGIN.x + per_row as f32 * PITCH - GAP);
         rig.board.sync(&rig.blocks);
         rig.settle();
         rig
@@ -374,7 +377,7 @@ fn tall_gear_shares_rows_with_pedals() {
     let amp = rig.id(1);
     let start = rig.center(1) + BODY;
     rig.press(start);
-    rig.glide(rig.center(5) + Vec2::new(60.0, 0.0), 0.3);
+    rig.glide(rig.center(5) + Vec2::new(200.0, 0.0), 0.3);
     rig.input(Input::Released);
     rig.settle();
     assert_eq!(rig.id(5), amp);
@@ -444,13 +447,13 @@ fn neighbours_slide_rather_than_jump() {
     let start = rig.center(0) + BODY;
     let neighbour = rig.center(1);
     rig.press(start);
-    rig.input(Input::Moved(Some(start + Vec2::new(94.0, 0.0))));
+    rig.input(Input::Moved(Some(start + Vec2::new(PITCH, 0.0))));
     assert_eq!(rig.center(1), neighbour);
     rig.frame();
     let after_one = neighbour.x - rig.center(1).x;
     assert!((1.0..40.0).contains(&after_one), "{after_one}");
     rig.run(0.3);
-    assert_close(rig.center(1), neighbour - Vec2::new(94.0, 0.0), 1.0);
+    assert_close(rig.center(1), neighbour - Vec2::new(PITCH, 0.0), 1.0);
 }
 
 #[test]
@@ -459,7 +462,7 @@ fn dropping_bounces_quickly() {
         let mut rig = Rig::new(3, 3, rate);
         let start = rig.center(0) + BODY;
         rig.press(start);
-        rig.glide(start + Vec2::new(94.0, 20.0), 0.3);
+        rig.glide(start + Vec2::new(PITCH, 20.0), 0.3);
         rig.run(0.2);
         rig.input(Input::Released);
         let (mut landed, mut bounce) = (false, 0.0_f32);
@@ -834,7 +837,7 @@ fn reduced_motion_changes_immediately() {
     rig.board.set_reduced_motion(true);
     let start = rig.center(0) + BODY;
     rig.press(start);
-    rig.input(Input::Moved(Some(start + Vec2::new(94.0, 0.0))));
+    rig.input(Input::Moved(Some(start + Vec2::new(PITCH, 0.0))));
     rig.frame();
     assert_eq!(rig.at(0).tilt.value, Vec2::ZERO);
     assert_eq!(rig.center(1), rig.at(1).center.target);
@@ -892,7 +895,7 @@ fn a_new_pedal_is_carried_in_and_settles_seamlessly() {
         assert_eq!(held.controls.knobs.len(), 2);
         rig.settle();
         let (gap, neighbour) = (rig.board.slots[1].center, rig.center(1));
-        assert!(neighbour.x - gap.x > 90.0, "no gap");
+        assert!(neighbour.x - gap.x > PITCH - 4.0, "no gap");
         assert_eq!(rig.take_log(), []);
 
         let before = rig.scene().items[4].pose;
@@ -958,7 +961,7 @@ fn a_new_pedal_waits_for_the_engine_and_then_gives_up() {
     rig.board.sync(&rig.blocks);
     rig.run(0.2);
     assert_eq!(rig.scene().items.len(), 3);
-    assert_close(rig.center(1), home + Vec2::new(94.0, 0.0), 1.0);
+    assert_close(rig.center(1), home + Vec2::new(PITCH, 0.0), 1.0);
     rig.settle();
     assert_eq!(rig.scene().items.len(), 2);
     assert_eq!(rig.center(1), home);

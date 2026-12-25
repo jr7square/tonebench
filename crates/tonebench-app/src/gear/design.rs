@@ -176,7 +176,7 @@ pub fn design(id: &str) -> Design {
         "flanger" => Design {
             corner: 4.0,
             ..plain(
-                BrushedMetal(rgb(0xCB8A5E)),
+                BrushedMetal(rgb(0xD99A6E)),
                 0x24130B,
                 0x4A2212,
                 KnobStyle::Fluted,

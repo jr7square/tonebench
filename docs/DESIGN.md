@@ -14,7 +14,7 @@ out of scope.
 | `tonebench-dsp` | exists | Effects and primitives; no I/O |
 | `tonebench-engine` | exists | Chain, edits, presets |
 | `tonebench-cli` | exists | Offline rendering |
-| `tonebench-app` | in progress | Interface |
+| `tonebench-app` | exists | Interface |
 | `tonebench-audio` | exists | Devices: JACK on Linux; `cpal` elsewhere is planned |
 | `tonebench-captures` | exists | NAM models and cabinet impulse responses |
 
@@ -84,19 +84,17 @@ can be undone. Labels meet WCAG AA contrast. Reduced motion is respected.
 
 `egui` handles windows, text, input and ordinary panels. The board is drawn by
 our own `wgpu` renderer inside it, because stock widgets cannot provide this
-look. This is a decision to test, not a given: the prototype in milestone 2 must
-meet the targets above, or we move the board to `winit` and `wgpu` directly.
+look. This meets the targets on a fast GPU. If it does not on integrated graphics or
+in daily use, the board moves to `winit` and `wgpu` directly.
 
 ## Roadmap
 
-1. **Foundation** (done): engine, gain, EQ, presets, WAV rendering, CI config.
-2. **Interface prototype:** a few pedals on a board with lighting, knobs,
-   footswitches, cables and drag and drop, connected to the real engine.
-   Judged on feel and measured against the targets.
-3. **First playable rig:** live audio on Linux, noise gate, NAM, cab IRs.
-4. **Complete board:** browser, presets, undo, meters, tuner.
-5. **Core effects:** compressor, drives, chorus, phaser, flanger, tremolo,
-   delay, reverb, wah, tap tempo.
-6. **Release 0.1:** documentation, packages, redistributable starter content.
-7. **Later:** Windows and macOS releases, pitch effects, original amp models,
+1. **Foundation** (done): engine, presets, WAV rendering, CI config.
+2. **Interface** (built): hardware rendering, drag and drop, drawer, undo, meters.
+   Still to be judged by hand, and measured on integrated graphics.
+3. **Playable rig** (built): live audio on Linux, NAM, cabinets and the core
+   effects. Still to be played and voiced by ear.
+4. **Next:** tuner, tap tempo and synced times, dropping files on Wayland.
+5. **Release 0.1:** documentation, packages, redistributable starter content.
+6. **Later:** Windows and macOS releases, pitch effects, original amp models,
    more capture formats.
