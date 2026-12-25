@@ -118,7 +118,7 @@ impl View {
 
     /// Width of the clear area in millimetres, once the scale has settled.
     #[must_use]
-    pub fn layout_width(&self) -> f32 {
+    fn layout_width(&self) -> f32 {
         self.clear.width() / self.scale.target
     }
 

@@ -184,7 +184,7 @@ impl Shell {
         self.handle_keys(&ctx);
         self.handle_pointer(ui, clear, now);
         self.handle_carry(&ctx, clear);
-        self.apply_intents();
+        self.apply_intents(&ctx);
         self.stage.show(self.session.chain());
         self.sync_engine(&ctx, now);
 
@@ -192,7 +192,8 @@ impl Shell {
             Some(last) => (now - last).min(LONGEST_STEP),
             None => FIRST_STEP,
         };
-        let on_board = self.pointer.on_board() || self.stage.carried().is_some();
+        let on_board =
+            self.pointer.on_board() || self.stage.carried().is_some_and(|(_, over)| over);
         let pointer = self.pointer.position().filter(|_| on_board);
         let moving = self.stage.step(elapsed as f32, pointer);
         self.last_frame = moving.then_some(now);
@@ -201,7 +202,8 @@ impl Shell {
         }
 
         let highlight = self.focused_knob(&ctx).filter(|_| self.by_keyboard);
-        self.stage.compose(highlight);
+        self.stage.set_focus(highlight);
+        self.stage.compose();
         if let Some(id) = self.reveal.take() {
             self.stage.reveal(id);
             ctx.request_repaint();
@@ -284,9 +286,14 @@ impl Shell {
         }
     }
 
-    fn apply_intents(&mut self) {
+    fn apply_intents(&mut self, ctx: &egui::Context) {
         for intent in self.stage.intents() {
             match intent {
+                Intent::Insert { index } => {
+                    if let Some((id, effect)) = self.stage.take_dropped() {
+                        self.add(ctx, id, effect, index);
+                    }
+                }
                 Intent::Move { id, index } => self.session.move_to(id, index),
                 Intent::SetKnob { id, param, travel } => {
                     self.session.set_travel(id, param, travel);
@@ -307,8 +314,8 @@ impl Shell {
         if let Some(position) = position {
             self.stage.carry_to(position, clear.contains(position));
         }
-        if !held && let Some((id, effect, index)) = self.stage.put_down() {
-            self.add(ctx, id, effect, index);
+        if !held {
+            self.stage.put_down();
         }
     }
 

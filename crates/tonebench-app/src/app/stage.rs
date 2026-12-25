@@ -18,16 +18,8 @@ use crate::{
     gear,
     motion::{BlockView, Board, Hover, Input, Intent},
     render::Renderer,
-    scene::{Face, Item, PartKind, Pose, Scene},
+    scene::{Face, Item, PartKind, Scene},
 };
-
-/// Height of gear carried from the drawer, in millimetres.
-const CARRY_LIFT: f32 = 18.0;
-/// Lean per millimetre per second, and the most it can be, in radians.
-const CARRY_TILT: f32 = 0.000_35;
-const CARRY_MAX_TILT: f32 = 0.16;
-/// How quickly carried gear settles into its place, per second.
-const LANDING: f32 = 16.0;
 
 /// Gives every block a face of its own.
 ///
@@ -69,21 +61,10 @@ impl Faces {
 struct Carry {
     id: BlockId,
     effect: &'static Descriptor,
-    /// Where it would go, while it is over the board.
-    index: Option<usize>,
-    /// Pointer position in board millimetres.
-    at: Vec2,
-    /// Position at the last step, once there has been one on the board.
-    last: Option<Vec2>,
-    velocity: Vec2,
-}
-
-/// Gear that has just been put down, easing from the hand to its place.
-struct Landing {
-    id: BlockId,
-    from: Pose,
-    /// Goes from one to zero.
-    left: f32,
+    /// Whether the board knows about it, which is once it has been over it.
+    arrived: bool,
+    /// Whether it is over the board now.
+    on_board: bool,
 }
 
 /// Everything shown on the board.
@@ -97,7 +78,8 @@ pub struct Stage {
     chain: Vec<Block>,
     blocks: Vec<BlockView>,
     carry: Option<Carry>,
-    landing: Option<Landing>,
+    /// Gear that was let go over the board and waits for [`Intent::Insert`].
+    dropped: Option<Carry>,
     reduced_motion: bool,
 }
 
@@ -111,7 +93,7 @@ impl Default for Stage {
             chain: Vec::new(),
             blocks: Vec::new(),
             carry: None,
-            landing: None,
+            dropped: None,
             reduced_motion: false,
         }
     }
@@ -146,23 +128,11 @@ impl Stage {
     }
 
     fn sync(&mut self) {
-        let carried = self.carry.as_ref().and_then(|carry| {
-            let values = carry.effect.params.iter().map(|spec| spec.default);
-            let block = Block {
-                id: carry.id,
-                effect: carry.effect,
-                values: values.collect(),
-                bypassed: false,
-            };
-            Some((carry.index?, block))
-        });
-        let mut chain = self.chain.clone();
-        if let Some((index, block)) = carried {
-            chain.insert(index.min(chain.len()), block);
-        }
+        let chain = &self.chain;
+        let carried = self.carry.as_ref().map(|carry| carry.id);
         self.faces
             .used
-            .retain(|id, _| chain.iter().any(|block| block.id == *id));
+            .retain(|id, _| carried == Some(*id) || chain.iter().any(|block| block.id == *id));
         let blocks = chain
             .iter()
             .map(|block| {
@@ -252,10 +222,8 @@ impl Stage {
         self.carry = Some(Carry {
             id,
             effect,
-            index: None,
-            at: Vec2::ZERO,
-            last: None,
-            velocity: Vec2::ZERO,
+            arrived: false,
+            on_board: false,
         });
     }
 
@@ -263,70 +231,61 @@ impl Stage {
     #[must_use]
     pub fn carried(&self) -> Option<(&'static Descriptor, bool)> {
         let carry = self.carry.as_ref()?;
-        Some((carry.effect, carry.index.is_some()))
+        Some((carry.effect, carry.on_board))
     }
 
     /// Moves carried gear to a window position. `on_board` is whether letting
     /// go there would add it.
     pub fn carry_to(&mut self, position: Pos2, on_board: bool) {
         let at = self.view.to_board(position);
-        let index = on_board.then(|| {
-            let width = self.view.layout_width();
-            let others: Vec<_> = (self.blocks.iter())
-                .filter(|block| self.chain.iter().any(|other| other.id == block.id))
-                .cloned()
-                .collect();
-            let mut scene = Scene::default();
-            resting_board(&others, width).write_scene(&mut scene);
-            let centers = others.iter().filter_map(|block| {
-                let mut items = scene.items.iter();
-                let item = items.find(|item| std::ptr::eq(item.face, block.face))?;
-                Some(item.pose.center)
-            });
-            drop_index(&centers.collect::<Vec<_>>(), at)
-        });
-        if let Some(carry) = &mut self.carry {
-            carry.at = at;
-            if carry.index != index {
-                if carry.index.is_none() {
-                    carry.last = None;
-                }
-                carry.index = index;
-                self.sync();
-            }
+        let Some(carry) = &mut self.carry else {
+            return;
+        };
+        carry.on_board = on_board;
+        if carry.arrived {
+            self.board.input(Input::Moved(on_board.then_some(at)));
+        } else if on_board {
+            carry.arrived = true;
+            // The block will have this face, by which the board knows it.
+            let face = self.faces.get(carry.id, carry.effect);
+            self.board.carry(face, at);
         }
     }
 
-    /// Lets go. Returns the gear and its chain position if it was over the
-    /// board; the caller must add it to the chain and call [`Self::show`].
-    pub fn put_down(&mut self) -> Option<(BlockId, &'static Descriptor, usize)> {
-        let carry = self.carry.take()?;
-        let from = carry.pose();
-        let Some(index) = carry.index else {
-            self.sync();
-            return None;
-        };
-        if !self.reduced_motion {
-            self.landing = Some(Landing {
-                id: carry.id,
-                from,
-                left: 1.0,
-            });
+    /// Lets go. Over the board, that leads to [`Intent::Insert`].
+    pub fn put_down(&mut self) {
+        if let Some(carry) = self.carry.take()
+            && carry.arrived
+        {
+            self.board.input(Input::Released);
+            self.dropped = Some(carry);
         }
-        Some((carry.id, carry.effect, index))
+    }
+
+    /// The gear that [`Intent::Insert`] is about.
+    pub fn take_dropped(&mut self) -> Option<(BlockId, &'static Descriptor)> {
+        self.dropped.take().map(|carry| (carry.id, carry.effect))
     }
 
     /// Abandons carried gear.
     pub fn cancel_carry(&mut self) {
-        if self.carry.take().is_some() {
-            self.sync();
+        if self.carry.take().is_some_and(|carry| carry.arrived) {
+            self.board.input(Input::Cancel);
         }
+    }
+
+    /// Marks the control that has the keyboard.
+    pub fn set_focus(&mut self, focus: Option<(BlockId, usize)>) {
+        self.board.set_focus(focus.and_then(|(id, param)| {
+            let block = self.blocks.iter().find(|block| block.id == id)?;
+            Some((id, Some(knob_part(block.face, param)?)))
+        }));
     }
 
     /// Advances by `seconds`. `pointer` is where the pointer is, if it is on
     /// the board. Returns whether anything still moves.
     pub fn step(&mut self, seconds: f32, pointer: Option<Pos2>) -> bool {
-        let mut moving = self.board.step(seconds);
+        let moving = self.board.step(seconds);
         let dragging = self.is_dragging();
         if !dragging {
             self.view.set_board(self.board.size());
@@ -345,54 +304,14 @@ impl Stage {
             let at = self.view.to_board(pointer);
             self.board.input(Input::Moved(Some(at)));
         }
-        if let Some(carry) = &mut self.carry {
-            moving |= carry.step(seconds);
-        }
-        if let Some(landing) = &mut self.landing {
-            landing.left *= (-seconds * LANDING).exp();
-            if landing.left < 0.002 {
-                self.landing = None;
-            }
-            moving = true;
-        }
         moving || panning
     }
 
-    /// Prepares the scene for drawing. `highlight` is a control to mark in
-    /// addition to the one under the pointer.
-    pub fn compose(&self, highlight: Option<(BlockId, usize)>) {
+    /// Prepares the scene for drawing.
+    pub fn compose(&self) {
         let mut scene = self.scene();
         self.board.write_scene(&mut scene);
         scene.camera = self.view.camera();
-        if let Some(carry) = self.carry.as_ref().filter(|carry| carry.index.is_some())
-            && let Some(index) = self.find(&scene, carry.id)
-        {
-            let mut item = scene.items.remove(index);
-            item.pose = Pose {
-                opacity: 1.0,
-                ..carry.pose()
-            };
-            scene.items.push(item);
-        }
-        if let Some(landing) = &self.landing
-            && let Some(index) = self.find(&scene, landing.id)
-        {
-            let mut item = scene.items.remove(index);
-            let (to, from, left) = (item.pose, landing.from, landing.left);
-            item.pose = Pose {
-                center: to.center.lerp(from.center, left),
-                lift: to.lift + (from.lift - to.lift) * left,
-                tilt: to.tilt.lerp(from.tilt, left),
-                opacity: 1.0,
-            };
-            scene.items.push(item);
-        }
-        if let Some((id, param)) = highlight
-            && let Some(index) = self.find(&scene, id)
-        {
-            let item = &mut scene.items[index];
-            item.highlighted = item.highlighted.or(knob_part(item.face, param));
-        }
     }
 
     /// Outline of a block in the window, as of the last [`Self::compose`].
@@ -463,31 +382,6 @@ impl Stage {
     }
 }
 
-impl Carry {
-    fn pose(&self) -> Pose {
-        let most = Vec2::splat(CARRY_MAX_TILT);
-        Pose {
-            center: self.at,
-            lift: CARRY_LIFT,
-            tilt: (self.velocity * CARRY_TILT).clamp(-most, most),
-            opacity: 1.0,
-        }
-    }
-
-    /// Lets the lean follow the movement since the last step.
-    fn step(&mut self, seconds: f32) -> bool {
-        let last = self.last.replace(self.at).unwrap_or(self.at);
-        if seconds > 0.0 {
-            let follow = 1.0 - (-seconds * LANDING).exp();
-            self.velocity += ((self.at - last) / seconds - self.velocity) * follow;
-        }
-        if self.velocity.length() < 1.0 {
-            self.velocity = Vec2::ZERO;
-        }
-        self.velocity != Vec2::ZERO
-    }
-}
-
 /// A board with nothing going on, to find out where gear would be.
 fn resting_board(blocks: &[BlockView], width: f32) -> Board {
     let mut board = Board::new();
@@ -501,29 +395,6 @@ fn knob_part(face: &Face, wanted: usize) -> Option<usize> {
     let is_wanted =
         |kind: &PartKind| matches!(kind, PartKind::Knob { param, .. } if *param == wanted);
     face.parts.iter().position(|part| is_wanted(&part.kind))
-}
-
-/// Chain position for something dropped `at`, given the centres of the gear in
-/// chain order, which runs left to right in rows.
-fn drop_index(centers: &[Vec2], at: Vec2) -> usize {
-    let mut rows: Vec<std::ops::Range<usize>> = Vec::new();
-    for (index, center) in centers.iter().enumerate() {
-        match rows.last_mut() {
-            Some(row) if center.x > centers[index - 1].x => row.end = index + 1,
-            _ => rows.push(index..index + 1),
-        }
-    }
-    let distance = |row: &std::ops::Range<usize>| {
-        let height = centers[row.clone()].iter().map(|c| c.y).sum::<f32>() / row.len() as f32;
-        (at.y - height).abs()
-    };
-    let nearest = rows
-        .into_iter()
-        .min_by(|a, b| distance(a).total_cmp(&distance(b)));
-    nearest.map_or(0, |row| {
-        let before = centers[row.clone()].iter().filter(|c| c.x < at.x).count();
-        row.start + before
-    })
 }
 
 struct Paint {
@@ -569,28 +440,6 @@ impl egui_wgpu::CallbackTrait for Paint {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dropping_picks_the_nearest_gap() {
-        assert_eq!(drop_index(&[], Vec2::new(5.0, 5.0)), 0);
-        let centers = [
-            Vec2::new(50.0, 60.0),
-            Vec2::new(150.0, 70.0),
-            Vec2::new(250.0, 60.0),
-            Vec2::new(50.0, 200.0),
-            Vec2::new(150.0, 200.0),
-        ];
-        for (x, y, index) in [
-            (0.0, 60.0, 0),
-            (100.0, 60.0, 1),
-            (400.0, 0.0, 3),
-            (0.0, 200.0, 3),
-            (100.0, 170.0, 4),
-            (400.0, 900.0, 5),
-        ] {
-            assert_eq!(drop_index(&centers, Vec2::new(x, y)), index, "{x} {y}");
-        }
-    }
 
     #[test]
     fn twins_have_faces_of_their_own_and_copies_are_reused() {
