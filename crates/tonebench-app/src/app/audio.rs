@@ -308,6 +308,6 @@ mod tests {
         };
         let start = run(0.5);
         assert!(start[960] < 0.01 && start.is_sorted());
-        assert_eq!(run(1e9)[9599], 1.0);
+        assert_eq!(run(100.0)[9599], 1.0);
     }
 }

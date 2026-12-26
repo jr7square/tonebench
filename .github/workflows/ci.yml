@@ -40,8 +40,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev
+        run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev pipewire pipewire-jack mesa-vulkan-drivers
       - run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo +stable test --workspace --locked
+      - if: runner.os != 'Linux'
+        run: cargo +stable test --workspace --locked
+      # With a sound server and a graphics adapter in software. Tests that need
+      # them skip themselves elsewhere, but have to run here.
+      - if: runner.os == 'Linux'
+        env:
+          TONEBENCH_REQUIRE_AUDIO: 1
+          TONEBENCH_REQUIRE_GPU: 1
+        run: |
+          XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_RUNTIME_DIR
+          pipewire > "$XDG_RUNTIME_DIR/pipewire.log" 2>&1 &
+          timeout 10 sh -c 'until [ -S "$XDG_RUNTIME_DIR/pipewire-0" ]; do sleep 0.1; done'
+          pw-jack cargo +stable test --workspace --locked
