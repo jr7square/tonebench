@@ -6,8 +6,7 @@ captures and cabinet impulse responses.
 
 ![A pedalboard in Tonebench](docs/screenshot.jpg)
 
-**Status: early development, Linux only for now.** It has not been played through
-or voiced by ear yet, nothing has been released, and presets may still change.
+**Status: alpha, with live audio on Linux only for now.** Presets may still change.
 See [the design and roadmap](docs/DESIGN.md).
 
 - Seventy-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
@@ -39,8 +38,9 @@ See [the design and roadmap](docs/DESIGN.md).
 
 Tonebench is an alpha. Get it from the
 [releases](https://github.com/jr7square/tonebench/releases); on Linux, unpack it and run
-`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35). You can only play live on Linux for now: on Windows and macOS the app
-opens, but has no live audio yet.
+`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35). You can
+only play live on Linux for now: on Windows and macOS the app opens, but has no live
+audio yet.
 
 To run it from the source:
 
