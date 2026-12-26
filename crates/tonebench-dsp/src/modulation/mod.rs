@@ -18,6 +18,7 @@ mod tremolo;
 mod vibrato;
 mod wah;
 
+use crate::svf::flush;
 use crate::{Descriptor, ParamSpec, Ramp, Taper};
 
 pub(crate) static EFFECTS: &[Descriptor] = &[
@@ -77,14 +78,14 @@ impl<const N: usize> Controls<N> {
         let length = (sample_rate * SMOOTHING_SECONDS) as u32;
         Self {
             specs,
-            ramps: std::array::from_fn(|i| Ramp::new(encode(&specs[i], specs[i].default), length)),
+            ramps: std::array::from_fn(|i| Ramp::new(specs[i].encode(specs[i].default), length)),
             changed: true,
         }
     }
 
     fn set(&mut self, index: usize, value: f32) {
         if let (Some(ramp), Some(spec)) = (self.ramps.get_mut(index), self.specs.get(index)) {
-            ramp.set(encode(spec, value));
+            ramp.set(spec.encode(value));
         }
     }
 
@@ -109,13 +110,6 @@ impl<const N: usize> Controls<N> {
                 Taper::Log => self.ramps[i].value().exp(),
             })
         })
-    }
-}
-
-fn encode(spec: &ParamSpec, value: f32) -> f32 {
-    match spec.taper {
-        Taper::Linear => value,
-        Taper::Log => value.ln(),
     }
 }
 
@@ -147,12 +141,6 @@ impl OnePole {
         self.state = flush(y + v);
         y
     }
-}
-
-/// Zeroes values far below audibility, before they become slow denormals.
-#[inline]
-fn flush(x: f32) -> f32 {
-    if x.abs() < 1e-20 { 0.0 } else { x }
 }
 
 #[cfg(test)]

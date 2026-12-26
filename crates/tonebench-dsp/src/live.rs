@@ -2303,7 +2303,7 @@ fn play_at(
         linked: true,
         oversampler,
         knobs: specs
-            .map(|spec| Ramp::new(encode(spec, spec.default), ticks))
+            .map(|spec| Ramp::new(spec.encode(spec.default), ticks))
             .collect(),
         values,
         until_update: 0,
@@ -2337,17 +2337,10 @@ impl Live {
     }
 }
 
-fn encode(spec: &ParamSpec, value: f32) -> f32 {
-    match spec.taper {
-        Taper::Linear => value,
-        Taper::Log => value.ln(),
-    }
-}
-
 impl Effect for Live {
     fn set_param(&mut self, index: usize, value: f32) {
         if let Some(spec) = self.schematic.params.get(index) {
-            self.knobs[index].set(encode(spec, value));
+            self.knobs[index].set(spec.encode(value));
         }
     }
 

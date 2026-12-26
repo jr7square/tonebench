@@ -97,6 +97,6 @@ impl Svf {
 
 /// Zeroes values far below audibility, before they become slow denormals.
 #[inline]
-fn flush(x: f32) -> f32 {
+pub(crate) fn flush(x: f32) -> f32 {
     if x.abs() < 1e-20 { 0.0 } else { x }
 }

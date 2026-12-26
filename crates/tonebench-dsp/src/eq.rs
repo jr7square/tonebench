@@ -78,7 +78,7 @@ impl Eq {
         let ticks = (sample_rate * 0.03) as u32 / CONTROL_INTERVAL;
         let mut eq = Self {
             rate: sample_rate,
-            params: PARAMS.map(|p| Ramp::new(encode(&p, p.default), ticks)),
+            params: PARAMS.map(|p| Ramp::new(p.encode(p.default), ticks)),
             coefficients: Default::default(),
             state: Default::default(),
             until_update: 0,
@@ -106,17 +106,10 @@ impl Eq {
     }
 }
 
-fn encode(spec: &ParamSpec, value: f32) -> f32 {
-    match spec.taper {
-        Taper::Linear => value,
-        Taper::Log => value.ln(),
-    }
-}
-
 impl Effect for Eq {
     fn set_param(&mut self, index: usize, value: f32) {
         if let (Some(ramp), Some(spec)) = (self.params.get_mut(index), PARAMS.get(index)) {
-            ramp.set(encode(spec, value));
+            ramp.set(spec.encode(value));
         }
     }
 

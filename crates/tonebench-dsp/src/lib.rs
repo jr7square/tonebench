@@ -6,7 +6,7 @@
 
 #[cfg(test)]
 mod circuit;
-pub mod classic;
+mod classic;
 mod control;
 mod diode;
 mod drive;
@@ -30,9 +30,7 @@ mod table;
 mod time;
 mod wide;
 
-pub use eq::Eq;
-pub use gain::Gain;
-pub use pitch::{PITCH_RANGE, Pitch, PitchDetector};
+pub use pitch::{Pitch, PitchDetector};
 pub use smooth::Ramp;
 pub use svf::{Coefficients, Svf};
 
@@ -93,6 +91,15 @@ impl ParamSpec {
             Taper::Linear => self.min + travel * (self.max - self.min),
             Taper::Log => self.min * (self.max / self.min).powf(travel),
         })
+    }
+
+    /// The value on a scale where equal steps sound equal, for gliding from one to
+    /// another.
+    pub(crate) fn encode(&self, value: f32) -> f32 {
+        match self.taper {
+            Taper::Linear => value,
+            Taper::Log => value.ln(),
+        }
     }
 }
 
