@@ -399,11 +399,13 @@ mod tests {
         // As earlier versions have written it.
         let both = read("[ports]\ninput = \"a:0\"\noutput = [\"b:0\", \"b:1\"]");
         assert_eq!(both.output, Some(["b:0", "b:1"].map(str::to_owned)));
-        let mut settings = Settings::default();
-        settings.ports = Some(PortChoice {
-            output: None,
-            ..both
-        });
+        let settings = Settings {
+            ports: Some(PortChoice {
+                output: None,
+                ..both
+            }),
+            ..Settings::default()
+        };
         let text = toml::to_string(&settings).unwrap();
         assert_eq!(read(&text), settings.ports.unwrap());
     }
