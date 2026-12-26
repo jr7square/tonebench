@@ -22,6 +22,10 @@ pub enum Command {
     Redo,
     /// Show or hide the list of gear.
     Gear,
+    /// Show the board larger or smaller by this many steps.
+    Zoom(i8),
+    /// Show the whole chain, and go on doing so.
+    Fit,
     /// Show the audio settings.
     Audio,
     /// Show or hide the tuner.
@@ -92,6 +96,10 @@ pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
             (Key::ArrowRight, false, false) => Some(Command::Shift(1)),
             (Key::ArrowUp, false, false) => Some(Command::ShiftAcross(Side::A)),
             (Key::ArrowDown, false, false) => Some(Command::ShiftAcross(Side::B)),
+            // On many keyboards, plus needs Shift.
+            (Key::Plus | Key::Equals, _, false) => Some(Command::Zoom(1)),
+            (Key::Minus, false, false) => Some(Command::Zoom(-1)),
+            (Key::Num0, false, false) => Some(Command::Fit),
             _ => None,
         };
     }
@@ -145,7 +153,13 @@ impl Command {
     pub fn repeats(self) -> bool {
         matches!(
             self,
-            Self::Undo | Self::Redo | Self::Previous | Self::Next | Self::Turn(_) | Self::Shift(_)
+            Self::Undo
+                | Self::Redo
+                | Self::Previous
+                | Self::Next
+                | Self::Turn(_)
+                | Self::Shift(_)
+                | Self::Zoom(_)
         )
     }
 
@@ -182,7 +196,7 @@ impl Command {
 pub type Shortcut = (&'static [&'static str], &'static str);
 
 /// Everything in the shortcut overlay: a heading, then keys and what they do.
-pub const HELP: [(&str, &[Shortcut]); 6] = [
+pub const HELP: [(&str, &[Shortcut]); 7] = [
     (
         "Select",
         &[
@@ -224,6 +238,14 @@ pub const HELP: [(&str, &[Shortcut]); 6] = [
             (&["S"], "Swap the lanes of a split"),
             (&["W"], "Pan them left and right"),
             (&["Del"], "Remove split, keep pedals"),
+        ],
+    ),
+    (
+        "Board",
+        &[
+            (&["CMD+PLUS", "CMD+\u{2212}"], "Zoom in or out"),
+            (&["CMD+Wheel"], "Zoom to the pointer"),
+            (&["CMD+0"], "Fit the whole chain"),
         ],
     ),
     (
@@ -279,6 +301,20 @@ mod tests {
         assert_eq!(save_as, Some(Command::SaveAs));
         assert_eq!(command(Key::S, Modifiers::ALT), None);
         assert_eq!(command(Key::Delete, Modifiers::SHIFT), None);
+    }
+
+    #[test]
+    fn plus_zooms_in_with_or_without_shift() {
+        let zoom_in = Some(Command::Zoom(1));
+        assert_eq!(command(Key::Equals, Modifiers::COMMAND), zoom_in);
+        let shifted = Modifiers::COMMAND | Modifiers::SHIFT;
+        assert_eq!(command(Key::Plus, shifted), zoom_in);
+        assert_eq!(
+            command(Key::Minus, Modifiers::COMMAND),
+            Some(Command::Zoom(-1))
+        );
+        assert_eq!(command(Key::Num0, Modifiers::COMMAND), Some(Command::Fit));
+        assert_eq!(command(Key::Num0, Modifiers::NONE), None);
     }
 
     #[test]

@@ -44,6 +44,8 @@ pub(super) type Terminal = (Vec2, f32);
 /// The laid-out board.
 pub(super) struct Plan {
     pub size: Vec2,
+    /// Width of the gear and the space around it, which may be less.
+    pub filled: f32,
     /// Places of the boxes before and after the chain.
     pub ends: [Slot; 2],
 }
@@ -63,12 +65,10 @@ pub(super) fn arrange(
     shift(slots, MARGIN);
     shift(&mut rows.ends, MARGIN);
     let height = if line.is_empty() { 0.0 } else { rows.size.y };
-    let size = Vec2::new(
-        width.max(rows.size.x + 2.0 * MARGIN.x),
-        height + 2.0 * MARGIN.y,
-    );
+    let filled = rows.size.x + 2.0 * MARGIN.x;
     Plan {
-        size,
+        size: Vec2::new(width.max(filled), height + 2.0 * MARGIN.y),
+        filled,
         ends: rows.ends,
     }
 }

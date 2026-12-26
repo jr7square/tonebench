@@ -3,17 +3,23 @@
 use eframe::egui::{
     self, Align2, Color32, CursorIcon, Rect, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
-use tonebench_engine::{BlockId, FileStatus};
+use tonebench_engine::FileStatus;
 
 use super::{
     Shell,
     effects::{FileNeed, file_need},
     files::article,
     library::models::label,
-    sentence, style,
+    sentence,
+    session::Block,
+    style,
 };
 
 const HEIGHT: f32 = 24.0;
+/// Distance from the lower edge of the gear.
+const LOW: f32 = 4.0;
+/// Width of the gear that is not covered.
+const MARGIN: f32 = 52.0;
 const PAPER: Color32 = Color32::from_rgb(233, 224, 200);
 const WARNING_PAPER: Color32 = Color32::from_rgb(246, 178, 150);
 const PEN: Color32 = Color32::from_rgb(38, 34, 30);
@@ -31,10 +37,8 @@ impl Shell {
             let Some(gear) = self.stage.block_rect(block.id) else {
                 continue;
             };
-            let status = self.session.file_status(block.id);
-            let name = (block.file.as_ref()).map(|file| label(&file.path));
-            let text = tape_text(name.as_deref(), status.as_ref(), need);
-            let rect = tape(ui, clear, gear, &text, status.as_ref(), (block.id, need));
+            let id = egui::Id::unique(("tape", block.id));
+            let rect = self.tape(ui, clear, gear, block, (id, need));
             self.tapes.push(rect.0);
             if rect.1 {
                 chosen = Some(block.id);
@@ -44,6 +48,33 @@ impl Shell {
             self.selected = Some(id);
             self.choose_model(id);
         }
+    }
+
+    /// Draws the tape of an amp or cab in a place on the dashboard.
+    pub(super) fn dashboard_tape(&mut self, ui: &Ui, place: Rect, block: &Block) {
+        let Some(need) = file_need(block.effect) else {
+            return;
+        };
+        let bottom = place.center().y + HEIGHT / 2.0 + LOW;
+        let gear = place.expand2(vec2(MARGIN / 2.0, 0.0)).with_max_y(bottom);
+        let id = egui::Id::unique("dashboard tape");
+        if self.tape(ui, ui.clip_rect(), gear, block, (id, need)).1 {
+            self.choose_model(block.id);
+        }
+    }
+
+    fn tape(
+        &self,
+        ui: &Ui,
+        clear: Rect,
+        gear: Rect,
+        block: &Block,
+        widget: (egui::Id, FileNeed),
+    ) -> (Rect, bool) {
+        let status = self.session.file_status(block.id);
+        let name = (block.file.as_ref()).map(|file| label(&file.path));
+        let text = tape_text(name.as_deref(), status.as_ref(), widget.1);
+        tape(ui, clear, gear, &text, status.as_ref(), widget)
     }
 }
 
@@ -67,22 +98,18 @@ fn tape(
     gear: Rect,
     text: &str,
     status: Option<&FileStatus>,
-    (id, need): (BlockId, FileNeed),
+    (id, need): (egui::Id, FileNeed),
 ) -> (Rect, bool) {
     let painter = ui.painter_at(clear);
     let mut job =
         egui::text::LayoutJob::simple_singleline(text.to_owned(), style::strong(12.0), PEN);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(gear.width() - 52.0);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(gear.width() - MARGIN);
     let galley = painter.layout_job(job);
     let size = vec2(galley.size().x + 26.0, HEIGHT);
-    let rect = Rect::from_center_size(gear.center_bottom() - vec2(0.0, HEIGHT / 2.0 + 4.0), size);
+    let rect = Rect::from_center_size(gear.center_bottom() - vec2(0.0, HEIGHT / 2.0 + LOW), size);
     let problem = status.is_some_and(FileStatus::is_problem);
     let response = ui
-        .interact(
-            rect.intersect(clear),
-            egui::Id::unique(("tape", id)),
-            Sense::click(),
-        )
+        .interact(rect.intersect(clear), id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, text));
 

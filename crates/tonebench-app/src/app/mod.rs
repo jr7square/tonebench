@@ -8,6 +8,7 @@
 pub mod audio;
 mod audio_panel;
 mod chrome;
+mod dashboard;
 mod document;
 pub mod effects;
 pub mod files;
@@ -35,6 +36,7 @@ mod tuner;
 pub mod tuning;
 pub mod value;
 pub mod view;
+mod zoom;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
@@ -48,6 +50,7 @@ use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 use self::{
     audio::Audio,
     chrome::{Drawer, Goal},
+    dashboard::Dashboard,
     document::{Document, Popup},
     effects::engine,
     files::{Dialog, Files},
@@ -89,6 +92,9 @@ pub struct Shell {
     silent: Option<Silent>,
     stage: Stage,
     pointer: Pointer,
+    dashboard: Dashboard,
+    /// The part of the window where the board can be seen.
+    board_area: Rect,
     /// Where the tapes of the last frame are, which are not part of the board.
     tapes: Vec<Rect>,
     files: Files,
@@ -166,6 +172,8 @@ impl Shell {
             store,
             stage,
             pointer: Pointer::default(),
+            dashboard: Dashboard::default(),
+            board_area: Rect::ZERO,
             tapes: Vec::new(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
@@ -224,18 +232,16 @@ impl Shell {
         let area = ui.max_rect();
         let board_shape = ui.painter().add(egui::Shape::Noop);
         self.top_bar(ui);
-        if self.tuner.is_none() {
-            self.drawer(ui);
-        }
-        let clear = ui.available_rect_before_wrap();
-        self.stage.set_area(area, clear, ctx.pixels_per_point());
+        let clear = self.make_room(ui, area);
+        let board = self.board_area;
 
         self.handle_keys(&ctx);
-        self.handle_pointer(ui, clear, now);
-        self.handle_carry(&ctx, clear);
+        self.handle_pointer(ui, board, now);
+        self.handle_carry(&ctx, board);
         self.apply_intents(&ctx);
         self.recognise_captures(&ctx);
         self.stage.show(self.session.chain());
+        self.update_dashboard(&ctx);
         self.apply_gains();
         self.sync_engine(&ctx, now);
         self.guard(&ctx, now);
@@ -247,7 +253,8 @@ impl Shell {
         let on_board =
             self.pointer.on_board() || self.stage.carried().is_some_and(|(_, over)| over);
         let pointer = self.pointer.position().filter(|_| on_board);
-        let moving = self.stage.step(elapsed as f32, pointer);
+        let mut moving = self.stage.step(elapsed as f32, pointer);
+        moving |= (self.dashboard).step(elapsed as f32, self.stage.reduced_motion());
         self.last_frame = moving.then_some(now);
         if moving {
             ctx.request_repaint();
@@ -255,6 +262,7 @@ impl Shell {
 
         let highlight = self.focused_knob(&ctx).filter(|_| self.by_keyboard);
         self.stage.set_focus(highlight);
+        self.dashboard.set_focus(highlight);
         self.stage.compose();
         if let Some(id) = self.reveal.take() {
             let controls = self.focused_knob(&ctx).is_some();
@@ -266,13 +274,74 @@ impl Shell {
         } else {
             ui.painter()
                 .set(board_shape, self.stage.paint(ui.ctx(), area));
+            self.show_dashboard(ui);
             self.gear_widgets(ui, clear);
-            self.overlays(ui, clear);
+            self.overlays(ui, board);
         }
         self.popups(&ctx);
-        self.show_notice(&ctx, clear, now);
+        self.show_notice(&ctx, board, now);
         self.set_cursor(&ctx);
         self.update_title(&ctx);
+    }
+
+    /// Shows the drawer and shares the rest of the window between the board and
+    /// the dashboard. Returns that rest.
+    fn make_room(&mut self, ui: &mut Ui, area: Rect) -> Rect {
+        let free = ui.available_rect_before_wrap();
+        let height = Dashboard::height(area.height());
+        let place = free.with_min_y(free.bottom() - height);
+        self.dashboard.set_place(place);
+        let clear = if self.tuner.is_none() {
+            // The drawer ends where the dashboard is now.
+            let above = free.with_max_y(free.bottom() - self.dashboard.visible_height());
+            let mut above = ui.new_child(egui::UiBuilder::new().max_rect(above));
+            self.drawer(&mut above);
+            let clear = above.available_rect_before_wrap();
+            clear.with_max_y(free.bottom())
+        } else {
+            free
+        };
+        // The board makes room for all of it at once, and gets there smoothly.
+        let is_open = self.dashboard.block().is_some();
+        let dock = if is_open { height } else { 0.0 };
+        let tools = if is_open { overlay::STRIP } else { 0.0 };
+        self.board_area = clear.with_max_y(clear.bottom() - dock);
+        let scale = ui.ctx().pixels_per_point();
+        self.stage.set_area(area, clear, dock + tools, scale);
+        clear
+    }
+
+    /// Opens the dashboard for the selected gear while its own knobs are too small.
+    fn update_dashboard(&mut self, ctx: &egui::Context) {
+        let before = self.dashboard.block();
+        // Nothing moves away from under a hand that holds something.
+        let wanted = if self.is_holding() || self.stage.carried().is_some() {
+            before
+        } else {
+            (self.selected).filter(|_| self.stage.is_far() && self.tuner.is_none())
+        };
+        let block = wanted.and_then(|id| self.session.block(id));
+        let block = block.map(|block| (block, self.stage.boxes(block.id)));
+        self.dashboard.show(block);
+        let now = self.dashboard.block();
+        if now != before {
+            self.reveal = self.reveal.or(now);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Whether the player is using something on the board or the dashboard.
+    fn is_holding(&self) -> bool {
+        self.pointer.held() || self.dashboard.held()
+    }
+
+    /// Where the player can use a control: in the dashboard if it is there.
+    fn knob_rect(&self, id: BlockId, param: usize) -> Option<Rect> {
+        if self.dashboard.block() == Some(id) {
+            self.dashboard.knob_rect(param)
+        } else {
+            self.stage.knob_rect(id, param)
+        }
     }
 
     fn sync_engine(&mut self, ctx: &egui::Context, now: f64) {
@@ -314,7 +383,9 @@ impl Shell {
         let layer = ui.layer_id();
         let is_board = |position: Pos2| {
             !blocked
+                && !self.dashboard.held()
                 && clear.contains(position)
+                && !self.dashboard.covers(position)
                 && !self.tapes.iter().any(|tape| tape.contains(position))
                 && ctx.layer_id_at(position).is_none_or(|top| top == layer)
         };
@@ -326,15 +397,16 @@ impl Shell {
             .translate(&events, now, fine, is_board, to_board, &mut out);
         for event in out {
             self.stage.input(event);
+            if matches!(event, BoardEvent::Zoom { .. }) {
+                // Whether knobs are large enough is looked at in the next frame.
+                ctx.request_repaint();
+            }
             let pressed = matches!(
                 event,
                 BoardEvent::Input(Input::Pressed(_) | Input::DoubleClicked(_))
             );
             if pressed {
-                self.by_keyboard = false;
-                self.finish_tapping();
-                self.session.commit();
-                self.editing = None;
+                self.begin_gesture();
                 let widget = match (self.stage.hovered_knob(), self.stage.hover()) {
                     (Some((id, param)), _) => Some(knob_widget(id, param)),
                     (None, Some(hover)) => Some(block_widget(hover.id)),
@@ -345,13 +417,42 @@ impl Shell {
                     (None, Some(focused)) => memory.surrender_focus(focused),
                     (None, None) => {}
                 });
-                self.selected = self.stage.hover().map(|hover| hover.id);
+                // Bare board may be about to be moved along, which is no reason to
+                // let go of what is selected. A mere click is.
+                self.selected = self
+                    .stage
+                    .hover()
+                    .map_or(self.selected, |hover| Some(hover.id));
             }
+        }
+        if let Some(at) = self.pointer.position() {
+            self.stage.pull_to(at);
+        }
+
+        let is_free = |position: Pos2| {
+            !blocked
+                && !self.pointer.held()
+                && ctx.layer_id_at(position).is_none_or(|top| top == layer)
+        };
+        let pressed = self.dashboard.input(&events, now, fine, is_free);
+        if let (Some(knob), Some(id)) = (pressed, self.dashboard.block()) {
+            self.begin_gesture();
+            let widget = knob.map_or(block_widget(id), |param| knob_widget(id, param));
+            ctx.memory_mut(|memory| memory.request_focus(widget));
         }
     }
 
+    /// Finishes whatever was going on, because the pointer takes hold of something.
+    fn begin_gesture(&mut self) {
+        self.by_keyboard = false;
+        self.finish_tapping();
+        self.session.commit();
+        self.editing = None;
+    }
+
     fn apply_intents(&mut self, ctx: &egui::Context) {
-        for intent in self.stage.intents() {
+        let intents = self.stage.intents();
+        for intent in intents.into_iter().chain(self.dashboard.intents()) {
             match intent {
                 Intent::Insert { to } => {
                     if let Some((id, gear)) = self.stage.take_dropped() {
@@ -370,6 +471,7 @@ impl Shell {
                 Intent::GestureEnded => {
                     self.session.commit();
                     self.stage.straighten();
+                    self.dashboard.straighten();
                 }
             }
         }
@@ -512,14 +614,14 @@ impl Shell {
             let wanted = !(typing && !command.is_global()
                 || self.editing.is_some() && !command.is_global()
                 || elsewhere && command.yields_to_focus()
-                || self.pointer.held());
+                || self.is_holding());
             if wanted {
                 self.run(ctx, command);
             }
         }
         let turning =
             ctx.input(|i| i.key_down(egui::Key::ArrowUp) || i.key_down(egui::Key::ArrowDown));
-        let idle = !turning && !self.pointer.held() && !self.tempo.is_tapping();
+        let idle = !turning && !self.is_holding() && !self.tempo.is_tapping();
         if idle && self.by_keyboard {
             // Holding an arrow key is one gesture.
             self.session.commit();
@@ -601,6 +703,8 @@ impl Shell {
                     self.toggle_follow(id, param);
                 }
             }
+            Command::Zoom(steps) => self.zoom(steps),
+            Command::Fit => self.stage.view.show_all(),
             Command::Audio => self.open_audio_panel(ctx),
             Command::Tuner => self.toggle_tuner(ctx),
             Command::Help => self.popup = Some(Popup::Help),
@@ -751,15 +855,21 @@ impl Shell {
     fn let_go(&mut self, ctx: &egui::Context) {
         if let Some((id, _)) = self.focused_knob(ctx) {
             focus_on(ctx, block_widget(id));
-        } else if self.selected.take().is_some() {
-            ctx.memory_mut(|memory| {
-                if let Some(focused) = memory.focused() {
-                    memory.surrender_focus(focused);
-                }
-            });
+        } else if self.selected.is_some() {
+            self.deselect(ctx);
         } else {
             self.drawer = None;
         }
+    }
+
+    fn deselect(&mut self, ctx: &egui::Context) {
+        self.selected = None;
+        ctx.memory_mut(|memory| {
+            if let Some(focused) = memory.focused() {
+                memory.surrender_focus(focused);
+            }
+        });
+        ctx.request_repaint();
     }
 
     /// Tells the player why an edit was refused. Gear in the hand goes back to

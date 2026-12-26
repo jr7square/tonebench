@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     gear::{self, Look},
-    motion::{BlockView, Board, Hover, Input, Intent, Placement},
+    motion::{BlockView, Board, Hover, Input, Intent, Measure, Placement},
     render::{self, Renderer},
     scene::{Face, PartKind, Scene},
 };
@@ -94,6 +94,12 @@ impl Faces {
     }
 }
 
+/// Zoom in percent below which knobs are too small to read and to turn, and above
+/// which they are large enough again. The two differ so that a size in between
+/// does not make them come and go.
+const TOO_SMALL: f32 = 50.0;
+const LARGE_ENOUGH: f32 = 56.0;
+
 /// New gear on its way from the drawer to the board.
 struct Carry {
     id: BlockId,
@@ -103,6 +109,20 @@ struct Carry {
     /// Whether it is over the board now.
     on_board: bool,
 }
+
+/// The bare board in the player's hand.
+#[derive(Clone, Copy)]
+struct Grab {
+    /// The place that is held, on the board.
+    place: Vec2,
+    /// Where the pointer was at first.
+    start: Option<Pos2>,
+    /// Whether it went anywhere, which makes this more than a click.
+    moved: bool,
+}
+
+/// How far the pointer goes in a click, in points.
+const CLICK: f32 = 4.0;
 
 /// Everything shown on the board.
 pub struct Stage {
@@ -122,6 +142,10 @@ pub struct Stage {
     carry: Option<Carry>,
     /// Gear that was let go over the board and waits for [`Intent::Insert`].
     dropped: Option<Carry>,
+    /// How the player holds the bare board to move it about.
+    grabbed: Option<Grab>,
+    /// Whether the board is seen from so far away that its knobs are too small.
+    far: bool,
     reduced_motion: bool,
 }
 
@@ -138,6 +162,8 @@ impl Default for Stage {
             blocks: Vec::new(),
             carry: None,
             dropped: None,
+            grabbed: None,
+            far: false,
             reduced_motion: false,
         }
     }
@@ -156,11 +182,24 @@ impl Stage {
         self.board.set_reduced_motion(reduced);
     }
 
-    /// Sets where the board is drawn; see [`View::set_area`].
-    pub fn set_area(&mut self, area: Rect, clear: Rect, pixels_per_point: f32) {
+    /// Sets where the board is drawn; see [`View::set_area`]. A panel covers the
+    /// lowest `dock` points of `clear`.
+    pub fn set_area(&mut self, area: Rect, clear: Rect, dock: f32, pixels_per_point: f32) {
         if self.view.set_area(area, clear, pixels_per_point) {
             self.fit();
         }
+        self.view.set_dock(dock);
+        let limit = if self.far { LARGE_ENOUGH } else { TOO_SMALL };
+        self.far = self.view.undocked_percent() < limit;
+        self.board.set_out_of_reach(self.far);
+    }
+
+    /// Whether the board is seen from so far away that its knobs are too small to
+    /// use. It does not depend on what is docked, so a panel that appears because
+    /// of this cannot make itself disappear.
+    #[must_use]
+    pub fn is_far(&self) -> bool {
+        self.far
     }
 
     /// Shows a chain. Does nothing if it is already shown.
@@ -209,19 +248,13 @@ impl Stage {
             .iter()
             .zip(signals)
             .map(|(block, stereo)| {
-                let params = block.effect.params;
                 let look = block.file.as_ref().and_then(|file| self.looks.get(file));
                 let look = look.copied().flatten();
                 BlockView {
                     id: block.id,
                     face: self.faces.get(block.id, block.effect, look),
-                    knobs: (params.iter().zip(&block.values))
-                        .map(|(spec, value)| spec.to_travel(*value))
-                        .collect(),
-                    defaults: params
-                        .iter()
-                        .map(|spec| spec.to_travel(spec.default))
-                        .collect(),
+                    knobs: block.travels(),
+                    defaults: block.default_travels(),
                     bypassed: block.bypassed,
                     lane: block.lane,
                     merge: block.is_split().then(|| self.faces.merge(block.id)),
@@ -240,17 +273,38 @@ impl Stage {
     }
 
     fn fit(&mut self) {
-        let width = self
-            .view
-            .fit(|width| resting_board(&self.blocks, width).size());
+        let measure = Measure::new(&self.blocks, gear::end_faces());
+        let width = self.view.fit(|width| measure.size(width));
         self.board.set_width(width);
-        self.view.set_board(self.board.size());
+        self.view.set_board(self.board.filled());
     }
 
     /// Forwards pointer input.
     pub fn input(&mut self, event: BoardEvent) {
         match event {
-            BoardEvent::Input(input) => self.board.input(input),
+            BoardEvent::Input(input) => {
+                // To the board, which moved along, this would look like a click.
+                let is_pulled = self.grabbed.is_some_and(|grab| grab.moved);
+                self.board.input(match input {
+                    Input::Released if is_pulled => Input::Cancel,
+                    input => input,
+                });
+                self.grabbed = match input {
+                    Input::Pressed(place) | Input::DoubleClicked(place) => {
+                        self.board.hover().is_none().then_some(Grab {
+                            place,
+                            start: None,
+                            moved: false,
+                        })
+                    }
+                    Input::Released | Input::Cancel => None,
+                    _ => self.grabbed,
+                };
+            }
+            BoardEvent::Zoom { factor, at, smooth } => {
+                let percent = self.view.percent() * factor;
+                self.view.zoom_to(percent, at, smooth);
+            }
             BoardEvent::Wheel {
                 notches,
                 scroll,
@@ -261,6 +315,23 @@ impl Stage {
                 } else {
                     self.view.wheel(scroll, smooth);
                 }
+            }
+        }
+    }
+
+    /// Whether the player holds the bare board.
+    #[must_use]
+    pub fn is_grabbed(&self) -> bool {
+        self.grabbed.is_some()
+    }
+
+    /// Moves the board along if the player holds it.
+    pub fn pull_to(&mut self, pointer: Pos2) {
+        if let Some(grab) = &mut self.grabbed {
+            let start = *grab.start.get_or_insert(pointer);
+            grab.moved |= start.distance(pointer) > CLICK;
+            if grab.moved {
+                self.view.hold(grab.place, pointer);
             }
         }
     }
@@ -380,7 +451,7 @@ impl Stage {
         let moving = self.board.step(seconds);
         let dragging = self.is_dragging();
         if !dragging {
-            self.view.set_board(self.board.size());
+            self.view.set_board(self.board.filled());
         }
         let mut panning = if self.reduced_motion {
             self.view.settle();
@@ -438,6 +509,15 @@ impl Stage {
         Some(self.window_rect(center, Vec2::splat(radius * 2.0)))
     }
 
+    /// What the boxes of a block look like, of which a split has two.
+    #[must_use]
+    pub fn boxes(&self, id: BlockId) -> Vec<&'static Face> {
+        let block = self.view_of(id);
+        block.map_or(Vec::new(), |block| {
+            std::iter::once(block.face).chain(block.merge).collect()
+        })
+    }
+
     /// Scrolls so that a block can be seen, or the part of it with its
     /// controls.
     pub fn reveal(&mut self, id: BlockId, controls: bool) {
@@ -452,7 +532,7 @@ impl Stage {
     /// The shape that draws the board.
     #[must_use]
     pub fn paint(&self, ctx: &egui::Context, area: Rect) -> egui::PaintCallback {
-        paint(ctx, area, &self.scene, self.view.size())
+        paint(ctx, Surface::Board, area, &self.scene, self.view.size())
     }
 
     fn window_rect(&self, center: Vec2, size: Vec2) -> Rect {
@@ -478,23 +558,41 @@ impl Stage {
     }
 }
 
-/// A board with nothing going on, to find out where gear would be.
-fn resting_board(blocks: &[BlockView], width: f32) -> Board {
-    let mut board = Board::new().with_ends(gear::end_faces());
-    board.set_reduced_motion(true);
-    board.set_width(width);
-    board.sync(blocks);
-    board
+/// What is drawn. Each has a renderer of its own, which keeps its last picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Surface {
+    /// The board, or whatever takes its place.
+    Board,
+    /// A panel in front of it.
+    Panel,
 }
 
-/// The shape that draws a scene, with a size in pixels.
+struct Renderers {
+    board: Renderer,
+    panel: Renderer,
+}
+
+impl Renderers {
+    fn get(&self, surface: Surface) -> &Renderer {
+        match surface {
+            Surface::Board => &self.board,
+            Surface::Panel => &self.panel,
+        }
+    }
+}
+
+/// The shape that draws a scene, with a size in pixels. `area` may be partly
+/// outside of the window.
 pub fn paint(
     ctx: &egui::Context,
+    surface: Surface,
     area: Rect,
     scene: &Arc<Mutex<Scene>>,
     size: [u32; 2],
 ) -> egui::PaintCallback {
     let paint = Paint {
+        surface,
+        corner: (area.min.to_vec2() * ctx.pixels_per_point()).round(),
         scene: scene.clone(),
         size,
         ctx: ctx.clone(),
@@ -503,6 +601,9 @@ pub fn paint(
 }
 
 struct Paint {
+    surface: Surface,
+    /// Top left of the picture in pixels.
+    corner: egui::Vec2,
     scene: Arc<Mutex<Scene>>,
     size: [u32; 2],
     ctx: egui::Context,
@@ -527,8 +628,13 @@ pub fn install_renderer(state: &egui_wgpu::RenderState, in_background: bool) {
     if in_background {
         renderer.paint_in_background();
     }
+    let panel = renderer.sibling(&state.device, &state.queue);
+    let renderers = Renderers {
+        board: renderer,
+        panel,
+    };
     let mut egui = state.renderer.write();
-    egui.callback_resources.insert(renderer);
+    egui.callback_resources.insert(renderers);
 }
 
 impl egui_wgpu::CallbackTrait for Paint {
@@ -540,7 +646,11 @@ impl egui_wgpu::CallbackTrait for Paint {
         encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
-        if let Some(renderer) = resources.get_mut::<Renderer>() {
+        if let Some(renderers) = resources.get_mut::<Renderers>() {
+            let renderer = match self.surface {
+                Surface::Board => &mut renderers.board,
+                Surface::Panel => &mut renderers.panel,
+            };
             let scene = self.scene.lock().unwrap_or_else(PoisonError::into_inner);
             renderer.prepare(device, queue, encoder, &scene, self.size);
             if renderer.is_draft() {
@@ -559,8 +669,12 @@ impl egui_wgpu::CallbackTrait for Paint {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &egui_wgpu::CallbackResources,
     ) {
-        if let Some(renderer) = resources.get::<Renderer>() {
-            renderer.paint(pass);
+        if let Some(renderers) = resources.get::<Renderers>() {
+            // Unlike the viewport that was set, this one is not cut off at the edge
+            // of the window, where a panel slides in.
+            let [width, height] = self.size.map(|side| side as f32);
+            pass.set_viewport(self.corner.x, self.corner.y, width, height, 0.0, 1.0);
+            renderers.get(self.surface).paint(pass);
         }
     }
 }

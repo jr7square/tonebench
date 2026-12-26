@@ -258,6 +258,11 @@ fn nothing_reaches_a_board_the_pointer_rests_on() {
     let mut harness = harness(&["gain", "split", "eq", "delay", "chorus", "reverb", "fuzz"]);
     let chain = harness.shell.session.chain();
     let (gain, split) = (chain[0].id, chain[1].id);
+    harness
+        .shell
+        .stage
+        .view
+        .zoom_to(100.0, pos2(0.0, 0.0), true);
     harness.shell.stage.reveal(gain, true);
     harness.settle().unwrap();
     let knob = harness.shell.stage.knob_rect(gain, 0).unwrap().center();

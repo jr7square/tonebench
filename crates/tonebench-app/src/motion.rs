@@ -144,6 +144,30 @@ pub enum Intent {
     GestureEnded,
 }
 
+/// A chain to find out the size of a board with nothing going on.
+pub struct Measure {
+    line: Vec<Token>,
+    ends: Option<[layout::Terminal; 2]>,
+}
+
+impl Measure {
+    /// Takes a chain that starts and ends at boxes, as [`Board::with_ends`] does.
+    #[must_use]
+    pub fn new(blocks: &[BlockView], ends: [&'static Face; 2]) -> Self {
+        let line = line_up(blocks).into_iter().map(|(token, _)| token);
+        Self {
+            line: line.collect(),
+            ends: Some(ends.map(drag::terminal)),
+        }
+    }
+
+    /// Size of the board if rows may be this wide.
+    #[must_use]
+    pub fn size(&self, width: f32) -> Vec2 {
+        layout::arrange(&self.line, self.ends, width, &mut Vec::new()).size
+    }
+}
+
 /// What the pointer is over, for cursors and value readouts.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hover {
@@ -279,9 +303,13 @@ pub struct Board {
     hover: Option<Hover>,
     focus: Option<(Key, Option<usize>)>,
     fine: bool,
+    /// Whether knobs and toggles are too small to be used.
+    out_of_reach: bool,
     reduced: bool,
     width: f32,
     size: Vec2,
+    /// Width of the part of `size` with gear in it.
+    filled: f32,
     times_raised: u32,
     /// What is laid out: `line` with whatever is carried where it would land.
     shown: Vec<Token>,
@@ -323,9 +351,11 @@ impl Default for Board {
             hover: None,
             focus: None,
             fine: false,
+            out_of_reach: false,
             reduced: false,
             width: 900.0,
             size: Vec2::ZERO,
+            filled: 0.0,
             times_raised: 0,
             shown: Vec::new(),
             slots: Vec::new(),
@@ -372,6 +402,15 @@ impl Board {
     /// Replaces animation with immediate changes where motion is decorative.
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced = reduced;
+    }
+
+    /// Makes knobs and toggles part of the enclosure, for when they are too small
+    /// to be aimed at. Footswitches go on working.
+    pub fn set_out_of_reach(&mut self, out_of_reach: bool) {
+        if self.out_of_reach != out_of_reach {
+            self.out_of_reach = out_of_reach;
+            self.refresh();
+        }
     }
 
     /// Starts dragging a new pedal, held by its centre at `at`. It follows the
@@ -603,6 +642,13 @@ impl Board {
     #[must_use]
     pub fn size(&self) -> Vec2 {
         self.size
+    }
+
+    /// Size of the part of the laid-out board that has gear on it, from its top left
+    /// corner and with some space around the gear.
+    #[must_use]
+    pub fn filled(&self) -> Vec2 {
+        Vec2::new(self.filled, self.size.y)
     }
 
     /// Writes gear and cables into `scene`, reusing its allocations. Camera and
@@ -1072,7 +1118,11 @@ impl Board {
             .iter()
             .rev()
             .find_map(|&layer| match layer {
-                Layer::Chain(index) => Some((index, self.pedals[index].hit(point)?)),
+                Layer::Chain(index) => {
+                    let part = self.pedals[index].hit(point)?;
+                    let within_reach = !self.out_of_reach || self.knob(index, part).is_none();
+                    Some((index, part.filter(|_| within_reach)))
+                }
                 Layer::Ghost(_) | Layer::Leaving(_) | Layer::Guest(_) => None,
             })
     }

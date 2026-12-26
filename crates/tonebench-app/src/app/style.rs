@@ -65,6 +65,8 @@ pub fn install(ctx: &egui::Context) {
     }
     ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
+    // Those keys zoom the board.
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
             (TextStyle::Small, regular(11.5)),
@@ -138,6 +140,8 @@ pub fn pill() -> egui::Frame {
 pub enum Icon {
     /// Add gear.
     Plus,
+    /// Smaller.
+    Minus,
     /// New preset.
     Page,
     /// Open preset.
@@ -224,6 +228,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             line(&[(12.0, 5.0), (12.0, 19.0)]);
             line(&[(5.0, 12.0), (19.0, 12.0)]);
         }
+        Icon::Minus => line(&[(5.0, 12.0), (19.0, 12.0)]),
         Icon::Page => {
             outline(&[
                 (6.0, 3.0),

@@ -36,6 +36,9 @@ use crate::scene::PartKind;
 /// Distance between gear and what belongs to it.
 const GAP: f32 = 10.0;
 
+/// Height of the row of tools and zoom buttons above the dashboard.
+pub const STRIP: f32 = 50.0;
+
 /// A value being typed.
 pub struct Editing {
     id: BlockId,
@@ -140,7 +143,7 @@ impl Shell {
                 ctx.request_repaint();
             }
             for (param, spec) in block.effect.params.iter().enumerate() {
-                let Some(rect) = self.stage.knob_rect(block.id, param) else {
+                let Some(rect) = self.knob_rect(block.id, param) else {
                     continue;
                 };
                 let id = knob_widget(block.id, param);
@@ -277,6 +280,7 @@ impl Shell {
         }
         self.readout(ui, &ctx, clear);
         self.footswitch_hint(&ctx, clear);
+        self.zoom_controls(&ctx, clear);
     }
 
     /// Outlines the places where gear being dragged would land.
@@ -357,6 +361,7 @@ impl Shell {
     /// Buttons for the selected block, under it.
     fn tools(&mut self, ctx: &egui::Context, id: BlockId, rect: Rect, clear: Rect) {
         const HEIGHT: f32 = 42.0;
+        const WITH_ZOOM: f32 = 560.0;
         let Some(block) = self.session.block(id) else {
             return;
         };
@@ -413,9 +418,17 @@ impl Shell {
             possible.err().map(|error| sentence(&error))
         };
         let mut command = None;
+        // From far away it would cover other gear, so it goes into the corner if there
+        // is room next to the zoom buttons.
+        let (position, pivot) = if self.stage.is_far() && clear.width() >= WITH_ZOOM {
+            let corner = clear.left_bottom() + vec2(10.0, -6.0);
+            (corner, Align2::LEFT_BOTTOM)
+        } else {
+            (pos2(middle, top), Align2::CENTER_TOP)
+        };
         let area = Area::new(Id::unique("tools"))
-            .fixed_pos(pos2(middle, top))
-            .pivot(Align2::CENTER_TOP)
+            .fixed_pos(position)
+            .pivot(pivot)
             .constrain_to(clear.shrink(6.0))
             .order(Order::Middle);
         area.show(ctx, |ui| {
@@ -455,8 +468,7 @@ impl Shell {
         let Some((id, param)) = edited.or(hovered).or(focused) else {
             return;
         };
-        let Some((block, knob)) = (self.session.block(id)).zip(self.stage.knob_rect(id, param))
-        else {
+        let Some((block, knob)) = (self.session.block(id)).zip(self.knob_rect(id, param)) else {
             self.editing = None;
             return;
         };
@@ -465,6 +477,9 @@ impl Shell {
             self.editing = None;
             return;
         };
+        // The dashboard shows values itself, so there this is only for notes.
+        let in_dashboard = self.dashboard.block() == Some(id);
+        let clear = if in_dashboard { ui.max_rect() } else { clear };
         if !clear.intersects(knob) {
             return;
         }
@@ -480,16 +495,23 @@ impl Shell {
         // and makes way when the pointer goes elsewhere.
         let note = self.session.note(id, param);
         let near = last.map_or(knob, |last| last.union(knob)).expand(24.0);
-        let attended =
-            self.by_keyboard || self.pointer.position().is_some_and(|at| near.contains(at));
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let attended = self.by_keyboard || pointer.is_some_and(|at| near.contains(at));
         let can_pick = notes::can_follow(spec)
             && clickable
             && attended
             && self.editing.is_none()
-            && !self.pointer.held();
+            && !self.is_holding();
+        if in_dashboard && !can_pick {
+            return;
+        }
         let fits = |height| knob.top() - GAP - height >= clear.top();
         let gear = self.stage.block_rect(id).unwrap_or(knob);
-        let (position, pivot) = if fits(if can_pick { 172.0 } else { 48.0 }) {
+        let (position, pivot) = if in_dashboard {
+            // Above all of its knobs, not only this one.
+            let edge = self.dashboard.rect().top() - 6.0;
+            (pos2(knob.center().x, edge), Align2::CENTER_BOTTOM)
+        } else if fits(if can_pick { 172.0 } else { 48.0 }) {
             (knob.center_top() - vec2(0.0, GAP), Align2::CENTER_BOTTOM)
         } else if !can_pick {
             (knob.center_bottom() + vec2(0.0, GAP), Align2::CENTER_TOP)
@@ -523,7 +545,7 @@ impl Shell {
                     let name = RichText::new(spec.name).font(style::regular(11.0));
                     ui.label(name.color(style::MUTED));
                     if let Some(editing) = &mut self.editing {
-                        finished = value_field(ui, spec, editing);
+                        finished = value_field(ui, spec, editing, 16.0);
                         return;
                     }
                     let text = match note {
@@ -560,13 +582,95 @@ impl Shell {
             ctx.request_repaint();
         }
         if let Some(entered) = finished {
-            self.editing = None;
-            if let Some(entry) = entered {
-                self.enter(id, param, entry);
+            self.finish_typing(ctx, (id, param), entered);
+        }
+    }
+
+    /// Takes what was typed, if anything.
+    fn finish_typing(
+        &mut self,
+        ctx: &egui::Context,
+        (id, param): (BlockId, usize),
+        entered: Option<Entry>,
+    ) {
+        self.editing = None;
+        if let Some(entry) = entered {
+            self.enter(id, param, entry);
+        }
+        // Back to the control, to go on with the keyboard.
+        focus_on(ctx, knob_widget(id, param));
+        ctx.request_repaint();
+    }
+
+    /// Draws the dashboard, and what egui does better than the renderer: typing
+    /// values, the name of a capture and a button to close it.
+    pub(super) fn show_dashboard(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let id = self.dashboard.block();
+        let edited = (self.editing.as_ref())
+            .filter(|editing| Some(editing.id) == id)
+            .map(|editing| editing.param);
+        let session = &self.session;
+        self.dashboard
+            .paint(ui, edited, |param| Some(session.note(id?, param)?.0));
+        let Some(block) = id.and_then(|id| self.session.block(id)).cloned() else {
+            return;
+        };
+        for (param, spec) in block.effect.params.iter().enumerate() {
+            let Some(window) = self.dashboard.value_rect(param) else {
+                continue;
+            };
+            if edited == Some(param) {
+                let size = self.dashboard.value_size();
+                let mut field = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(window.shrink2(vec2(3.0, 0.0)))
+                        .layout(egui::Layout::centered_and_justified(
+                            egui::Direction::LeftToRight,
+                        )),
+                );
+                let editing = self.editing.as_mut();
+                let entered =
+                    editing.and_then(|editing| value_field(&mut field, spec, editing, size));
+                if let Some(entered) = entered {
+                    self.finish_typing(&ctx, (block.id, param), entered);
+                }
+                continue;
             }
-            // Back to the control, to go on with the keyboard.
-            focus_on(ctx, knob_widget(id, param));
-            ctx.request_repaint();
+            let widget = Id::unique(("value window", param));
+            let response = ui.interact(window, widget, Sense::CLICK);
+            let label = format!("Type {}", spec.name);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+            let is_switch = value::is_switch(spec);
+            if response.hovered() && !self.dashboard.held() {
+                let ring = Stroke::new(1.0, style::ACCENT.gamma_multiply(0.6));
+                ui.painter()
+                    .rect_stroke(window, 4, ring, StrokeKind::Outside);
+                ctx.set_cursor_icon(if is_switch {
+                    CursorIcon::PointingHand
+                } else {
+                    CursorIcon::Text
+                });
+            }
+            if response.clicked() {
+                self.session.commit();
+                self.by_keyboard = false;
+                self.adjust(block.id, param, Command::Type);
+                self.session.commit();
+                if is_switch {
+                    focus_on(&ctx, knob_widget(block.id, param));
+                }
+                ctx.request_repaint();
+            }
+        }
+        if let Some(name) = self.dashboard.name_rect() {
+            self.dashboard_tape(ui, name, &block);
+        }
+        let corner = self.dashboard.rect().right_top() + vec2(-40.0, 6.0);
+        let close = Rect::from_min_size(corner, egui::Vec2::splat(34.0));
+        let mut close = ui.new_child(egui::UiBuilder::new().max_rect(close));
+        if icon_button(&mut close, Icon::Close, "Close knobs", "Esc", true).clicked() {
+            self.deselect(&ctx);
         }
     }
 
@@ -730,10 +834,23 @@ impl Shell {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
             return;
         }
-        if !self.pointer.on_board() || self.popup.is_some() {
+        if self.popup.is_some() {
+            return;
+        }
+        if let Some(part) = self.dashboard.hovered_part() {
+            ctx.set_cursor_icon(match part {
+                PartKind::Knob { .. } => CursorIcon::ResizeVertical,
+                _ => CursorIcon::PointingHand,
+            });
+            return;
+        }
+        if !self.pointer.on_board() {
             return;
         }
         let Some(hover) = self.stage.hover() else {
+            if self.stage.is_grabbed() {
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            }
             return;
         };
         ctx.set_cursor_icon(match self.stage.part(hover) {
@@ -808,7 +925,12 @@ fn spoken_place(chain: &[Block], block: &Block) -> String {
 
 /// Edits a value. Returns the result once finished, which is `None` inside if
 /// it was abandoned.
-fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<Option<Entry>> {
+fn value_field(
+    ui: &mut Ui,
+    spec: &ParamSpec,
+    editing: &mut Editing,
+    size: f32,
+) -> Option<Option<Entry>> {
     let id = Id::unique("value");
     let opening = editing.opening.take();
     if let Some(select) = opening {
@@ -830,7 +952,7 @@ fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<O
     };
     let field = TextEdit::singleline(&mut editing.text)
         .id(id)
-        .font(style::strong(16.0))
+        .font(style::strong(size))
         .text_color(color)
         .align(Align2::CENTER_CENTER)
         .frame(Frame::NONE)
@@ -947,10 +1069,10 @@ fn shortcuts(ui: &mut Ui, heading: &str, rows: &[Shortcut]) {
                     ui.add_space(3.0);
                 }
                 for cap in key.split('+') {
-                    let cap = if cap == "CMD" {
-                        keys::command_name()
-                    } else {
-                        cap
+                    let cap = match cap {
+                        "CMD" => keys::command_name(),
+                        "PLUS" => "+",
+                        _ => cap,
                     };
                     key_cap(ui, cap);
                 }

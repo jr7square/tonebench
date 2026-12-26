@@ -9,6 +9,8 @@ use crate::motion::Input;
 const DOUBLE_CLICK_SECONDS: f64 = 0.4;
 /// Furthest the pointer may wander between them, in points.
 const DOUBLE_CLICK_DISTANCE: f32 = 6.0;
+/// Zoom per wheel notch.
+const ZOOM_NOTCH: f32 = 1.15;
 /// Touchpad travel that counts as one wheel notch, in points.
 const POINTS_PER_NOTCH: f32 = 50.0;
 
@@ -25,6 +27,15 @@ pub enum BoardEvent {
         /// The same, split into sideways and up.
         scroll: Vec2,
         /// Whether the movement is already smooth, as from a touchpad.
+        smooth: bool,
+    },
+    /// The wheel turned with the shortcut modifier held, or two fingers pinched.
+    Zoom {
+        /// How much larger things should get.
+        factor: f32,
+        /// Where the pointer is in the window, in points.
+        at: Pos2,
+        /// Whether the movement is already smooth.
         smooth: bool,
     },
 }
@@ -140,12 +151,21 @@ impl Pointer {
                     self.last_press = None;
                     out.push(BoardEvent::Input(Input::Cancel));
                 }
+                Event::Zoom(factor) if self.over => {
+                    if let Some(at) = self.position {
+                        out.push(BoardEvent::Zoom {
+                            factor: *factor,
+                            at,
+                            smooth: true,
+                        });
+                    }
+                }
                 Event::MouseWheel {
                     unit,
                     delta,
                     modifiers,
                     ..
-                } if self.over && !modifiers.command => {
+                } if self.over => {
                     // Shift, used for fine adjustment, makes some systems
                     // report sideways movement.
                     let amount = if delta.y == 0.0 { delta.x } else { delta.y };
@@ -153,6 +173,17 @@ impl Pointer {
                         MouseWheelUnit::Point => POINTS_PER_NOTCH,
                         MouseWheelUnit::Line | MouseWheelUnit::Page => 1.0,
                     };
+                    let smooth = *unit == MouseWheelUnit::Point;
+                    if modifiers.command {
+                        if let Some(at) = self.position.filter(|_| amount != 0.0) {
+                            out.push(BoardEvent::Zoom {
+                                factor: ZOOM_NOTCH.powf(amount / unit_size),
+                                at,
+                                smooth,
+                            });
+                        }
+                        continue;
+                    }
                     let sideways = modifiers.shift && delta.x == 0.0;
                     let scroll = if sideways {
                         Vec2::new(delta.y, 0.0)
@@ -163,7 +194,7 @@ impl Pointer {
                         out.push(BoardEvent::Wheel {
                             notches: amount / unit_size,
                             scroll: scroll / unit_size,
-                            smooth: *unit == MouseWheelUnit::Point,
+                            smooth,
                         });
                     }
                 }
@@ -326,6 +357,37 @@ mod tests {
             smooth,
         };
         assert_eq!(out[1..], [expect(1.0, false), expect(-1.0, true)]);
+    }
+
+    #[test]
+    fn the_wheel_zooms_with_the_shortcut_modifier_and_so_does_a_pinch() {
+        let wheel = |unit, delta| Event::MouseWheel {
+            unit,
+            delta: vec2(0.0, delta),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Wheel,
+            modifiers: Modifiers::COMMAND,
+        };
+        let mut pointer = Pointer::default();
+        assert_eq!(run(&mut pointer, 0.0, &[Event::Zoom(1.2)]), []);
+        let events = [
+            moved(120.0),
+            wheel(MouseWheelUnit::Line, 1.0),
+            wheel(MouseWheelUnit::Point, -50.0),
+            Event::Zoom(1.2),
+        ];
+        let out = run(&mut pointer, 0.0, &events);
+        let zoom = |factor, smooth| BoardEvent::Zoom {
+            factor,
+            at: pos2(120.0, 10.0),
+            smooth,
+        };
+        let expected = [
+            zoom(ZOOM_NOTCH, false),
+            zoom(1.0 / ZOOM_NOTCH, true),
+            zoom(1.2, true),
+        ];
+        assert_eq!(out[1..], expected);
     }
 
     #[test]

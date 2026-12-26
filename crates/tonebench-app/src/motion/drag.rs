@@ -349,6 +349,7 @@ impl Board {
         self.compose(index, &mut shown);
         let plan = layout::arrange(&shown, self.terminals(), self.width, &mut slots);
         self.size = plan.size;
+        self.filled = plan.filled;
         let anchor = self.anchor(&slots, index);
         for (token, slot) in shown.iter().zip(&slots) {
             let pedal = match self.pedals.get_mut(token.pedal) {
@@ -389,8 +390,7 @@ impl Board {
 
     /// Size and socket height of the boxes at both ends.
     fn terminals(&self) -> Option<[layout::Terminal; 2]> {
-        self.ends
-            .map(|faces| faces.map(|face| (face.size, jack_line(face))))
+        self.ends.map(|faces| faces.map(terminal))
     }
 
     fn scratch(&mut self) -> (Vec<Token>, Vec<Slot>) {
@@ -677,4 +677,9 @@ impl Board {
         }
         true
     }
+}
+
+/// A box at an end of the chain, for the layout.
+pub(super) fn terminal(face: &'static Face) -> layout::Terminal {
+    (face.size, jack_line(face))
 }

@@ -468,6 +468,19 @@ pub fn bench(size: [u32; 2], scale: f32, preset: Option<PathBuf>) -> Result<()> 
     harness.button(start, false);
     harness.settle()?;
 
+    // From one end to the other and back, with the dashboard coming and going.
+    harness.shell.selected = first;
+    let mut zooming = Vec::with_capacity(FRAMES);
+    for i in 0..FRAMES {
+        let angle = i as f32 / FRAMES as f32 * std::f32::consts::TAU * 3.0;
+        let middle = (screen / 2.0).to_pos2();
+        let percent = 60.0 + 40.0 * angle.cos();
+        harness.shell.stage.view.zoom_to(percent, middle, false);
+        let interface = harness.frame();
+        zooming.push(interface + gpu.draw(&mut harness));
+        gpu.finish()?;
+    }
+
     println!("{FRAMES} frames at {}x{}, scale {scale}", size[0], size[1]);
     if !dragging {
         println!("warning: the pedal could not be picked up; only pointer movement was measured");
@@ -478,6 +491,7 @@ pub fn bench(size: [u32; 2], scale: f32, preset: Option<PathBuf>) -> Result<()> 
         ("whole frame", total.collect()),
         ("interface", interface.clone()),
         ("drawing", drawing.clone()),
+        ("zooming, whole", zooming),
     ] {
         print_times(name, times);
     }
