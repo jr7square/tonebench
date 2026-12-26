@@ -21,7 +21,7 @@ fn ids(chain: &[Block]) -> Vec<BlockId> {
 
 /// What the engine plays, in the same form as in a preset.
 fn engine_blocks(session: &Session) -> Vec<PresetBlock> {
-    engine_view(&session.controller.preset(""))
+    session.controller.preset_blocks()
 }
 
 #[test]

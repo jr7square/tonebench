@@ -1,8 +1,9 @@
-use std::{
-    collections::BTreeMap,
-    path::Path,
-    sync::{Arc, atomic::AtomicU32},
-};
+//! The player's half of the engine.
+//!
+//! It holds the chain as the player sees it, checks every edit, and sends it
+//! to the audio thread as a whole or refuses it.
+
+use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use rtrb::{Consumer, Producer};
 use tonebench_dsp::{Descriptor, db_to_gain, find_effect};
@@ -12,7 +13,7 @@ use crate::{
     MAX_BLOCKS, MAX_DEPTH, MAX_EFFECTS, MAX_ORDERS, MAX_SLOTS, Place, Preset, PresetBlock,
     PresetError, PresetFile, SPLIT, Side, Split, Unit,
     file::{Loads, PassThrough, Request, prepare},
-    meter::{Meters, take_peak},
+    meter::Meters,
     rings_out,
     tap::TapReader,
     tree::{self, Node},
@@ -75,11 +76,8 @@ pub struct Block {
     kind: Option<Kind>,
     file: Option<BlockFile>,
     values: Vec<f32>,
-    /// Note lengths by parameter, kept for whoever saves the chain.
-    notes: BTreeMap<String, String>,
     bypassed: bool,
     stereo: bool,
-    peak: Arc<AtomicU32>,
 }
 
 /// Lets blocks be printed without printing their loader.
@@ -160,10 +158,8 @@ impl Block {
             kind,
             file: None,
             values: effect.params.iter().map(|p| p.default).collect(),
-            notes: BTreeMap::new(),
             bypassed: false,
             stereo: false,
-            peak: Arc::default(),
         }
     }
 
@@ -242,8 +238,6 @@ pub struct Controller {
     /// Arrangements sent, except the one the processor uses.
     pub(crate) orders_alive: usize,
     tap: TapReader,
-    /// Tempo of the preset, kept like the notes of its blocks.
-    tempo: Option<f32>,
     next_id: u32,
     next_token: u64,
     input_gain: f32,
@@ -273,7 +267,6 @@ impl Controller {
             effects_alive: 0,
             orders_alive: 0,
             tap,
-            tempo: None,
             next_id: 1,
             next_token: 0,
             input_gain: 0.0,
@@ -286,13 +279,6 @@ impl Controller {
     #[must_use]
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
-    }
-
-    /// Effects that need a file. Insert them like any other, then choose the
-    /// file with [`Controller::set_file`].
-    #[must_use]
-    pub fn file_kinds(&self) -> &'static [FileKind] {
-        self.kinds
     }
 
     /// Frees effects the audio thread has finished with and puts loaded files
@@ -376,12 +362,6 @@ impl Controller {
             input: self.meters.input.take(),
             output: self.meters.output.take(),
         }
-    }
-
-    /// Highest sample leaving a block since the last call.
-    pub fn take_block_peak(&mut self, id: BlockId) -> Option<f32> {
-        let index = self.index(id).ok()?;
-        Some(take_peak(&self.blocks[index].peak))
     }
 
     /// Gain before the first block, in decibels. Not part of presets.
@@ -534,13 +514,9 @@ impl Controller {
         new.lane = old.lane;
         new.bypassed = old.bypassed;
         new.stereo = old.stereo;
-        new.peak = Arc::clone(&old.peak);
         for (value, spec) in new.values.iter_mut().zip(new.effect.params) {
             if let Ok(i) = old.param_index(spec.id) {
                 *value = spec.clamp(old.values[i]);
-                if let Some((param, note)) = old.notes.get_key_value(spec.id) {
-                    new.notes.insert(param.clone(), note.clone());
-                }
             }
         }
         self.blocks[index] = new;
@@ -607,6 +583,7 @@ impl Controller {
     /// loaded. A file that is missing, changed or broken does not stop the
     /// rest: its block stays in the chain, reports the problem in its
     /// [`BlockFile::status`], and is saved again with the same reference.
+    /// Tempo and notes are not kept; see [`Controller::preset_blocks`].
     pub fn load(&mut self, preset: &Preset) -> Result<(), Error> {
         preset.check()?;
         let mut new = Vec::new();
@@ -622,7 +599,6 @@ impl Controller {
         self.reserve_chain(playing.len(), new.len())?;
         self.playing = Some(playing);
         self.blocks = new;
-        self.tempo = preset.tempo;
         for (index, file) in files {
             self.request_file(index, file);
         }
@@ -651,7 +627,6 @@ impl Controller {
             for param in source.notes.keys() {
                 block.param_index(param)?;
             }
-            block.notes.clone_from(&source.notes);
             if let Some(file) = &source.file {
                 if !block.takes_file() {
                     return Err(Error::NoFile(block.effect.id));
@@ -665,13 +640,12 @@ impl Controller {
         Ok(())
     }
 
-    /// Captures the chain as a preset. Its tempo and notes are those of the
-    /// preset loaded last; the engine keeps them but does not use them.
+    /// The chain in the form presets have. It is not all of a preset: tempo and
+    /// notes are up to the caller, as the engine only plays the values that
+    /// come from them.
     #[must_use]
-    pub fn preset(&self, name: &str) -> Preset {
-        let mut preset = Preset::new(name, self.save(Lane::Main));
-        preset.tempo = self.tempo;
-        preset
+    pub fn preset_blocks(&self) -> Vec<PresetBlock> {
+        self.save(Lane::Main)
     }
 
     fn save(&self, lane: Lane) -> Vec<PresetBlock> {
@@ -685,7 +659,7 @@ impl Controller {
                 params: (block.effect.params.iter().zip(&block.values))
                     .map(|(spec, value)| (spec.id.to_owned(), *value))
                     .collect(),
-                notes: block.notes.clone(),
+                notes: BTreeMap::new(),
                 a: self.save(Lane::Branch(block.id, Side::A)),
                 b: self.save(Lane::Branch(block.id, Side::B)),
             })
@@ -760,10 +734,7 @@ impl Controller {
                     drop(order);
                     self.orders_alive -= 1;
                 }
-                Garbage::Block(id, peak) => {
-                    drop(peak);
-                    self.order.retain(|entry| entry.id != id);
-                }
+                Garbage::Block(id) => self.order.retain(|entry| entry.id != id),
             }
         }
     }
@@ -858,7 +829,6 @@ impl Controller {
             body,
             bypassed: block.bypassed,
             stereo: block.stereo,
-            peak: Arc::clone(&block.peak),
         }
     }
 

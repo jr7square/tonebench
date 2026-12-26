@@ -7,7 +7,6 @@ use rtrb::Producer;
 
 use crate::{
     Garbage, Lane, Side,
-    meter::peak,
     slot::{Moment, Scratch, Slot, lane_latencies, multiply},
     split::{Split, Stereo},
     tree::{Entry, lane_len},
@@ -25,7 +24,6 @@ pub(crate) fn process_lane(
     scratch: &mut [Scratch],
     moment: &mut Moment,
 ) {
-    let mut level = peak(left).max(peak(right));
     while let Some((slot, rest)) = std::mem::take(&mut slots).split_first_mut() {
         let (held, rest) = rest.split_at_mut(slot.held());
         slots = rest;
@@ -35,10 +33,6 @@ pub(crate) fn process_lane(
             multiply([&mut *left, &mut *right], dip);
         }
         slot.process(held, [&mut *left, &mut *right], gate, scratch, moment);
-        if slot.running {
-            level = peak(left).max(peak(right));
-        }
-        slot.raise_peak(level);
     }
     if let Some(gate) = gate {
         multiply([left, right], gate);

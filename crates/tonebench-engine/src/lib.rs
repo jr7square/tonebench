@@ -22,7 +22,7 @@ mod tap;
 mod tests;
 mod tree;
 
-use std::sync::{Arc, atomic::AtomicU32};
+use std::sync::Arc;
 
 pub use controller::{Block, Controller, Error, GAIN_RANGE_DB};
 pub use file::{BlockFile, FileKind, FileStatus, LoadError, Loader};
@@ -79,8 +79,6 @@ enum Command {
         body: Body,
         bypassed: bool,
         stereo: bool,
-        /// Where to report the block's output peak.
-        peak: Arc<AtomicU32>,
     },
     /// Lets a block fade out, with everything in its lanes if it is a split.
     Remove(BlockId),
@@ -105,7 +103,7 @@ enum Garbage {
     Split(Box<Split>),
     Order(Vec<Entry>),
     /// The block has left the chain completely.
-    Block(BlockId, Arc<AtomicU32>),
+    Block(BlockId),
 }
 
 /// Creates a connected controller and processor with the built-in effects.

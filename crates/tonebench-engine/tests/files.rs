@@ -137,7 +137,7 @@ fn presets_keep_references_to_missing_and_changed_files() {
     rig.add("gain", &[("gain", 6.0206)]);
     let path = folder.0.join("presets/rig.toml");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let saved = rig.controller.preset("Rig");
+    let saved = Preset::new("Rig", rig.controller.preset_blocks());
     saved.write(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("path = \"../captures/same\""), "{text}");
@@ -158,7 +158,9 @@ fn presets_keep_references_to_missing_and_changed_files() {
     rig.run(9600);
     assert!((rig.peak(4800) - 0.0625).abs() < 1e-3);
 
-    rig.controller.preset("Rig").write(&path).unwrap();
+    Preset::new("Rig", rig.controller.preset_blocks())
+        .write(&path)
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 
     // The whole folder can move, and choosing a file again accepts it.
@@ -183,7 +185,7 @@ fn the_old_chain_plays_until_a_preset_has_loaded() {
     let folder = Folder::new("until-loaded");
     let mut rig = Rig::new();
     rig.add_file("capture", &folder.file("slow", "slow 0.5"));
-    let preset = rig.controller.preset("Slow");
+    let preset = Preset::new("Slow", rig.controller.preset_blocks());
 
     let mut rig = Rig::new();
     let old = rig.add("gain", &[("gain", -12.0412)]);

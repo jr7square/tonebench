@@ -931,7 +931,7 @@ impl Session {
     /// Whether the engine holds the same chain.
     #[cfg(test)]
     pub fn is_synced(&self) -> bool {
-        engine_view(&self.controller.preset("")) == engine_view(&self.preset(""))
+        self.controller.preset_blocks() == engine_view(&self.preset(""))
             && self.gains == [self.controller.input_gain(), self.controller.output_gain()]
     }
 
@@ -1076,8 +1076,8 @@ fn check_depth(depth: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// What matters to the engine in a preset. The notes it holds are out of date,
-/// as it only plays the values that come from them.
+/// What the engine knows of a preset: all but the tempo and notes, as it only
+/// plays the values that come from them.
 #[cfg(test)]
 fn engine_view(preset: &Preset) -> Vec<PresetBlock> {
     fn strip(blocks: &mut [PresetBlock]) {

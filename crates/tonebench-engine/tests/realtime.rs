@@ -131,7 +131,7 @@ fn presets_round_trip() {
     let text = include_str!("../../../presets/example.toml");
     let (mut controller, _processor) = engine(RATE, 64);
     controller.load(&Preset::from_toml(text).unwrap()).unwrap();
-    let saved = controller.preset("Example");
+    let saved = Preset::new("Example", controller.preset_blocks());
     let reread = Preset::from_toml(&saved.to_toml().unwrap()).unwrap();
     assert_eq!(saved, reread);
     assert_eq!(saved.blocks[0].params["mid_gain"], 3.0);

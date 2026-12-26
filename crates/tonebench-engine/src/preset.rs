@@ -1,3 +1,8 @@
+//! Saved chains.
+//!
+//! Presets are TOML files. Older versions can be read, and are brought to the
+//! present format; captures are stored relative to the preset.
+
 use std::{
     collections::BTreeMap,
     ffi::OsString,

@@ -1,3 +1,8 @@
+//! The audio thread's half of the engine.
+//!
+//! It receives edits, crossfades them or hides them behind a short dip, and
+//! runs the chain between the meters, the gains and the safety stage.
+
 use std::sync::Arc;
 
 use rtrb::{Consumer, Producer};
@@ -137,9 +142,8 @@ impl Processor {
                     body,
                     bypassed,
                     stereo,
-                    peak,
                 } => {
-                    let slot = Slot::new(id, body, [bypassed, stereo], peak, self.times);
+                    let slot = Slot::new(id, body, [bypassed, stereo], self.times);
                     if self.slots.len() == self.slots.capacity() {
                         slot.retire(&mut self.garbage);
                     } else {
