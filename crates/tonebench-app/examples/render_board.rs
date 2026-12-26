@@ -848,8 +848,11 @@ fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
     /// Drawn larger and scaled down, for smooth edges.
     const FINER: usize = 4;
     let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
-    for effect in effects.chain([&SPLIT]) {
-        let face = face(effect);
+    let effects = effects.chain([&SPLIT]);
+    let gear = effects.map(|effect| (effect.id, effect, face(effect)));
+    let nam = &tonebench_captures::EFFECTS[0];
+    let captured = gear::Look::all().map(|look| (look.id(), nam, captured_face(nam, look)));
+    for (id, effect, face) in gear.chain(captured) {
         let [width, height] = (face.size * PIXELS_PER_MM)
             .round()
             .to_array()
@@ -863,7 +866,7 @@ fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
         let size = [width, height].map(|v| 2 * v * FINER);
         let start = Instant::now();
         let drawn = gpu.render(renderer, &scene, size.map(|v| v as u32))?;
-        println!("{}: {:.0?} to paint and draw", effect.id, start.elapsed());
+        println!("{id}: {:.0?} to paint and draw", start.elapsed());
         let mut small = Vec::with_capacity(width * height * 4);
         for y in 0..height {
             for x in 0..width {
@@ -879,7 +882,7 @@ fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
                 }
             }
         }
-        let path = folder.join(effect.id).with_extension("png");
+        let path = folder.join(id).with_extension("png");
         write_png(&path, [width as u32, height as u32], &small)?;
     }
     Ok(())
