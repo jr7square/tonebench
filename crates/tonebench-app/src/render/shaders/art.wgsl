@@ -137,6 +137,37 @@ fn line(d: f32, width: f32) -> f32 {
     return fill(abs(d) - 0.5 * width);
 }
 
+// Metal of this colour.
+fn plated(color: vec3f, height: f32, rough: f32) -> Ink {
+    var out = ink(color);
+    out.foil = 1.0;
+    out.height = height;
+    out.rough = rough;
+    return out;
+}
+
+// The place of a knob at `p` = 0: a dark well with a metal rim, a scale, and a tab
+// for its name that is `half` as wide as the name.
+fn knob_well(under: Ink, p: vec2f, radius: f32, half: f32, dark: vec3f, rim: vec3f) -> Ink {
+    let r = length(p);
+    let tab = box(p - vec2f(0.0, radius + 4.8), vec2f(half, 2.6), 2.6);
+    let shape = min(r - radius - 2.4, tab);
+    var out = under;
+    // It is let into the picture, which darkens towards it.
+    let shade = mix(0.45, 1.0, smoothstep(0.0, 3.5, shape));
+    out.color *= shade;
+    out.glow *= shade;
+    var well = ink(dark);
+    well.height = 0.25;
+    out = over(out, well, fill(shape));
+    out = over(out, plated(rim, 0.85, 0.2), line(shape, 0.5));
+    let a = atan2(p.x, -p.y) / (PI / 6.0);
+    let near = floor(a + 0.5);
+    let off = abs(a - near) * (PI / 6.0) * r;
+    let mark = max(off - 0.2, abs(r - radius - 1.25) - 0.55);
+    return over(out, plated(rim, 0.8, 0.2), fill(mark) * step(abs(near), 5.1));
+}
+
 struct Painted {
     @location(0) color: vec4f,
     @location(1) light: vec4f,

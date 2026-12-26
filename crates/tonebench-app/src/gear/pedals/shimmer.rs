@@ -1,9 +1,9 @@
-//! Shimmer: steps of light that climb into the night sky.
+//! Shimmer: a great star over quiet hills.
 
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
 
-use super::super::builder::{Builder};
+use super::super::builder::Builder;
 use super::super::design::rgb;
 use super::super::pedal::{LENGTH, THICKNESS};
 use super::knobs;
@@ -17,21 +17,23 @@ const ART: Art = Art {
 pub fn face(effect: &Descriptor) -> Option<Face> {
     let mut builder = Builder::new(Vec2::new(140.0, LENGTH));
     let places = [
-        ("low_cut", "LOW CUT", -55.5, 89.0, 6.5),
-        ("tone", "TONE", -37.0, 80.0, 6.5),
-        ("decay", "DECAY", -18.5, 71.0, 6.5),
-        ("modulation", "MOD", 0.0, 62.0, 6.5),
-        ("fifth", "FIFTH", 18.5, 53.0, 6.5),
-        ("octave", "OCTAVE", 37.0, 44.0, 6.5),
-        ("mix", "MIX", 55.5, 35.0, 6.5),
+        ("octave", "OCTAVE", 0.0, 36.5, 11.0),
+        ("low_cut", "LOW CUT", -57.0, 70.5, 6.6),
+        ("tone", "TONE", -36.0, 80.0, 6.6),
+        ("decay", "DECAY", -12.5, 86.0, 6.6),
+        ("modulation", "MOD", 12.5, 86.0, 6.6),
+        ("fifth", "FIFTH", 36.0, 80.0, 6.6),
+        ("mix", "MIX", 57.0, 70.5, 6.6),
     ];
-    let knob = |_: &str| KnobStyle::Jewel(rgb(0xFFD98A));
-    let ink = rgb(0xFFF3D6);
-    knobs(&mut builder, effect, &places, knob, ink)?;
+    let knob = |id: &str| match id {
+        "octave" => KnobStyle::Metal,
+        _ => KnobStyle::Jewel(rgb(0xFFD98A)),
+    };
+    knobs(&mut builder, effect, &places, knob, rgb(0xFFF3D6))?;
     let name = (Font::CinzelDecorative, Print::Foil, rgb(0xF7DFA2));
-    builder.title((-14.0, 113.0), effect.name, 7.0, name);
-    builder.led(28.0, 113.0, 2.2, rgb(0xFFD98A));
-    builder.footswitch(50.0, 107.5, 6.3);
+    builder.title((-22.0, 111.0), effect.name, 8.0, name);
+    builder.led(24.0, 111.0, 2.2, rgb(0xFFD98A));
+    builder.footswitch(49.0, 109.0, 6.3);
     let finish = Finish::MetalFlake(rgb(0x141A40));
     Some(builder.finish_with(THICKNESS, 9.0, finish, ART))
 }
