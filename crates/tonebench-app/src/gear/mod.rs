@@ -7,6 +7,7 @@
 
 mod amps;
 mod builder;
+pub mod console;
 mod design;
 mod ends;
 mod glyph;

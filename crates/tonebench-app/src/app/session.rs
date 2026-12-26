@@ -82,6 +82,18 @@ impl Block {
         }
     }
 
+    /// Where its knobs point.
+    pub fn travels(&self) -> Vec<f32> {
+        let params = self.effect.params.iter().zip(&self.values);
+        params.map(|(spec, value)| spec.to_travel(*value)).collect()
+    }
+
+    /// Where its knobs point on new gear.
+    pub fn default_travels(&self) -> Vec<f32> {
+        let params = self.effect.params.iter();
+        params.map(|spec| spec.to_travel(spec.default)).collect()
+    }
+
     /// Works out the values that follow the tempo.
     fn retune(&mut self, tempo: f32) {
         for ((value, note), spec) in (self.values.iter_mut())

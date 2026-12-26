@@ -17,6 +17,8 @@ mod gpu;
 mod text;
 mod timer;
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use eframe::wgpu;
 use glam::{IVec2, Vec2};
 
@@ -102,12 +104,20 @@ pub(crate) fn text_width(text: &str, cap_height: f32, font: crate::scene::Font) 
     edges.y - edges.x - text::halo(font, cap_height)
 }
 
+/// Letters drawn so far, which takes long enough to hold up a frame.
+#[derive(Clone)]
+struct Letters {
+    atlas: Arc<Mutex<GlyphAtlas>>,
+    texture: wgpu::Texture,
+}
+
 /// GPU resources for the board.
 pub struct Renderer {
     quality: Quality,
-    pipelines: Pipelines,
-    atlas: GlyphAtlas,
-    glyphs: wgpu::Texture,
+    pipelines: Arc<Pipelines>,
+    /// Noise that surfaces are made of.
+    detail: wgpu::Texture,
+    letters: Letters,
     gallery: Gallery,
     frame: wgpu::Buffer,
     resources: wgpu::BindGroup,
@@ -134,17 +144,45 @@ impl Renderer {
     /// or a depth buffer. The quality suits the graphics adapter.
     #[must_use]
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Self {
-        let pipelines = Pipelines::new(device, target);
-        let glyphs = GlyphAtlas::create_texture(device);
+        let pipelines = Arc::new(Pipelines::new(device, target));
         let detail = gpu::bake_detail(device, queue);
+        let quality = Quality::for_adapter(&device.adapter_info());
+        let letters = Letters {
+            atlas: Arc::new(Mutex::new(GlyphAtlas::new())),
+            texture: GlyphAtlas::create_texture(device),
+        };
+        Self::with(device, queue, pipelines, (detail, letters), quality)
+    }
+
+    /// Another renderer, for a second picture on the same screen. It costs little,
+    /// because the two share what takes long to make.
+    #[must_use]
+    pub fn sibling(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let textures = (self.detail.clone(), self.letters.clone());
+        Self::with(
+            device,
+            queue,
+            self.pipelines.clone(),
+            textures,
+            self.quality,
+        )
+    }
+
+    fn with(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipelines: Arc<Pipelines>,
+        (detail, letters): (wgpu::Texture, Letters),
+        quality: Quality,
+    ) -> Self {
         let frame = gpu::uniform_buffer(device, "board frame", FRAME_SIZE);
-        let resources = pipelines.bind_resources(device, &frame, &detail, &glyphs);
+        let resources = pipelines.bind_resources(device, &frame, &detail, &letters.texture);
         let gallery = Gallery::new(device, &pipelines.art_views);
         Self {
-            quality: Quality::for_adapter(&device.adapter_info()),
+            quality,
             pipelines,
-            atlas: GlyphAtlas::new(),
-            glyphs,
+            detail,
+            letters,
             gallery,
             frame,
             resources,
@@ -240,12 +278,16 @@ impl Renderer {
             return;
         }
 
-        self.atlas.begin_frame();
-        self.list.build(scene, &mapping, &mut self.atlas);
-        self.atlas.upload(queue, &self.glyphs);
-        if self.atlas.is_full() {
-            // Some letters are missing; draw everything again next time.
-            self.history.forget();
+        {
+            let atlas = self.letters.atlas.lock();
+            let mut atlas = atlas.unwrap_or_else(PoisonError::into_inner);
+            atlas.begin_frame();
+            self.list.build(scene, &mapping, &mut atlas);
+            atlas.upload(queue, &self.letters.texture);
+            if atlas.is_full() {
+                // Some letters are missing; draw everything again next time.
+                self.history.forget();
+            }
         }
 
         let needed = self.list.instances.len() as u64;

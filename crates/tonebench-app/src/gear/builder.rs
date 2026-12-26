@@ -165,6 +165,19 @@ impl Builder {
 
     /// A knob with printed scale marks around it and its name below.
     pub fn knob(&mut self, x: f32, y: f32, radius: f32, style: KnobStyle, name: Name, ink: Vec3) {
+        self.scale_marks((x, y), radius, ink);
+        self.bare_knob((x, y), radius, style, name, ink);
+    }
+
+    /// A knob or a switch with nothing printed next to it but scale marks.
+    pub fn unnamed(&mut self, (x, y): (f32, f32), kind: PartKind, ink: Vec3) {
+        if let PartKind::Knob { radius, .. } = kind {
+            self.scale_marks((x, y), radius, ink);
+        }
+        self.add(x, y, kind);
+    }
+
+    fn scale_marks(&mut self, (x, y): (f32, f32), radius: f32, ink: Vec3) {
         for mark in 0..=10 {
             let angle = (mark as f32 / 10.0 - 0.5) * PI * 5.0 / 3.0;
             let offset = Vec2::new(angle.sin(), -angle.cos()) * (radius + 1.9);
@@ -178,7 +191,6 @@ impl Builder {
                 Finish::PowderCoat(ink),
             );
         }
-        self.bare_knob((x, y), radius, style, name, ink);
     }
 
     /// A two-position switch with its name below, on when it points up.
