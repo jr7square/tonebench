@@ -69,3 +69,20 @@ fn circuit(knobs: &[f64], parts: &mut Vec<Part>) {
     parts.push(C(9, 12, 10e-9));
     parts.extend(pot(12, 11, 0, 500e3, audio(knobs[1])));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::rest;
+    use super::*;
+
+    /// A builder of this circuit with BC108s measures 0.6 V at the first base and 1.1 V at
+    /// its collector (<https://forum.pedalpcb.com/threads/twin-face-si-npn-side-odd-q2-voltage.8162/>).
+    /// The second transistor hangs on them, so this catches a loop that is wired wrongly.
+    #[test]
+    fn the_first_transistor_rests_where_a_builder_measures_it() {
+        for (node, volts) in [(5, 0.6), (6, 1.1)] {
+            let found = rest(&SCHEMATIC.stages[0], &[5.0, 5.0], node);
+            assert!((found - volts).abs() < 0.15, "node {node}: {found} V");
+        }
+    }
+}

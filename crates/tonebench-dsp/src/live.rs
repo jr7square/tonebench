@@ -2525,6 +2525,18 @@ mod tests {
         parts.extend([diode(4, 6), diode(5, 6), R(6, 0, 10e3)]);
     }
 
+    /// A single diode, and then two unequal ones side by side, which share a voltage.
+    fn clamp(knobs: &[f64], parts: &mut Vec<Part>) {
+        parts.extend([Input(1), R(1, 2, 1e3 + 1e3 * knobs[0]), diode(2, 0)]);
+        parts.extend([C(2, 3, 1e-6), R(3, 0, 1e4), R(3, 4, 100.0), diode(4, 0)]);
+        parts.push(Diode {
+            from: 4,
+            to: 0,
+            saturation: 1e-7,
+            ideality: 1.3,
+        });
+    }
+
     #[test]
     fn a_transformer_keeps_its_ratio_and_the_power() {
         let mut parts = vec![Input(1), R(1, 2, 100.0), Inductor(2, 0, 1e3)];
@@ -2551,7 +2563,15 @@ mod tests {
         taper: Taper::Linear,
     }];
 
-    static CIRCUITS: [Schematic; 4] = [
+    static CIRCUITS: [Schematic; 5] = [
+        Schematic {
+            params: &SPEC,
+            stages: &[Stage {
+                parts: clamp,
+                output: 4,
+            }],
+            gain: 1.0,
+        },
         Schematic {
             params: &SPEC,
             stages: &[Stage {

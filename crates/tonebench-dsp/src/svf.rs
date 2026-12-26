@@ -100,3 +100,54 @@ impl Svf {
 pub(crate) fn flush(x: f32) -> f32 {
     if x.abs() < 1e-20 { 0.0 } else { x }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::measure::{db, sine, tone_level};
+
+    /// The analog filters of R. Bristow-Johnson's "Audio EQ Cookbook", as `[b, a]` with
+    /// the constant term first and the corner at 1.
+    fn cookbook(shape: &str, q: f32, level: f32) -> [[f32; 3]; 2] {
+        let a = 10.0_f32.powf(level / 40.0);
+        let slope = a.sqrt() / q;
+        match shape {
+            "bell" => [[1.0, a / q, 1.0], [1.0, 1.0 / (a * q), 1.0]],
+            "low shelf" => [[a * a, a * slope, a], [1.0, slope, a]],
+            _ => [[a, a * slope, a * a], [a, slope, 1.0]],
+        }
+    }
+
+    /// Next to the peak and around the corner, where a wrong width or corner shows. The
+    /// level of the peak is right without either.
+    #[test]
+    fn bells_and_shelves_follow_the_cookbook() {
+        const RATE: f32 = 48_000.0;
+        for shape in ["bell", "low shelf", "high shelf"] {
+            for (q, level) in [(0.5, 12.0), (0.707, -12.0), (3.0, 12.0), (3.0, -12.0)] {
+                let coefficients = match shape {
+                    "bell" => Coefficients::bell(1000.0, q, level, RATE),
+                    "low shelf" => Coefficients::low_shelf(1000.0, q, level, RATE),
+                    _ => Coefficients::high_shelf(1000.0, q, level, RATE),
+                };
+                for hz in [100.0, 500.0, 800.0, 1000.0, 1300.0, 2000.0, 8000.0] {
+                    let mut state = Svf::default();
+                    let input = sine(hz, 0.5, RATE, 24_000);
+                    let output: Vec<f32> = (input.iter())
+                        .map(|x| state.tick(&coefficients, *x))
+                        .collect();
+                    let found = db(tone_level(&output, hz, RATE) / 0.5);
+                    let warp = |hz: f32| (std::f32::consts::PI * hz / RATE).tan();
+                    let w = warp(hz) / warp(1000.0);
+                    let [top, bottom] =
+                        cookbook(shape, q, level).map(|p| (p[0] - p[2] * w * w).hypot(p[1] * w));
+                    let expected = db(top / bottom);
+                    assert!(
+                        (found - expected).abs() < 0.1,
+                        "{shape}, q {q}, {level} dB at {hz} Hz: {found} dB, not {expected}"
+                    );
+                }
+            }
+        }
+    }
+}

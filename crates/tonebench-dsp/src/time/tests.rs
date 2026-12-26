@@ -709,6 +709,65 @@ fn digital_delay_keeps_both_sides_apart() {
     assert!(peak(&left) > 0.3 && peak(&right) == 0.0);
 }
 
+/// Projected on the note, so that a flipped sign counts.
+#[test]
+fn feedback_of_the_digital_delays_sets_the_level_of_each_repeat() {
+    // The side that repeats, for odd and even ones.
+    for (id, sides) in [
+        ("digital", [0, 0]),
+        ("ping_pong", [0, 1]),
+        ("dual_delay", [0, 0]),
+    ] {
+        let mut settings = vec![("time", 200.0), ("feedback", 50.0)];
+        settings.extend([("modulation", 0.0), ("tone", 18_000.0)]);
+        if id == "digital" {
+            settings.push(("low_cut", 20.0));
+        }
+        let note = sine(1000.0, 0.2, 9600);
+        let mut input = note.clone();
+        input.resize(48_000, 0.0);
+        let output = Rig::new(id, RATE, &settings).run(&input);
+        let level = |n: usize| -> f32 {
+            let repeat = &output[sides[(n - 1) % 2]][9600 * n..];
+            repeat.iter().zip(&note).map(|(a, b)| a * b).sum()
+        };
+        for n in 1..3 {
+            let step = level(n + 1) / level(n);
+            assert!((step - 0.5).abs() < 0.03, "{id}, repeat {n}: {step}");
+        }
+    }
+}
+
+/// Full modulation bends the repeats by what the comments promise: 0.55 Hz by 2.2 ms,
+/// and 0.5 Hz by 2 ms plus 5.3 Hz by 0.06 ms. Catches a depth or a speed that is not
+/// connected.
+#[test]
+fn modulation_of_the_delays_is_as_deep_as_documented() {
+    let settings = [("time", 100.0), ("feedback", 0.0), ("modulation", 100.0)];
+    for (id, expected) in [("digital", 13.1), ("delay", 14.3)] {
+        let [output, _] = Rig::new(id, RATE, &settings).run(&sine(500.0, 0.1, 48_000 * 6));
+        let crossings: Vec<f32> = (96_000..output.len())
+            .filter(|n| output[n - 1] < 0.0 && output[*n] >= 0.0)
+            .map(|n| n as f32 - output[n] / (output[n] - output[n - 1]))
+            .collect();
+        let cycles = crossings.windows(6).map(|w| (w[5] - w[0]) / 5.0);
+        let cents = cycles.map(|cycle| 1200.0 * (RATE / 500.0 / cycle).log2().abs());
+        let most = cents.fold(0.0, f32::max);
+        assert!((most / expected - 1.0).abs() < 0.12, "{id}: {most} cents");
+    }
+}
+
+/// They are modulated a quarter of a cycle apart, which makes the repeats wide.
+#[test]
+fn the_sides_of_a_digital_delay_drift_apart() {
+    let settings = [("time", 100.0), ("feedback", 0.0), ("modulation", 100.0)];
+    let output = Rig::new("digital", RATE, &settings).run(&sine(500.0, 0.1, 96_000));
+    let [left, right] = &output;
+    let side: Vec<f32> = left.iter().zip(right).map(|(l, r)| l - r).collect();
+    let width = db(rms(&side) / rms(left));
+    assert!(width > -20.0, "{width}");
+}
+
 #[test]
 fn delays_at_full_feedback_stay_bounded() {
     for id in ["digital", "ping_pong", "dual_delay", "reverse"] {

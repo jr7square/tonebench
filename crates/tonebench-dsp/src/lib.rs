@@ -12,6 +12,8 @@ mod diode;
 mod drive;
 mod dynamics;
 mod eq;
+#[cfg(test)]
+mod every;
 mod gain;
 mod lfo;
 mod live;
@@ -234,39 +236,6 @@ mod tests {
                 assert!(p.taper == Taper::Linear || p.min > 0.0);
                 for travel in [0.0, 0.3, 1.0] {
                     assert!((p.to_travel(p.from_travel(travel)) - travel).abs() < 1e-4);
-                }
-            }
-        }
-    }
-
-    /// Every effect must stay finite at extreme settings and give the same
-    /// result however the host slices its buffers.
-    #[test]
-    fn effects_are_stable_and_block_size_independent() {
-        for effect in effects() {
-            for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-                for travel in [0.0, 0.5, 1.0] {
-                    let render = |block: usize| {
-                        let mut fx = (effect.create)(rate);
-                        for (i, p) in effect.params.iter().enumerate() {
-                            fx.set_param(i, p.from_travel(travel));
-                        }
-                        let mut seed = 1_u32;
-                        let mut left: Vec<f32> = (0..8192)
-                            .map(|_| {
-                                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                                (seed >> 16) as f32 / 32_768.0 - 1.0
-                            })
-                            .collect();
-                        let mut right = left.clone();
-                        for (l, r) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
-                            fx.process(l, r);
-                        }
-                        left
-                    };
-                    let whole = render(8192);
-                    assert!(whole.iter().all(|x| x.is_finite() && x.abs() < 1e4));
-                    assert_eq!(whole, render(7), "{} at {rate}", effect.id);
                 }
             }
         }
