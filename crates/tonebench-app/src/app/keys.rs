@@ -332,14 +332,8 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
     (
         "Tempo",
         &[
-            (
-                &[Of(Command::Tap)],
-                "Tap the tempo. Every pedal set to a note follows",
-            ),
-            (
-                &[Of(Command::Follow)],
-                "Set the chosen knob to a note, or free it",
-            ),
+            (&[Of(Command::Tap)], "Tap the tempo"),
+            (&[Of(Command::Follow)], "Note or free time"),
         ],
     ),
     (
