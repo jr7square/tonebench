@@ -31,7 +31,8 @@ See [the design and roadmap](docs/DESIGN.md).
   their captures with them
 - Tap tempo, with delay times and modulation rates that can follow it
 - Input and output level knobs that stay put when presets change
-- A tuner, for guitar and bass
+- A tuner as simple as the one on your floor: play a string, turn the peg until the
+  display is green. It knows every note, so any tuning works
 - Live audio through JACK or PipeWire
 
 ## Try it
@@ -68,7 +69,7 @@ not to presets.
 |---|---|
 | G | Add gear |
 | P, Page Up / Page Down | Presets, previous / next |
-| T | Tuner |
+| T | Tuner; M turns its mute off and on |
 | B | Tap the tempo |
 | Y / L | Split here / add in parallel |
 | Space | Bypass; a bypassed split plays lane A alone |
