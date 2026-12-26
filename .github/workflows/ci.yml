@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A release runs all of this first.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -15,7 +17,7 @@ permissions:
 jobs:
   fmt:
     name: Format
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt
@@ -28,9 +30,9 @@ jobs:
       matrix:
         include:
           - label: Linux
-            os: blacksmith-4vcpu-ubuntu-2404
+            os: ubuntu-24.04
           - label: Windows
-            os: blacksmith-4vcpu-windows-2025
+            os: windows-2025
           - label: macOS
             os: macos-latest
     runs-on: ${{ matrix.os }}

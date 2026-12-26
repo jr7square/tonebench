@@ -10,9 +10,13 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
   version:
     name: Check version
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -44,13 +48,13 @@ jobs:
       matrix:
         include:
           # The oldest one there is: programs need at least the glibc they were built with.
-          - os: blacksmith-4vcpu-ubuntu-2204
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
-          - os: blacksmith-6vcpu-macos-latest
+          - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
-          - os: blacksmith-4vcpu-windows-2025
+          - os: windows-2025
             target: x86_64-pc-windows-msvc
             archive: zip
     runs-on: ${{ matrix.os }}
@@ -79,6 +83,9 @@ jobs:
           mkdir -p "$stage"
           cp target/release/tonebench-app target/release/tonebench LICENSE README.md "$stage/"
           cp crates/tonebench-app/assets/starter/CREDITS.txt "$stage/"
+          mkdir "$stage/font-licenses"
+          cp crates/tonebench-app/assets/fonts/*-OFL.txt "$stage/font-licenses/"
+          cp crates/tonebench-app/src/app/fonts/OFL.txt "$stage/font-licenses/Interface-OFL.txt"
           if [ "$RUNNER_OS" = "Linux" ]; then
             cp packaging/install.sh packaging/tonebench.svg "$stage/"
             chmod +x "$stage/install.sh"
@@ -93,6 +100,9 @@ jobs:
           $stage = "tonebench-$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/tonebench-app.exe, target/release/tonebench.exe, LICENSE, README.md, crates/tonebench-app/assets/starter/CREDITS.txt -Destination $stage
+          $fonts = New-Item -ItemType Directory -Path "$stage/font-licenses"
+          Copy-Item crates/tonebench-app/assets/fonts/*-OFL.txt -Destination $fonts
+          Copy-Item crates/tonebench-app/src/app/fonts/OFL.txt -Destination "$fonts/Interface-OFL.txt"
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           "archive=$stage.zip" >> $env:GITHUB_ENV
 
@@ -137,9 +147,9 @@ jobs:
 
   release:
     name: Publish release
-    needs: [version, build]
+    needs: [version, checks, build]
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
