@@ -24,6 +24,8 @@ pub(crate) struct Shared {
     load: AtomicU32,
     pub(crate) xruns: AtomicU32,
     pub(crate) panicked: AtomicBool,
+    /// Whether the input was ever anything but perfect silence.
+    heard: AtomicBool,
 }
 
 impl Shared {
@@ -47,12 +49,17 @@ impl Shared {
         })
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn forget_format(&self) {
         self.buffer_size.store(0, Relaxed);
     }
 
     pub(crate) fn load(&self) -> f32 {
         f32::from_bits(self.load.load(Relaxed))
+    }
+
+    pub(crate) fn heard(&self) -> bool {
+        self.heard.load(Relaxed)
     }
 }
 
@@ -73,6 +80,9 @@ impl Worker {
         let (left, right) = (&mut left[..len], &mut right[..len]);
         shared.sample_rate.store(sample_rate, Relaxed);
         shared.buffer_size.store(len as u32, Relaxed);
+        if !shared.heard() && input[..len].iter().any(|sample| *sample != 0.0) {
+            shared.heard.store(true, Relaxed);
+        }
 
         let panicked = shared.panicked.load(Relaxed);
         let mut slot = shared.callback.try_lock().ok().filter(|_| !panicked);
@@ -118,8 +128,11 @@ mod tests {
         let (mut left, mut right) = (vec![9.0; 4096], vec![9.0; 4096]);
 
         assert_eq!(shared.format(), None);
+        worker.run(48_000, &[0.0; 64], &mut left[..64], &mut right[..64]);
+        assert!(!shared.heard());
         worker.run(48_000, &input, &mut left, &mut right);
         assert!(left.iter().chain(&right).all(|x| *x == 0.0));
+        assert!(shared.heard());
 
         let callback: Callback = Box::new(|_, right| right.iter_mut().for_each(|x| *x = -*x));
         worker.0.start(callback);

@@ -50,8 +50,15 @@ impl Ports {
     #[must_use]
     pub fn default_input(&self) -> Option<&Port> {
         let output = self.default_output().map_or("", |[left, _]| &left.device);
+        // Windows writes "Microphone (Interface X)" and "Speakers (Interface X)".
+        let hardware = |name: &'_ str| -> String {
+            let inside = name.split_once(" (").and_then(|(_, x)| x.strip_suffix(')'));
+            inside.unwrap_or(name).to_owned()
+        };
+        let output = hardware(output);
         let shared_words = |port: &Port| {
-            let words = port.device.split(' ').zip(output.split(' '));
+            let input = hardware(&port.device);
+            let words = input.split(' ').zip(output.split(' '));
             words.take_while(|(a, b)| a == b).count()
         };
         // `max_by_key` returns the last of equals; the first is preferred.
@@ -119,6 +126,23 @@ mod tests {
         assert_eq!(input.to_string(), "Interface X 0: Channel 1");
         let output = ports.default_output().unwrap().map(|port| &*port.channel);
         assert_eq!(output, ["Left", "Right"]);
+    }
+
+    #[test]
+    fn suggests_the_input_of_the_same_hardware_on_windows() {
+        let ports = Ports {
+            inputs: vec![
+                port("Microphone (Webcam)", "a", true),
+                port("Line In (Interface X (2))", "a", true),
+                port("Microphone (Interface X (2))", "a", true),
+            ],
+            outputs: vec![
+                port("Speakers (Interface X (2))", "a", true),
+                port("Speakers (Interface X (2))", "b", true),
+            ],
+        };
+        let input = ports.default_input().unwrap();
+        assert_eq!(input.device, "Line In (Interface X (2))");
     }
 
     #[test]

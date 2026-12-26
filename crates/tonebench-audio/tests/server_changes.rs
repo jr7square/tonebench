@@ -117,8 +117,7 @@ fn set(key: &str, value: u32) {
 fn follow_changes(server_pid: &str) {
     let connection = match Connection::open(&Config {
         client_name: "tonebench-test".to_owned(),
-        input: None,
-        output: None,
+        ..Config::default()
     }) {
         Ok(connection) => connection,
         Err(error) => panic!("{error}"),
@@ -145,8 +144,7 @@ fn follow_changes(server_pid: &str) {
     // A new connection must learn the new rate straight away.
     let second = Connection::open(&Config {
         client_name: "tonebench-second".to_owned(),
-        input: None,
-        output: None,
+        ..Config::default()
     });
     assert_eq!(second.ok().unwrap().format().sample_rate, 44_100);
 

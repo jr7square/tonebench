@@ -207,6 +207,7 @@ impl Stream {
             latency: Duration::from_secs_f64(f64::from(latency) / f64::from(format.sample_rate)),
             load: self.shared.load(),
             xruns: self.shared.xruns.load(Relaxed),
+            heard: self.shared.heard(),
         }
     }
 

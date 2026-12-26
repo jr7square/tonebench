@@ -26,7 +26,7 @@ fn config(input: Option<&str>) -> Config {
     Config {
         client_name: format!("tonebench-test-{}-{count}", std::process::id()),
         input: input.map(str::to_owned),
-        output: None,
+        ..Config::default()
     }
 }
 
@@ -117,7 +117,7 @@ fn never_connects_or_lists_its_own_ports() {
     let own_output = Config {
         input: Some(format!("{name}:out_left")),
         client_name: name,
-        output: None,
+        ..Config::default()
     };
     let result = Connection::open(&own_output).err();
     assert!(matches!(result, Some(Error::Feedback(_))), "{result:?}");

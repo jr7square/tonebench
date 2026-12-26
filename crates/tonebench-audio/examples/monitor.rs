@@ -7,7 +7,9 @@
 //! cargo run --release -p tonebench-audio --example monitor -- --input ID --output LEFT RIGHT
 //! ```
 //!
-//! With both, the input is played straight through. Mind your speakers.
+//! `--buffer SAMPLES` asks for a buffer where the devices can choose. With both
+//! an input and an output, the input is played straight through. Mind your
+//! speakers.
 
 use std::error::Error;
 use std::thread::sleep;
@@ -28,6 +30,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         print(port, output.is_some_and(|pair| pair.contains(&port)));
     }
 
+    let nothing = config.input.is_none() && config.output.is_none();
+    if nothing && !cfg!(target_os = "linux") {
+        return Ok(());
+    }
     let connection = Connection::open(&config)?;
     println!("\nOpened at {:?}", connection.format());
     let mut stream = connection.start(Box::new(|_, _| {}));
@@ -41,12 +47,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         let stats = stream.stats();
         println!(
-            "{} Hz, {} samples, latency {:.1} ms, load {:.1}%, {} xruns",
+            "{} Hz, {} samples, latency {:.1} ms, load {:.1}%, {} xruns{}",
             stats.format.sample_rate,
             stats.format.buffer_size,
             stats.latency.as_secs_f64() * 1000.0,
             stats.load * 100.0,
-            stats.xruns
+            stats.xruns,
+            if stats.heard { "" } else { ", nothing heard" }
         );
     }
 }
@@ -60,14 +67,17 @@ fn print(port: &Port, suggested: bool) {
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Config, String> {
     let mut config = Config {
         client_name: "tonebench-monitor".to_owned(),
-        input: None,
-        output: None,
+        ..Config::default()
     };
     while let Some(arg) = args.next() {
         let mut id = || args.next().ok_or(format!("{arg} needs a port ID"));
         match arg.as_str() {
             "--input" => config.input = Some(id()?),
             "--output" => config.output = Some([id()?, id()?]),
+            "--buffer" => {
+                let samples = args.next().and_then(|text| text.parse().ok());
+                config.buffer_size = Some(samples.ok_or("--buffer needs a number")?);
+            }
             _ => return Err(format!("unknown argument {arg}")),
         }
     }
