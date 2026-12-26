@@ -553,3 +553,9 @@ fn shortcuts_stay_in_their_columns() {
         }
     }
 }
+
+#[test]
+fn the_window_has_our_icon() {
+    let icon = super::icon();
+    assert_eq!((icon.width, icon.height), (256, 256));
+}

@@ -988,6 +988,13 @@ impl eframe::App for Window {
     }
 }
 
+/// What the window shows in the taskbar or the Dock. Without it, that would be the
+/// logo of egui.
+fn icon() -> egui::IconData {
+    let png = include_bytes!("../../assets/icon.png");
+    eframe::icon_data::from_png_bytes(png).unwrap_or_default()
+}
+
 /// Opens the window and runs until it is closed. Returns whether the player
 /// wants to start again.
 pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Restart>> {
@@ -995,6 +1002,7 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
         viewport: egui::ViewportBuilder::default()
             .with_title("Tonebench")
             .with_app_id("tonebench")
+            .with_icon(icon())
             .with_inner_size([1360.0, 820.0])
             .with_min_inner_size([760.0, 480.0]),
         wgpu_options: egui_wgpu::WgpuConfiguration {
