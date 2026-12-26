@@ -205,6 +205,27 @@ The interface is a main feature, not a skin over the engine.
 - Dragging from the browser and dragging a file from the desktop use the same
   motion.
 
+### Overview and dashboard
+
+A chain is one picture. It should be seen as a whole, and still be playable.
+
+- **Fit** picks the rows that show the gear as large as possible with all of it in
+  view, and follows every change of the chain, the window and the drawer. It stops at
+  20 %, where pedals can still be told apart; longer chains scroll.
+- Zooming by hand, from 15 to 200 %, holds until Fit is chosen again. Rows never depend
+  on it, so it only moves the camera and gear stays where it is.
+- Size and position ease in proportion, so what is under the pointer stays there. The
+  picture is drawn anew at every size and always sharp.
+- Below 50 % knobs are too small to read and turn. The **dashboard** then slides up with
+  the controls of the selected gear, and the small ones on the board cannot be
+  turned by accident. It goes again above 56 %, so sizes in between do not make it flicker.
+- What decides about the dashboard is the zoom without it. The board does get smaller to
+  make room, but keeps its rows, and this can never be a reason to close it.
+- The dashboard is a board with one piece of gear on it, made of the same knobs in the
+  same lettering. So turning, fine adjustment, the wheel, reset and undo steps are not
+  just alike, they are the same code. It has a renderer of its own, which shares
+  pipelines with the board's, so that sliding it does not draw it again.
+
 ### Speed
 
 | Measure | Target |

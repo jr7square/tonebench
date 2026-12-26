@@ -20,6 +20,8 @@ See [the design and roadmap](docs/DESIGN.md).
   knows the originals too
 - Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
   captures and `.wav` impulse responses
+- The whole chain in view: the board zooms out as it grows, or to any size you like.
+  When knobs get too small to turn, those of the selected pedal appear in large
 - Mono or stereo for every block
 - Cabinets look like the ones they were made of, with the right number of speakers
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
@@ -70,6 +72,8 @@ not to presets.
 | B | Tap the tempo |
 | Y / L | Split here / add in parallel |
 | Space | Bypass; a bypassed split plays lane A alone |
+| Ctrl + / Ctrl − | Zoom in / out; Ctrl and the wheel zoom to the pointer |
+| Ctrl 0 | Fit the whole chain, and keep it in view |
 
 A saved preset always opens as it was saved. If you switch away from unsaved
 edits, they are set aside in the library, where you can bring them back.
