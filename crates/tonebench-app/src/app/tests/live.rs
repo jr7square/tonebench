@@ -100,8 +100,7 @@ fn play_live(server: &str) {
     // Plays the part of the audio interface.
     let device = Connection::open(&Config {
         client_name: "device".to_owned(),
-        input: None,
-        output: None,
+        ..Config::default()
     });
     let device = device.map_err(|error| error.to_string()).unwrap();
     let device = device.start(Box::new(|left, _| left.fill(0.3)));
@@ -113,7 +112,7 @@ fn play_live(server: &str) {
 
     harness.shell.store.settings.ports = Some(PortChoice {
         input: "device:out_left".to_owned(),
-        output: ["device:input", "device:input"].map(str::to_owned),
+        output: Some(["device:input", "device:input"].map(str::to_owned)),
     });
     let ctx = harness.ctx.clone();
     harness.shell.start_audio(&ctx);
@@ -129,6 +128,16 @@ fn play_live(server: &str) {
     let loud = |h: &Harness| h.shell.meters.advice() == Advice::Right;
     wait_until(&mut harness, "input level", loud);
     in_sync(&mut harness);
+
+    // The tuner needs no output.
+    let ports = harness.shell.store.settings.ports.as_mut().unwrap();
+    let output = ports.output.take();
+    harness.shell.start_audio(&ctx);
+    wait_until(&mut harness, "audio without an output", live);
+    wait_until(&mut harness, "input level without an output", loud);
+    harness.shell.store.settings.ports.as_mut().unwrap().output = output;
+    harness.shell.start_audio(&ctx);
+    wait_until(&mut harness, "live audio again", live);
 
     let status = Process::new("pw-metadata")
         .args(["-n", "settings", "0", "clock.force-rate", "44100"])

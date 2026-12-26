@@ -36,7 +36,7 @@ const RETRY: Duration = Duration::from_millis(10);
 pub struct Settings {
     /// Whether decorative motion is off.
     pub reduced_motion: bool,
-    /// Samples per audio callback to ask the server for.
+    /// Samples per audio callback to ask for.
     pub buffer: u32,
     /// Gain before the chain in decibels.
     pub input_gain: f32,
@@ -72,8 +72,9 @@ impl Default for TunerSettings {
 pub struct PortChoice {
     /// Where the guitar is.
     pub input: String,
-    /// Left and right output.
-    pub output: [String; 2],
+    /// Left and right output. Absent if only the tuner is wanted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<[String; 2]>,
 }
 
 impl Default for Settings {
@@ -323,7 +324,7 @@ mod tests {
         store.settings.buffer = 256;
         store.settings.ports = Some(PortChoice {
             input: "Interface: \"X\":capture_AUX1".to_owned(),
-            output: ["a:l", "a:r"].map(str::to_owned),
+            output: Some(["a:l", "a:r"].map(str::to_owned)),
         });
         store.settings.set_list = vec!["Lead 2.toml".to_owned()];
         store.settings.tuner.mute = false;
@@ -390,6 +391,21 @@ mod tests {
         store.save();
         drop(store);
         assert_eq!(fs::read_to_string(path).unwrap(), "buffer = \"a lot\"");
+    }
+
+    #[test]
+    fn ports_can_be_chosen_with_or_without_an_output() {
+        let read = |text: &str| Settings::from_toml(text).unwrap().ports.unwrap();
+        // As earlier versions have written it.
+        let both = read("[ports]\ninput = \"a:0\"\noutput = [\"b:0\", \"b:1\"]");
+        assert_eq!(both.output, Some(["b:0", "b:1"].map(str::to_owned)));
+        let mut settings = Settings::default();
+        settings.ports = Some(PortChoice {
+            output: None,
+            ..both
+        });
+        let text = toml::to_string(&settings).unwrap();
+        assert_eq!(read(&text), settings.ports.unwrap());
     }
 
     #[test]

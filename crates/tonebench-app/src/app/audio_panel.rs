@@ -4,7 +4,7 @@ use eframe::egui::{
     self, Align, Color32, Id, Layout, Modal, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind,
     Ui, WidgetInfo, pos2, vec2,
 };
-use tonebench_audio::{Event, Port, Ports, Stats};
+use tonebench_audio::{Error, Event, Port, Ports, Stats, permission_help};
 
 use super::{
     Shell,
@@ -12,7 +12,7 @@ use super::{
     document::{Leave, Popup},
     effects::engine,
     latency::Request,
-    meters::{self, Knob, Meters},
+    meters::{self, Advice, Knob, Meters},
     overlay::popup_frame,
     sentence,
     settings::{BUFFERS, FIRST_OUTPUT_GAIN, INPUT_GAINS, OUTPUT_GAINS, PortChoice},
@@ -20,13 +20,54 @@ use super::{
     style::{self, Icon, icon_button, paint_button},
 };
 
+/// Whether the player's sound server decides about buffers and devices, or this
+/// application has them for itself.
+const HAS_SERVER: bool = cfg!(target_os = "linux");
+
 /// Choices being made, not yet in effect.
 #[derive(Default)]
 pub struct AudioPanel {
     input: Option<String>,
+    /// Absent if the player only wants the tuner.
     output: Option<[String; 2]>,
+    /// Whether the player has never chosen, so that both are suggested.
+    first: bool,
     /// Whether to list other applications as well as hardware.
     software: bool,
+}
+
+impl AudioPanel {
+    /// Suggests something at first, and in place of what is not there. That
+    /// stays if there is nothing else, as it may come back.
+    fn settle(&mut self, ports: &Ports) {
+        let has = |ports: &[Port], id: &String| ports.iter().any(|port| port.id == *id);
+        let gone = |id: &String| !has(&ports.inputs, id);
+        if self.input.as_ref().is_none_or(gone)
+            && let Some(port) = ports.default_input()
+        {
+            self.input = Some(port.id.clone());
+        }
+        let gone = |pair: &[String; 2]| !pair.iter().all(|id| has(&ports.outputs, id));
+        if self.output.as_ref().map_or(self.first, gone)
+            && let Some(pair) = ports.default_output()
+        {
+            self.output = Some(pair.map(|port| port.id.clone()));
+            self.first = false;
+        }
+    }
+
+    /// Whether a microphone may hear what is played.
+    fn may_howl(&self, ports: &Ports) -> bool {
+        let named = |ports: &[Port], id: Option<&String>, words: &[&str]| {
+            let port = ports.iter().find(|port| Some(&port.id) == id);
+            let name = port.map(|port| port.device.to_lowercase());
+            name.is_some_and(|name| words.iter().any(|word| name.contains(word)))
+        };
+        let output = self.output.as_ref().map(|pair| &pair[0]);
+        output.is_some()
+            && named(&ports.inputs, self.input.as_ref(), &["mic", "webcam"])
+            && !named(&ports.outputs, output, &["head", "phones", "airpods"])
+    }
 }
 
 /// What a button in the panel does.
@@ -35,6 +76,7 @@ enum Choice {
     Disconnect,
     Refresh,
     Restart,
+    Reopen,
 }
 
 impl Shell {
@@ -43,7 +85,7 @@ impl Shell {
         if let Some(choice) = self.store.settings.ports.clone() {
             // The current stream, if any, is about to stop taking changes.
             self.go_silent();
-            self.audio.open(ctx, &choice);
+            self.audio.open(ctx, &choice, self.store.settings.buffer);
         }
     }
 
@@ -83,11 +125,8 @@ impl Shell {
         while let Some(report) = self.audio.poll() {
             match report {
                 Report::Ports(ports) => {
-                    if let (Some(Popup::Audio(panel)), Ok(ports)) = (&mut self.popup, &ports)
-                        && panel.output.is_none()
-                    {
-                        let suggested = ports.default_output();
-                        panel.output = suggested.map(|pair| pair.map(|port| port.id.clone()));
+                    if let (Some(Popup::Audio(panel)), Ok(ports)) = (&mut self.popup, &ports) {
+                        panel.settle(ports);
                     }
                     self.audio.ports = Some(ports);
                 }
@@ -102,10 +141,20 @@ impl Shell {
                     self.silent = None;
                     self.audio.play(ctx, processor, rate);
                 }
+                Report::Refused(Error::PortUnavailable(_)) => {
+                    let reason = "The input or output you chose is not there. Plug it in or \
+                                  choose another one";
+                    self.audio_failed(ctx, reason.to_owned());
+                }
                 Report::Refused(error) => self.audio_failed(ctx, sentence(&error)),
                 Report::Event(Event::SampleRateChanged(_)) => self.start_audio(ctx),
                 Report::Event(Event::ServerShutdown) => {
-                    self.audio_failed(ctx, "The audio server stopped".to_owned());
+                    let reason = if HAS_SERVER {
+                        "The audio server stopped"
+                    } else {
+                        "An audio device was unplugged or switched off"
+                    };
+                    self.audio_failed(ctx, reason.to_owned());
                 }
                 Report::Event(Event::CallbackPanicked) => {
                     let reason = "An effect stopped working, so audio was switched off";
@@ -117,10 +166,12 @@ impl Shell {
 
     pub(super) fn open_audio_panel(&mut self, ctx: &egui::Context) {
         let ports = self.store.settings.ports.clone();
+        let first = ports.is_none();
         let (input, output) = ports.map(|ports| (ports.input, ports.output)).unzip();
         self.popup = Some(Popup::Audio(AudioPanel {
             input,
-            output,
+            output: output.flatten(),
+            first,
             software: false,
         }));
         self.audio.list(ctx);
@@ -128,10 +179,13 @@ impl Shell {
 
     /// The part of the top bar about audio, from right to left.
     pub(super) fn audio_status(&mut self, ui: &mut Ui) {
+        let ports = self.store.settings.ports.as_ref();
+        let listening = ports.is_some_and(|ports| ports.output.is_none());
         let latency = self.audio.stats().map(|stats| milliseconds(&stats));
         let (text, light) = match &self.audio.state {
             State::Off => ("No live audio".to_owned(), None),
             State::Starting => ("Connecting\u{2026}".to_owned(), None),
+            State::Live if listening => ("Tuner only".to_owned(), Some(style::GOOD)),
             State::Live => (latency.unwrap_or("Live".to_owned()), Some(style::GOOD)),
             State::Failed(_) => ("Audio off".to_owned(), Some(style::DANGER)),
         };
@@ -161,7 +215,10 @@ impl Shell {
                 "You will not hear anything until you choose where your guitar and \
                  headphones are. Click to choose."
             }
-            State::Starting => "Waiting for the audio server",
+            State::Starting => "Waiting for the audio device",
+            State::Live if listening => {
+                "The tuner hears your guitar, but no output is chosen. Click for audio settings."
+            }
             State::Live => "Delay from guitar to headphones. Click for audio settings.",
             State::Failed(reason) => reason,
         };
@@ -238,6 +295,7 @@ impl Shell {
                 });
             });
             self.health(ui);
+            self.listening(ui);
             ui.add_space(12.0);
             match &self.audio.ports {
                 None => {
@@ -249,13 +307,15 @@ impl Shell {
                 Some(Ok(ports)) => choose_ports(ui, ports, &mut panel),
             }
             ui.add_space(12.0);
-            if self.buffer_choice(ui) {
-                choice = Some(Choice::Restart);
+            if panel.output.is_some() {
+                choice = self.buffer_choice(ui);
             }
             ui.add_space(14.0);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let ports = panel.input.clone().zip(panel.output.clone());
-                let chosen = ports.map(|(input, output)| PortChoice { input, output });
+                let chosen = panel.input.clone().map(|input| PortChoice {
+                    input,
+                    output: panel.output.clone(),
+                });
                 let playing = matches!(self.audio.state, State::Live | State::Starting);
                 let unchanged = playing && chosen == self.store.settings.ports;
                 ui.add_enabled_ui(chosen.is_some() && !unchanged, |ui| {
@@ -270,7 +330,11 @@ impl Shell {
                     if ui.button("Look again").clicked() {
                         choice = Some(Choice::Refresh);
                     }
-                    ui.checkbox(&mut panel.software, "Show other apps");
+                    if let Some(Ok(Ports { inputs, outputs })) = &self.audio.ports
+                        && inputs.iter().chain(outputs).any(|port| !port.physical)
+                    {
+                        ui.checkbox(&mut panel.software, "Show other apps");
+                    }
                 });
             });
             (choice, close)
@@ -294,6 +358,7 @@ impl Shell {
                 self.audio.stop(ctx);
             }
             Some(Choice::Refresh) => self.audio.list(ctx),
+            Some(Choice::Reopen) => self.start_audio(ctx),
             Some(Choice::Restart) => {
                 self.leave(ctx, Leave::Restart);
                 return None;
@@ -333,8 +398,33 @@ impl Shell {
         }
     }
 
-    /// Returns whether to restart.
-    fn buffer_choice(&mut self, ui: &mut Ui) -> bool {
+    /// Shows whether the right input was chosen, while the player tries it.
+    fn listening(&self, ui: &mut Ui) {
+        if self.audio.state != State::Live {
+            return;
+        }
+        ui.add_space(8.0);
+        if self.audio.is_deaf() {
+            let mut text = "Nothing at all comes from this input. Is it plugged in and \
+                            switched on?"
+                .to_owned();
+            if cfg!(target_os = "macos") {
+                text = format!("{text} {}.", permission_help());
+            }
+            ui.colored_label(style::ACCENT, text);
+            return;
+        }
+        ui.horizontal(|ui| {
+            meters::show(ui, "Input", &self.meters.input, 200.0, true);
+            ui.label(match self.meters.advice() {
+                Advice::Silent => "Play a string. This should move.",
+                Advice::Overload => Advice::Overload.text(),
+                _ => "Your guitar is coming through.",
+            });
+        });
+    }
+
+    fn buffer_choice(&mut self, ui: &mut Ui) -> Option<Choice> {
         heading(
             ui,
             "Buffer",
@@ -343,9 +433,14 @@ impl Shell {
         let request = Request::current();
         if let Request::Theirs(value) = &request {
             ui.label(format!("Set to {value} by PIPEWIRE_LATENCY"));
-            return false;
+            return None;
         }
-        let mut restart = false;
+        let playing = matches!(self.audio.state, State::Live | State::Starting);
+        let live = self
+            .audio
+            .stats()
+            .filter(|_| self.audio.state == State::Live);
+        let mut choice = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let before = self.store.settings.buffer;
@@ -355,15 +450,25 @@ impl Shell {
             }
             if self.store.settings.buffer != before {
                 self.store.save();
+                if !HAS_SERVER && playing {
+                    choice = Some(Choice::Reopen);
+                }
             }
             ui.add_space(8.0);
+            if let Some(size) = live.map(|stats| stats.format.buffer_size)
+                && !HAS_SERVER
+                && size > before
+            {
+                ui.weak(format!("This device needs {size}"));
+            }
             if let Request::Ours(active) = request
                 && active != self.store.settings.buffer
+                && ui.button("Restart to apply").clicked()
             {
-                restart = ui.button("Restart to apply").clicked();
+                choice = Some(Choice::Restart);
             }
         });
-        restart
+        choice
     }
 }
 
@@ -384,7 +489,7 @@ fn choose_ports(ui: &mut Ui, ports: &Ports, panel: &mut AudioPanel) {
     let outputs: Vec<_> = ports.outputs.iter().filter(shown).collect();
     ui.columns(2, |columns| {
         let ui = &mut columns[0];
-        heading(ui, "Guitar", "The jack it is plugged into");
+        heading(ui, "Guitar", "Its jack, or a microphone");
         port_list(ui, "inputs", |ui| {
             let mut device = "";
             for port in &inputs {
@@ -412,8 +517,18 @@ fn choose_ports(ui: &mut Ui, ports: &Ports, panel: &mut AudioPanel) {
             if outputs.is_empty() {
                 ui.weak("No outputs found");
             }
+            device_name(ui, &mut device, "Without sound");
+            if row(ui, "Only the tuner", "No output", panel.output.is_none()) {
+                panel.output = None;
+            }
         });
     });
+    if panel.may_howl(ports) {
+        ui.add_space(8.0);
+        let text = "A microphone near your speakers can howl. Use headphones, or keep the \
+                    output low.";
+        ui.label(RichText::new(text).size(12.0).color(style::ACCENT));
+    }
 }
 
 fn port_list(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
@@ -422,10 +537,12 @@ fn port_list(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
         .corner_radius(8)
         .inner_margin(6);
     frame.show(ui, |ui| {
+        // Leaves room for the rest of the panel in a small window.
+        let height = (ui.ctx().content_rect().height() - 370.0).clamp(110.0, 230.0);
         ScrollArea::vertical()
             .id_salt(id)
-            .max_height(230.0)
-            .min_scrolled_height(230.0)
+            .max_height(height)
+            .min_scrolled_height(height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -503,6 +620,46 @@ fn pairs<'a>(outputs: &[&'a Port]) -> Vec<(&'a Port, String, [String; 2])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn port(id: &str, device: &str) -> Port {
+        Port {
+            id: id.to_owned(),
+            device: device.to_owned(),
+            channel: String::new(),
+            physical: true,
+        }
+    }
+
+    #[test]
+    fn suggests_both_at_first_and_only_replaces_what_is_gone() {
+        let ports = Ports {
+            inputs: vec![port("mic:0", "USB Microphone"), port("jack:0", "Interface")],
+            outputs: vec![port("out:0", "Speakers"), port("out:1", "Speakers")],
+        };
+        let speakers = Some(["out:0", "out:1"].map(str::to_owned));
+        let mut panel = AudioPanel {
+            first: true,
+            ..AudioPanel::default()
+        };
+        panel.settle(&ports);
+        assert_eq!(panel.input.as_deref(), Some("mic:0"));
+        assert_eq!(panel.output, speakers);
+        assert!(panel.may_howl(&ports));
+
+        // Looking again keeps what was chosen, such as to have no output.
+        panel.input = Some("jack:0".to_owned());
+        assert!(!panel.may_howl(&ports));
+        panel.output = None;
+        panel.settle(&ports);
+        assert_eq!(panel.input.as_deref(), Some("jack:0"));
+        assert_eq!(panel.output, None);
+
+        panel.output = Some(["gone:0", "gone:1"].map(str::to_owned));
+        panel.settle(&ports);
+        assert_eq!(panel.output, speakers);
+        panel.settle(&Ports::default());
+        assert_eq!((panel.input.is_some(), panel.output), (true, speakers));
+    }
 
     #[test]
     fn outputs_are_offered_in_pairs_of_one_device() {

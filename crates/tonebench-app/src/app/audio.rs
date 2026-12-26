@@ -9,7 +9,7 @@ use std::{
         Arc, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use eframe::egui;
@@ -23,6 +23,8 @@ use super::settings::PortChoice;
 const CLIENT: &str = "Tonebench";
 /// Time between health checks.
 const CHECK: Duration = Duration::from_millis(250);
+/// Time after which an input that gives nothing at all is worth mentioning.
+const PATIENCE: Duration = Duration::from_secs(3);
 /// Time over which audio fades in.
 const FADE_SECONDS: f32 = 0.2;
 
@@ -72,6 +74,8 @@ pub struct Audio {
     reports: Option<Receiver<(u64, Report)>>,
     /// Number of the latest attempt to connect.
     attempt: u64,
+    /// When the current stream began to play.
+    since: Option<Instant>,
     stats: Arc<Mutex<Option<Stats>>>,
 }
 
@@ -81,14 +85,16 @@ impl Audio {
         self.send(ctx, Job::List);
     }
 
-    /// Connects to the chosen ports, replacing any current stream.
-    pub fn open(&mut self, ctx: &egui::Context, choice: &PortChoice) {
+    /// Connects to the chosen ports, replacing any current stream. Asks for blocks
+    /// of `buffer` samples where that is possible.
+    pub fn open(&mut self, ctx: &egui::Context, choice: &PortChoice, buffer: u32) {
         self.state = State::Starting;
         self.attempt += 1;
         let config = Config {
             client_name: CLIENT.to_owned(),
             input: Some(choice.input.clone()),
-            output: Some(choice.output.clone()),
+            output: choice.output.clone(),
+            buffer_size: Some(buffer),
         };
         self.send(ctx, Job::Open(self.attempt, config));
     }
@@ -96,6 +102,7 @@ impl Audio {
     /// Plays an engine made for the format in [`Report::Opened`].
     pub fn play(&mut self, ctx: &egui::Context, processor: Processor, sample_rate: f32) {
         self.state = State::Live;
+        self.since = Some(Instant::now());
         let callback = callback(processor, sample_rate);
         self.send(ctx, Job::Play(self.attempt, callback));
     }
@@ -113,6 +120,14 @@ impl Audio {
     #[must_use]
     pub fn stats(&self) -> Option<Stats> {
         *self.stats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the input gives perfect silence, which no real one does.
+    #[must_use]
+    pub fn is_deaf(&self) -> bool {
+        self.state == State::Live
+            && self.since.is_some_and(|since| since.elapsed() > PATIENCE)
+            && self.stats().is_some_and(|stats| !stats.heard)
     }
 
     /// Takes the next report.
@@ -230,6 +245,7 @@ impl Worker {
             old.format != stats.format
                 || old.latency != stats.latency
                 || old.xruns != stats.xruns
+                || old.heard != stats.heard
                 || percent(old) != percent(&stats)
         });
         *shown = Some(stats);
