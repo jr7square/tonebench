@@ -43,7 +43,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: blacksmith-4vcpu-ubuntu-2404
+          # The oldest one there is: programs need at least the glibc they were built with.
+          - os: blacksmith-4vcpu-ubuntu-2204
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
           - os: blacksmith-6vcpu-macos-latest
@@ -94,6 +95,39 @@ jobs:
           Copy-Item target/release/tonebench-app.exe, target/release/tonebench.exe, LICENSE, README.md, crates/tonebench-app/assets/starter/CREDITS.txt -Destination $stage
           Compress-Archive -Path $stage -DestinationPath "$stage.zip"
           "archive=$stage.zip" >> $env:GITHUB_ENV
+
+      # In a bare system, because the runner has much that players do not.
+      - name: Start what was packed (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for image in ubuntu:22.04 debian:12; do
+            docker run --rm -v "$PWD:/packed:ro" "$image" sh -euc '
+              tar -xzf "/packed/$1" -C /tmp --strip-components=1
+              /tmp/tonebench-app --version
+              /tmp/tonebench list > /dev/null
+            ' sh "$archive"
+          done
+
+      - name: Start what was packed (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir packed
+          tar -xzf "$archive" -C packed --strip-components=1
+          packed/tonebench-app --version
+          packed/tonebench list > /dev/null
+
+      - name: Start what was packed (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Expand-Archive "$env:archive" packed
+          $folder = (Get-ChildItem packed -Directory).FullName
+          foreach ($run in @(@("tonebench-app.exe", "--version"), @("tonebench.exe", "list"))) {
+            $process = Start-Process "$folder/$($run[0])" $run[1] -Wait -PassThru -NoNewWindow
+            if ($process.ExitCode -ne 0) { throw "$($run[0]) ended with $($process.ExitCode)" }
+          }
 
       - uses: actions/upload-artifact@v4
         with:

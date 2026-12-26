@@ -39,7 +39,7 @@ See [the design and roadmap](docs/DESIGN.md).
 
 Tonebench is an alpha. Get it from the
 [releases](https://github.com/jr7square/tonebench/releases); on Linux, unpack it and run
-`./install.sh`. You can only play live on Linux for now: on Windows and macOS the app
+`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35). You can only play live on Linux for now: on Windows and macOS the app
 opens, but has no live audio yet.
 
 To run it from the source:
