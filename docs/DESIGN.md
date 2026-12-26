@@ -135,6 +135,9 @@ disk, the player reads why and chooses to try again, to close anyway or to stay.
 A preset stores the hash of every file it plays, also if it is saved before they are
 loaded. Work on files runs on threads of its own. A bug there is reported and costs one
 operation, not all later ones.
+
+`settings.toml` belongs to all running copies of the app. Each changes only what the
+player has changed in it, under a lock that the system releases if a copy crashes.
 A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
 it are never used as paths on disk.
 

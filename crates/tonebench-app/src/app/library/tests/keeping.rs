@@ -186,6 +186,23 @@ fn a_capture_saved_before_it_was_loaded_is_still_checked() {
 }
 
 #[test]
+fn settings_that_cannot_be_written_are_mentioned() {
+    let (root, mut harness) = with_presets(&["A"]);
+    fs::create_dir_all(root.path().join("settings.toml/x")).unwrap();
+    harness.shell.store.settings.set_list = vec!["A.toml".to_owned()];
+    harness.shell.store.save();
+    until(&mut harness, "a message", |h| h.shell.notice.is_some());
+    // Once is enough.
+    harness.shell.notice = None;
+    harness.shell.store.save();
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(2));
+        harness.frame();
+    }
+    assert_eq!(notice(&harness), "");
+}
+
+#[test]
 fn edits_brought_back_twice_survive_a_crash() {
     let (root, mut harness) = with_presets(&["A", "B"]);
     plain(&mut harness, Key::PageDown);
