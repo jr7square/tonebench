@@ -3666,6 +3666,9 @@ dependencies = [
 [[package]]
 name = "tonebench-dsp"
 version = "0.1.0-alpha.1"
+dependencies = [
+ "assert_no_alloc",
+]
 
 [[package]]
 name = "tonebench-engine"

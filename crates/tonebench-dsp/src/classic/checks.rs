@@ -1,21 +1,20 @@
 //! Tests that go for the echoes, reverbs and levelling amplifiers alike.
 
 use crate::measure::{alias_level, chord, db, effect, loudness, run, sine};
-use crate::{Coefficients, Kind, Svf, find_effect};
+use crate::{Coefficients, Descriptor, Kind, Svf, find_effect};
 
 const RATE: f32 = 48_000.0;
 /// Those whose output is wide although both inputs are the same.
 const WIDE: &[&str] = &["grotto", "odeon", "parabola"];
-const ALL: &[&str] = &[
-    "ridgeline",
-    "stillwater",
-    "grotto",
-    "capstan",
-    "parabola",
-    "candela",
-    "governor",
-    "odeon",
-];
+
+/// All of these kinds, so that a new one cannot be forgotten. Keystone is a pedal, which
+/// its own module compares with its schematic.
+fn all() -> impl Iterator<Item = &'static Descriptor> {
+    let kinds = [Kind::Delay, Kind::Reverb, Kind::Compressor];
+    super::EFFECTS
+        .iter()
+        .filter(move |effect| kinds.contains(&effect.kind) && effect.id != "keystone")
+}
 
 fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0, |max, x| max.max(x.abs()))
@@ -72,7 +71,7 @@ pub(super) fn echo_response(
 
 #[test]
 fn silence_stays_silent_and_tails_end() {
-    for id in ALL {
+    for id in all().map(|effect| effect.id) {
         let mut fx = effect(id, RATE, &[]);
         assert_eq!(peak(&run(&mut *fx, &[0.0; 9600])), 0.0, "{id}");
         run(&mut *fx, &chord(0.3, RATE));
@@ -86,7 +85,7 @@ fn silence_stays_silent_and_tails_end() {
 fn all_are_as_loud_as_the_input_by_default() {
     for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
         let input = chord(0.3, rate);
-        for id in ALL {
+        for id in all().map(|effect| effect.id) {
             let output = run(&mut *effect(id, rate, &[]), &input);
             let change = loudness(&output, rate) - loudness(&input, rate);
             println!("{id} at {rate}: {change:.2} dB");
@@ -106,7 +105,7 @@ fn moving_controls_is_smooth() {
         // Without an onset, whose echoes would click.
         *x *= (n as f32 / (8 * STEP) as f32).min(1.0).powi(2);
     }
-    for id in ALL {
+    for id in all().map(|effect| effect.id) {
         let descriptor = find_effect(id).unwrap();
         // Amplifiers with 80 dB of gain clip anything louder.
         let scale = if descriptor.kind == Kind::Compressor {
@@ -143,11 +142,11 @@ fn moving_controls_is_smooth() {
 #[test]
 fn left_and_right_stay_apart_and_alike() {
     let input = chord(0.3, RATE);
-    for id in ALL {
+    for id in all().map(|effect| effect.id) {
         let mut fx = effect(id, RATE, &[]);
         let (mut left, mut right) = (input.clone(), input.clone());
         fx.process(&mut left, &mut right);
-        assert_eq!(left == right, !WIDE.contains(id), "{id}");
+        assert_eq!(left == right, !WIDE.contains(&id), "{id}");
         // A mono sum has no holes: every octave of it is about as loud as a side.
         let octave = |x: &[f32], hz: f32| {
             let (high, low) = (
@@ -181,7 +180,16 @@ fn aliases_stay_low() {
         ("grotto", &[("dwell", 10.0), ("mixer", 10.0)]),
         ("parabola", &[("echo", 0.0), ("reverb", 10.0)]),
         ("candela", &[("gain", 10.0), ("reduction", 0.0)]),
+        ("governor", &[]),
+        ("odeon", &[]),
     ];
+    for effect in all() {
+        assert!(
+            cases.iter().any(|(id, _)| *id == effect.id),
+            "{}",
+            effect.id
+        );
+    }
     for &(id, settings) in cases {
         for hz in [1245.0, 4186.0] {
             let input = sine(hz, 1.0, RATE, 48_000 * 4);
@@ -197,7 +205,7 @@ fn aliases_stay_low() {
 #[test]
 #[ignore = "a measurement"]
 fn cost() {
-    for id in ALL {
+    for id in all().map(|effect| effect.id) {
         let share = |rate: f32| {
             let input = chord(0.3, rate);
             let mut fx = effect(id, rate, &[]);

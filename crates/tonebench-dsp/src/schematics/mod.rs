@@ -23,6 +23,8 @@ macro_rules! pedals {
 
 #[cfg(test)]
 mod testing;
+#[cfg(test)]
+mod voicings;
 
 // One per line and in order, so that additions rarely collide.
 pedals!(
@@ -206,7 +208,7 @@ impl Gyrator {
 mod tests {
     use super::*;
     use crate::live::distance_from_simulator;
-    use crate::measure::{NORMAL, boost, chord, db, effect, run, sine, treble_while};
+    use crate::measure::{NORMAL, boost, chord, db, effect, noise, run, sine, treble_while};
     use crate::{Kind, find_effect};
 
     /// Runs a check for every pedal at the same time and reports all that fail.
@@ -318,6 +320,99 @@ mod tests {
                 })?;
             }
             Ok(())
+        });
+    }
+
+    /// A knob that no part follows is connected to nothing.
+    #[test]
+    fn every_knob_turns_a_part() {
+        for (id, schematic) in SCHEMATICS {
+            let values: Vec<f64> = (schematic.params.iter())
+                .map(|param| f64::from(param.default))
+                .collect();
+            let parts = |values: &[f64]| -> Vec<Vec<Part>> {
+                let stages = schematic.stages.iter();
+                let list = |stage: &live::Stage| {
+                    let mut parts = Vec::new();
+                    (stage.parts)(values, &mut parts);
+                    parts
+                };
+                stages.map(list).collect()
+            };
+            for (index, param) in schematic.params.iter().enumerate() {
+                let [low, high] = [param.min, param.max].map(|value| {
+                    let mut values = values.clone();
+                    values[index] = f64::from(value);
+                    parts(&values)
+                });
+                assert!(low != high, "{id}, {}", param.name);
+            }
+        }
+    }
+
+    /// Both sides are played by the same code, one after the other, and only the left
+    /// one as long as they are alike. Catches a right side that plays the left input,
+    /// anything that one side leaves behind for the other, and sides that are taken for
+    /// alike before they are.
+    #[test]
+    fn each_side_plays_as_if_it_were_alone() {
+        let len = 24_000;
+        let mut left = chord(0.2, 48_000.0);
+        left.truncate(len);
+        // Different for a while, then alike.
+        let mut right = left.clone();
+        right[2_000..12_000].copy_from_slice(&noise(0.2, 10_000));
+        for_all(|id, _| {
+            let alone = [&left, &right].map(|x| run(&mut *effect(id, 48_000.0, &[]), x));
+            let mut together = [left.clone(), right.clone()];
+            let mut fx = effect(id, 48_000.0, &[]);
+            let [l, r] = &mut together;
+            for (l, r) in l.chunks_mut(64).zip(r.chunks_mut(64)) {
+                fx.process(l, r);
+            }
+            for (side, (alone, together)) in alone.iter().zip(&together).enumerate() {
+                let differences = alone.iter().zip(together).map(|(a, b)| (a - b).abs());
+                let worst = differences.fold(0.0, f32::max);
+                expect(worst < 1e-5, || format!("{id}, side {side}: {worst}"))?;
+            }
+            Ok(())
+        });
+    }
+
+    /// While a knob turns, the solution for the new resistors is derived from the old
+    /// one. Catches mistakes in that, and knobs that stop short of where they are.
+    #[test]
+    fn turned_knobs_sound_like_ones_that_were_there() {
+        for_all(|id, schematic| {
+            // Squealing, it is never in the same place twice.
+            if !tamed(id).is_empty() {
+                return Ok(());
+            }
+            let turn = |fx: &mut dyn crate::Effect, travel: f32| {
+                for (index, param) in schematic.params.iter().enumerate() {
+                    fx.set_param(index, param.from_travel(travel));
+                }
+            };
+            let [mut turned, mut there] = [(); 2].map(|()| effect(id, 48_000.0, &[]));
+            for travel in [0.0, 1.0, 0.7] {
+                turn(&mut *turned, travel);
+                run(&mut *turned, &[0.0; 4_800]);
+            }
+            turn(&mut *there, 0.7);
+            there.reset();
+            // Long enough for capacitors to settle.
+            let [turned, there] = [turned, there].map(|mut fx| {
+                run(&mut *fx, &[0.0; 72_000]);
+                run(&mut *fx, &chord(0.05, 48_000.0)[..12_000])
+            });
+            let error: f32 = turned
+                .iter()
+                .zip(&there)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum();
+            let level = 0.5 * db(error / there.iter().map(|x| x * x).sum::<f32>());
+            println!("{id}: {level:.1} dB");
+            expect(level < -50.0, || format!("{id}: {level:.1} dB"))
         });
     }
 

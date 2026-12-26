@@ -32,7 +32,7 @@ impl<const P: usize, const C: usize> Controls<P, C> {
         let ticks = (rate * GLIDE_SECONDS) as u32 / INTERVAL;
         let mut controls = Self {
             specs,
-            params: std::array::from_fn(|i| Ramp::new(encode(&specs[i], specs[i].default), ticks)),
+            params: std::array::from_fn(|i| Ramp::new(specs[i].encode(specs[i].default), ticks)),
             current: [0.0; C],
             goal: [0.0; C],
             step: [0.0; C],
@@ -45,7 +45,7 @@ impl<const P: usize, const C: usize> Controls<P, C> {
 
     pub(crate) fn set(&mut self, index: usize, value: f32) {
         if let (Some(ramp), Some(spec)) = (self.params.get_mut(index), self.specs.get(index)) {
-            ramp.set(encode(spec, value));
+            ramp.set(spec.encode(value));
         }
     }
 
@@ -97,12 +97,5 @@ impl<const P: usize, const C: usize> Controls<P, C> {
             Taper::Linear => self.params[i].value(),
             Taper::Log => self.params[i].value().exp(),
         })
-    }
-}
-
-fn encode(spec: &ParamSpec, value: f32) -> f32 {
-    match spec.taper {
-        Taper::Linear => value,
-        Taper::Log => value.ln(),
     }
 }

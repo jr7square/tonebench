@@ -86,3 +86,17 @@ fn circuit(knobs: &[f64], parts: &mut Vec<Part>) {
     parts.extend(pot(11, 12, 0, 5e3, volume));
     parts.extend([C(12, 13, 10e-6), R(13, 0, 220e3)]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::rest;
+    use super::*;
+
+    /// By hand: the current through 10k, over the gain of 300, flows through 220k to the
+    /// base at 0.65 V, so the collector is at 1.2 V. We found no measured voltages.
+    #[test]
+    fn the_first_transistor_holds_itself_at_rest() {
+        let volts = rest(&SCHEMATIC.stages[0], &[5.0, 5.0, 5.0, 7.0, 10.0], 4);
+        assert!((1.1..1.35).contains(&volts), "{volts}");
+    }
+}

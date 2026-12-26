@@ -13,9 +13,18 @@ responses need a license that allows redistribution.
 
 `Effect::process`, `set_param` and `reset`, and everything in `Processor`, must
 not allocate, free, lock, do I/O or panic. Parameters must be smoothed. Effects
-must behave the same for any buffer size and at 44.1 to 192 kHz. The tests in
-`tonebench-dsp` check every registered effect for this, and those in
-`tonebench-engine` that none allocates while playing.
+must behave the same for any buffer size and at 44.1 to 192 kHz.
+
+Tests in `tonebench-dsp` go through every registered effect.
+`tests/audio_thread.rs` plays each at 44.1, 48, 96 and 192 kHz while its knobs
+move. It fails if one allocates or frees, panics, gives anything that is not
+finite, sounds different in buffers of another size or keeps something after
+`reset`. `src/every.rs` checks that no effect sounds different at 44.1, 48 and
+96 kHz, swaps the sides or has a knob that does nothing, and that a wet signal
+hears both inputs. Nothing finds locks or I/O, and only some families are tested
+for clicks while a knob moves, so look after those yourself.
+The tests in `tonebench-engine` check that a whole chain does not allocate
+while playing either.
 
 ## Tests that need a server or a graphics card
 
@@ -29,3 +38,7 @@ Implement `Effect` in `crates/tonebench-dsp/src`, add its `Descriptor` to the
 `EFFECTS` list of its family (such as `time.rs`), and test what it is supposed to do to the sound.
 Effect and parameter identifiers are saved in presets, so they must never change
 after a release.
+
+The sound of every pedal in `schematics` is written down in `voicings.txt`, and a
+test fails when it changes. `schematics/voicings.rs` says when and how to write it
+down again; a new pedal needs its line there too.
