@@ -19,6 +19,9 @@ const MAX_TAILS: usize = 4;
 const PATHS: usize = 2 * MAX_DEPTH;
 /// Where the safety stage starts working: -1 dBFS.
 const KNEE: f32 = 0.891_250_9;
+/// Input beyond this, 60 dB over full scale, is not sound. Left in, it would
+/// ring for long and overflow once squared.
+const ABSURD: f32 = 1000.0;
 
 /// Audio-thread half of the engine. Never allocates, locks or frees.
 pub struct Processor {
@@ -285,7 +288,7 @@ impl Processor {
 
     fn process_chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
         for x in left.iter_mut().chain(right.iter_mut()) {
-            if !x.is_finite() {
+            if !x.is_finite() || x.abs() > ABSURD {
                 *x = 0.0;
             }
         }

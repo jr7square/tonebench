@@ -92,6 +92,23 @@ fn bad_input_is_silenced_and_recovers() {
     assert!(rig.peak(2400) > 0.2);
 }
 
+/// One finite sample that broken software may send.
+#[test]
+fn an_absurd_sample_breaks_no_meter_and_does_not_ring_on() {
+    let folder = common::Folder::new("absurd");
+    let mut rig = Rig::new();
+    rig.add_file("room", &folder.file("a", "echo 0.5"));
+    rig.run(2400);
+    let (mut left, mut right) = ([1e30; 64], [-1e30; 64]);
+    rig.processor.process(&mut left, &mut right);
+    rig.run(96_000);
+    let rms = rig.controller.take_levels().input.rms[0];
+    assert!((rms - 0.177).abs() < 0.01, "{rms}");
+    rig.amplitude = 0.0;
+    rig.run(48_000);
+    assert!(rig.peak(4800) < 0.01, "{}", rig.peak(4800));
+}
+
 #[test]
 fn errors_leave_the_chain_unchanged() {
     let mut rig = Rig::new();
