@@ -203,6 +203,7 @@ fn pedal(x: f32) -> Item {
             knobs: vec![0.5],
             pressed: 0.0,
             led: 0.0,
+            tapped: 0.0,
         },
         highlighted: None,
         spread: [[0.0; 2]; 2],

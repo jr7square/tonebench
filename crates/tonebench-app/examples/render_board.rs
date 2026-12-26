@@ -630,6 +630,7 @@ fn item(face: &'static Face, x: f32, y: f32, led: f32) -> Item {
             knobs: vec![0.62, 0.35, 0.8, 0.5, 0.2, 0.7],
             pressed: 0.0,
             led,
+            tapped: 0.0,
         },
         highlighted: None,
         spread: [[0.0; 2]; 2],

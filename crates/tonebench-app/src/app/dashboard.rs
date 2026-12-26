@@ -388,9 +388,9 @@ impl Dashboard {
                 name = set(short_name(spec, block.effect.params));
             }
             painter.galley(at - name.size() / 2.0, name, color);
-            let Some(window) = Some(window).filter(|_| edited != Some(param)) else {
+            if edited == Some(param) {
                 continue;
-            };
+            }
             let note = note(param);
             let color = match (block.bypassed, note) {
                 (true, _) => style::MUTED,
