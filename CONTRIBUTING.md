@@ -13,8 +13,15 @@ responses need a license that allows redistribution.
 
 `Effect::process`, `set_param` and `reset`, and everything in `Processor`, must
 not allocate, free, lock, do I/O or panic. Parameters must be smoothed. Effects
-must behave the same for any buffer size and at 44.1 to 192 kHz; the tests in
-`tonebench-dsp` check every registered effect for this.
+must behave the same for any buffer size and at 44.1 to 192 kHz. The tests in
+`tonebench-dsp` check every registered effect for this, and those in
+`tonebench-engine` that none allocates while playing.
+
+## Tests that need a server or a graphics card
+
+Without an audio server or a graphics adapter, the tests that need one are
+skipped. Set `TONEBENCH_REQUIRE_AUDIO` or `TONEBENCH_REQUIRE_GPU` to make them
+fail instead.
 
 ## Adding an effect
 

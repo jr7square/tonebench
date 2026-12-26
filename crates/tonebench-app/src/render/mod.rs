@@ -498,6 +498,8 @@ mod tests {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
         let Ok(adapter) = adapter else {
+            let required = std::env::var_os("TONEBENCH_REQUIRE_GPU").is_some();
+            assert!(!required, "no graphics adapter");
             eprintln!("skipped: no graphics adapter");
             return;
         };

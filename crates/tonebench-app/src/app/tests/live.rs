@@ -77,6 +77,8 @@ fn live_audio_survives_the_server_changing_and_stopping() {
         .stderr(Stdio::null())
         .spawn();
     let Ok(server) = server.map(Server) else {
+        let required = std::env::var_os("TONEBENCH_REQUIRE_AUDIO").is_some();
+        assert!(!required, "PipeWire is not installed");
         eprintln!("skipped: PipeWire is not installed");
         return;
     };
