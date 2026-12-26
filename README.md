@@ -6,7 +6,7 @@ captures and cabinet impulse responses.
 
 ![A pedalboard in Tonebench](docs/screenshot.jpg)
 
-**Status: alpha, with live audio on Linux only for now.** Presets may still change.
+**Status: alpha.** Presets may still change, and live audio on Windows and macOS is new.
 See [the design and roadmap](docs/DESIGN.md).
 
 - Seventy-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
@@ -37,15 +37,14 @@ See [the design and roadmap](docs/DESIGN.md).
 - Input and output level knobs that stay put when presets change
 - A tuner as simple as the one on your floor: play a string, turn the peg until the
   display is green. It knows every note, so any tuning works
-- Live audio through JACK or PipeWire
+- Live audio on Windows, macOS and Linux (JACK or PipeWire), from an audio interface
+  or a microphone
 
 ## Try it
 
 Tonebench is an alpha. Get it from the
 [releases](https://github.com/jr7square/tonebench/releases); on Linux, unpack it and run
-`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35). You can
-only play live on Linux for now: on Windows and macOS the app opens, but has no live
-audio yet.
+`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35).
 
 To run it from the source:
 
@@ -63,11 +62,20 @@ cargo build --release --locked -p tonebench-app -p tonebench-cli
 
 Add gear with **+** and press **F1** for the shortcuts. Click the name on an amp or cab
 to play another one instead. Click **No live audio** to choose
-your input and output; nothing is connected until you do. The app asks PipeWire
-for a 128-sample buffer by restarting itself once with `PIPEWIRE_LATENCY` set, and
-respects a value you set yourself. Settings, presets and copies of the
+your input and output; nothing is connected until you do. If you only want to tune,
+choose **Only the tuner** as the output. Settings, presets and copies of the
 amps and cabs you add are kept in `tonebench` inside your configuration directory. Input and output levels belong to the app,
 not to presets.
+
+A smaller buffer makes the sound follow your hands more quickly, but may crackle:
+
+- On Windows, how small it can be depends on the driver of your device. The panel says
+  so if it needs more than you chose. ASIO is not supported. If no input works, allow
+  desktop apps to use the microphone in the privacy settings of Windows.
+- macOS asks once whether Tonebench may use the microphone, which means every input. If
+  you said no, change it in System Settings under Privacy & Security.
+- On Linux, the app asks PipeWire for a 128-sample buffer by restarting itself once with
+  `PIPEWIRE_LATENCY` set, and respects a value you set yourself.
 
 | Key | Action |
 |---|---|

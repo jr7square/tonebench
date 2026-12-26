@@ -32,6 +32,11 @@ Without an audio server or a graphics adapter, the tests that need one are
 skipped. Set `TONEBENCH_REQUIRE_AUDIO` or `TONEBENCH_REQUIRE_GPU` to make them
 fail instead.
 
+Live audio on Windows and macOS needs a real device to be tested in full:
+`cargo run -p tonebench-audio --example monitor` lists the devices and plays an
+input through an output. What joins two devices with clocks of their own
+(`bridge.rs`) is tested on every system with simulated ones.
+
 ## Adding an effect
 
 Implement `Effect` in `crates/tonebench-dsp/src`, add its `Descriptor` to the
