@@ -25,13 +25,16 @@ const MARGIN: (f64, f64) = (0.0015, 0.02);
 /// How much more to keep after running dry.
 const MARGIN_STEP: f64 = 0.002;
 /// Too much sound by this many seconds is thrown away, not played faster.
-const EXCESS: f64 = 0.03;
+const EXCESS: f64 = 0.02;
 /// Largest change of speed. The usual drift is a tenth of that.
 const MAX_CORRECTION: f64 = 0.003;
 /// Time constant of the smoothing in seconds.
 const SMOOTHING: f64 = 1.0;
 /// How strongly the speed follows the amount of waiting sound, and its history.
 const FOLLOW: (f64, f64) = (0.4, 0.04);
+/// Largest surplus in seconds to learn from. More comes from a block that was
+/// late or early, not from the clocks, and learning it would overshoot.
+const LEARNING: f64 = 0.001;
 /// Time constant with which sound dies away when there is no more of it.
 const DECAY_SECONDS: f64 = 0.002;
 const FADE_SECONDS: f64 = 0.005;
@@ -262,7 +265,9 @@ impl Reader {
     fn correction(&mut self, surplus: f64, seconds: f64) -> f64 {
         let (now, history) = (FOLLOW.0 / self.rate, FOLLOW.1 / self.rate);
         self.error += (surplus - self.error) * (1.0 - (-seconds / SMOOTHING).exp());
-        let drift = self.drift + history * self.error * seconds;
+        let limit = LEARNING * self.rate;
+        let learned = self.error.clamp(-limit, limit) * history * seconds;
+        let drift = self.drift + learned;
         self.drift = drift.clamp(-MAX_CORRECTION, MAX_CORRECTION);
         (self.drift + now * self.error).clamp(-MAX_CORRECTION, MAX_CORRECTION)
     }
@@ -537,6 +542,23 @@ mod tests {
         assert!(largest_step(&run.heard) < limit + 0.012);
         // All of the large blocks are forgotten again.
         assert!(run.delays.1 < 0.03, "{:?}", run.delays);
+    }
+
+    #[test]
+    fn a_burst_of_input_does_not_upset_the_speed() {
+        let devices = (
+            Device::new(48_000.0, 128, 0.0005),
+            Device::new(48_000.0, 128, 0.0005),
+        );
+        let mut burst = 600;
+        let run = run((48_000, 48_000), devices, 40.0, |time, input, _| {
+            if time > 3.0 {
+                input.count -= std::mem::take(&mut burst);
+            }
+            true
+        });
+        assert_eq!(run.dropouts, 0);
+        assert!(run.delays.1 < 0.0085, "{:?}", run.delays);
     }
 
     #[test]

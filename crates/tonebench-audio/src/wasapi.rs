@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread::{JoinHandle, sleep, spawn};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use thread_priority::windows::{
     WinAPIThreadPriority, set_winapi_thread_priority, thread_native_id,
@@ -28,6 +28,8 @@ use crate::{Error, Ports};
 const QUEUED: u32 = 2;
 /// How often to look whether to stop, or whether the device has gone, in ms.
 const WAIT: u32 = 100;
+/// Time without any sound after which a device that was working is given up.
+const PATIENCE: Duration = Duration::from_secs(2);
 /// A device whose settings were changed takes a moment to come back.
 const SETTLE: Duration = Duration::from_millis(300);
 
@@ -295,13 +297,17 @@ impl Opened {
         vec![0; self.capacity as usize * self.layout.frame()]
     }
 
-    /// Waits for the next block. Looks after the device if none comes, because
-    /// one that has gone does not always say so.
-    fn wait(&self) -> Result<bool, WasapiError> {
-        if self.event.wait_for_event(WAIT).is_ok() {
-            return Ok(true);
+    /// Waits until there may be something to do. A device that has gone does not
+    /// always say so, which is why one without a block since `last` is asked.
+    fn wait(&self, last: Option<Instant>) -> Result<bool, WasapiError> {
+        let woken = self.event.wait_for_event(WAIT).is_ok();
+        if !woken {
+            self.client.get_current_padding()?;
         }
-        self.client.get_current_padding().map(|_| false)
+        if last.is_some_and(|last| last.elapsed() > PATIENCE) {
+            return Err(WasapiError::EventTimeout);
+        }
+        Ok(woken)
     }
 }
 
@@ -359,19 +365,19 @@ fn record(
     let Opened { client, layout, .. } = device;
     let capture = client.get_audiocaptureclient()?;
     let mut buffer = device.buffer();
-    let mut first = true;
+    let mut last = None;
     client.start_stream()?;
     while !stop.load(Relaxed) {
-        if !device.wait()? {
+        if !device.wait(last)? {
             continue;
         }
         while capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             let (frames, info) = capture.read_from_device(&mut buffer)?;
             // The flag has no meaning on the first one.
-            if info.flags.data_discontinuity && !std::mem::take(&mut first) {
+            if info.flags.data_discontinuity && last.is_some() {
                 work.dropout();
             }
-            first = false;
+            last = Some(Instant::now());
             let bytes = &buffer[..frames as usize * layout.frame()];
             work.take(layout.pick(bytes, channel), device.latency);
         }
@@ -389,13 +395,15 @@ fn play(
     let Opened { client, layout, .. } = device;
     let render = client.get_audiorenderclient()?;
     let mut buffer = device.buffer();
+    let mut last = None;
     let queued = (device.period * QUEUED).min(device.capacity);
     render.write_to_device(&buffer[..queued as usize * layout.frame()], None)?;
     client.start_stream()?;
     while !stop.load(Relaxed) {
-        if !device.wait()? {
+        if !device.wait(last)? {
             continue;
         }
+        last = Some(Instant::now());
         let mut waiting = client.get_current_padding()?;
         if waiting == 0 {
             work.dropout();
