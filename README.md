@@ -45,6 +45,9 @@ See [the design and roadmap](docs/DESIGN.md).
 Tonebench is an alpha. Get it from the
 [releases](https://github.com/jr7square/tonebench/releases); on Linux, unpack it and run
 `./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35).
+On Windows, start `tonebench-app.exe`; on a Mac with Apple silicon, open Tonebench. The
+downloads are not signed. If macOS refuses to open it, go to System Settings, Privacy &
+Security, and choose **Open Anyway**.
 
 To run it from the source:
 
