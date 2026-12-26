@@ -470,7 +470,9 @@ impl Shell {
         for file in self.stage.unknown_captures(self.session.chain()) {
             self.files.alongside(ctx, move || {
                 // A capture that cannot be read may still have a telling name.
-                let about = about_nam(&file.path).unwrap_or_default();
+                let capture = effects::for_file(&file.path).is_some_and(|e| e.id == "nam");
+                let about = capture.then(|| about_nam(&file.path).ok()).flatten();
+                let about = about.unwrap_or_default();
                 let look = gear::recognise(&file.path, &about);
                 Done::Recognised(file, look)
             });

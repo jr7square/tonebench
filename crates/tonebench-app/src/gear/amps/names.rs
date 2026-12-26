@@ -1,10 +1,10 @@
-//! Tells amps by what their captures are called.
+//! Tells amps and cabinets by what their captures are called.
 
-use std::{ffi::OsStr, path::Path};
+use std::path::Path;
 
 use tonebench_captures::About;
 
-use super::{Look, Paint};
+use super::{Look, Paint, cabs};
 
 /// Names of makers and models, the more particular ones first. A name matches
 /// whole words; its last word may go on if it is long enough to be meant, or with
@@ -278,21 +278,26 @@ const PEDALS: &[(Paint, &[&str])] = &[
 /// the file says counts more than what it is called, which counts more than the
 /// folder it is in.
 pub fn recognise(path: &Path, about: &About) -> Option<Look> {
-    fn name(part: Option<&OsStr>) -> String {
-        part.unwrap_or_default().to_string_lossy().into_owned()
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
+    {
+        return cabs::recognise(path).map(Look::Cab);
     }
-    let texts = [
-        format!("{} {}", about.make, about.model),
-        about.name.clone(),
-        name(path.file_stem()),
-        name(path.parent().and_then(Path::file_name)),
-    ];
-    let texts = texts.each_ref().map(|text| words(text));
+    let [file, folder] = texts_of(path);
+    let model = format!("{} {}", about.make, about.model);
+    let texts = [words(&model), words(&about.name), file, folder];
     if about.kind == "pedal" {
         let known = first(PEDALS, &texts).copied();
         return Some(Look::Pedal(known.unwrap_or(Paint::Silver)));
     }
     first(AMPS, &texts).copied()
+}
+
+/// The words in the name of a file, and in that of its folder.
+pub(super) fn texts_of(path: &Path) -> [Vec<String>; 2] {
+    let folder = path.parent().and_then(Path::file_name);
+    [path.file_stem(), folder].map(|part| words(&part.unwrap_or_default().to_string_lossy()))
 }
 
 fn first<'a, T>(names: &'a [(T, &[&str])], texts: &[Vec<String>]) -> Option<&'a T> {
@@ -305,12 +310,12 @@ fn first<'a, T>(names: &'a [(T, &[&str])], texts: &[Vec<String>]) -> Option<&'a 
 }
 
 fn words(text: &str) -> Vec<String> {
-    let text = text.to_lowercase();
+    let text = text.to_lowercase().replace('×', "x");
     let words = text.split(|c: char| !c.is_alphanumeric());
     words.filter(|w| !w.is_empty()).map(str::to_owned).collect()
 }
 
-fn contains(text: &[String], name: &str) -> bool {
+pub(super) fn contains(text: &[String], name: &str) -> bool {
     let name: Vec<&str> = name.split(' ').collect();
     text.windows(name.len()).any(|found| {
         let last = name.len() - 1;

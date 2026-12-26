@@ -1,13 +1,15 @@
-//! Amplifiers that look like the one a capture was made of.
+//! Amplifiers and cabinets that look like the one a capture was made of.
 //!
 //! Each look has the covering, grille cloth, panel and knobs that a family of
 //! real amps is known by. None shows a maker's name or logo.
 
+mod cabs;
 mod names;
 
 use glam::{Vec2, Vec3};
 use tonebench_dsp::Descriptor;
 
+pub use cabs::Cab;
 pub use names::recognise;
 
 use super::builder::{Builder, LABEL_OFFSET, Name};
@@ -23,13 +25,24 @@ macro_rules! looks {
             $($(#[$doc])* $look,)*
             /// A stompbox in one of the usual colours.
             Pedal(Paint),
+            /// A speaker cabinet.
+            Cab(Cab),
         }
 
         impl Look {
             /// Every look there is.
             pub fn all() -> impl Iterator<Item = Self> {
                 let amps = [$(Self::$look),*].into_iter();
-                amps.chain(Paint::ALL.map(Self::Pedal))
+                let cabs = Cab::ALL.iter().copied().map(Self::Cab);
+                amps.chain(Paint::ALL.map(Self::Pedal)).chain(cabs)
+            }
+
+            /// The effect that plays captures of such gear.
+            pub fn effect_id(self) -> &'static str {
+                match self {
+                    Self::Cab(_) => "cab",
+                    _ => "nam",
+                }
             }
 
             /// Tells it from all others.
@@ -37,6 +50,7 @@ macro_rules! looks {
                 match self {
                     $(Self::$look => concat!("amp-", $name),)*
                     Self::Pedal(paint) => paint.id(),
+                    Self::Cab(cab) => cab.id(),
                 }
             }
 
@@ -45,6 +59,7 @@ macro_rules! looks {
                 match self {
                     $(Self::$look => $about,)*
                     Self::Pedal(_) => "Pedal capture",
+                    Self::Cab(cab) => cab.about(),
                 }
             }
 
@@ -61,6 +76,7 @@ macro_rules! looks {
                         name: "captured-pedal",
                         source: include_str!("pedal.wgsl"),
                     },
+                    Self::Cab(cab) => cab.art(),
                 }
             }
         }
@@ -335,6 +351,7 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Metal,
             lamp: rgb(0x4DA8FF),
         },
+        Look::Cab(cab) => cabs::design(cab),
         Look::Pedal(paint) => {
             let (cover, ink) = paint.colors();
             Design {

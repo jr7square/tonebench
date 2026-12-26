@@ -88,8 +88,7 @@ impl Model {
             try_out(effect, path)?;
             About::default()
         };
-        let look = (effect.id == "nam").then(|| gear::recognise(path, &about));
-        let look = look.flatten();
+        let look = gear::recognise(path, &about);
         let included = starter::included(&sha256);
         let name = label(path);
         let title = [
@@ -132,7 +131,9 @@ pub fn label(path: &Path) -> String {
 /// Puts what a file says about itself on one line.
 fn describe(effect: &Descriptor, about: &About, look: Option<Look>) -> String {
     if effect.id != "nam" {
-        return "Cabinet impulse response".to_owned();
+        return look
+            .map_or("Cabinet impulse response", Look::about)
+            .to_owned();
     }
     let model = format!("{} {}", about.make, about.model);
     let gear = match (model.trim(), look) {
@@ -318,11 +319,12 @@ impl Shelf {
     /// tells what it is, as in `Orange/clean 2.nam`.
     fn name_for(&self, effect: &Descriptor, from: &Path, copy: &Path) -> String {
         let name = safe_name(&stem(from));
-        if effect.id != "nam" {
-            return name;
-        }
-        let about = about_nam(copy).unwrap_or_default();
-        let here = self.folder().join(format!("{name}.nam"));
+        let (about, extension) = if effect.id == "nam" {
+            (about_nam(copy).unwrap_or_default(), "nam")
+        } else {
+            (About::default(), "wav")
+        };
+        let here = self.folder().join(format!("{name}.{extension}"));
         let folder = from.parent().and_then(Path::file_name);
         match folder {
             Some(folder)

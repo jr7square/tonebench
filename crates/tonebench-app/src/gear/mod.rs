@@ -25,7 +25,7 @@ use glam::Vec3;
 use tonebench_dsp::{Descriptor, ParamSpec};
 use tonebench_engine::Side;
 
-pub use amps::{Look, recognise};
+pub use amps::{Cab, Look, recognise};
 
 use crate::scene::Face;
 

@@ -84,9 +84,10 @@ fn check_all(check: impl Fn(&Face, &Descriptor, &str)) {
     for effect in effects().chain(&tonebench_captures::EFFECTS) {
         check(face(effect), effect, effect.id);
     }
-    let nam = &tonebench_captures::EFFECTS[0];
     for look in super::Look::all() {
-        check(super::captured_face(nam, look), nam, look.id());
+        let mut captures = tonebench_captures::EFFECTS.iter();
+        let effect = captures.find(|e| e.id == look.effect_id()).unwrap();
+        check(super::captured_face(effect, look), effect, look.id());
     }
     for id in IDS {
         for count in 1..=12 {

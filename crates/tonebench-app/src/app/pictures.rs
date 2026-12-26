@@ -40,6 +40,16 @@ pictures!(
     "branchline",
     "breaker",
     "cab",
+    "cab-1x10",
+    "cab-1x12",
+    "cab-1x15",
+    "cab-2x12",
+    "cab-2x12-diamonds",
+    "cab-4x10",
+    "cab-4x12",
+    "cab-4x12-mesh",
+    "cab-4x12-orange",
+    "cab-8x10",
     "candela",
     "capstan",
     "cascade",
@@ -182,8 +192,10 @@ mod tests {
 
     #[test]
     fn all_gear_has_a_picture_of_its_shape() {
-        let nam = effects::find("nam").unwrap();
-        let captured = Look::all().map(|look| (look.id(), gear::captured_face(nam, look)));
+        let captured = Look::all().map(|look| {
+            let effect = effects::find(look.effect_id()).unwrap();
+            (look.id(), gear::captured_face(effect, look))
+        });
         let plain = effects::all().map(|effect| (effect.id, gear::face(effect)));
         for (id, face) in plain.chain(captured) {
             let image = decode(file(id).expect(id)).expect(id);

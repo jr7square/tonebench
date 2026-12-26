@@ -20,7 +20,7 @@ use super::{
     library::models::{Gear, Purpose},
     offscreen::Harness,
 };
-use crate::gear::{self, Look};
+use crate::gear::{self, Cab, Look};
 
 const SCALE: f32 = 1.6;
 
@@ -392,6 +392,37 @@ fn files_dropped_from_the_desktop_become_gear_in_one_step() {
     command(&mut harness, Key::Z);
     command(&mut harness, Key::Z);
     assert_eq!(chain(&harness), ["gain"]);
+}
+
+#[test]
+fn an_impulse_response_makes_the_cabinet_look_like_the_real_one() {
+    let mut harness = harness(&["cab"]);
+    let cab = id(&harness, 0);
+    let size = |h: &Harness| h.shell.stage.block_size(cab).unwrap();
+    let plain = size(&harness);
+    let effect = harness.shell.session.chain()[0].effect;
+    let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/starter/files");
+    let ctx = harness.ctx.clone();
+    for (file, look) in [
+        ("1x12 Open Back.wav", Cab::Open),
+        ("2x12 Open Back.wav", Cab::Silver),
+        ("4x12 Closed Back.wav", Cab::British),
+        ("8x10 Bass.wav", Cab::Tower),
+    ] {
+        // Without a look, as when a preset is opened.
+        let gear = Gear {
+            file: Some(files.join(file)),
+            ..Gear::from(effect)
+        };
+        harness.shell.swap(&ctx, cab, &gear);
+        harness.settle().unwrap();
+        let expected = gear::captured_face(effect, Look::Cab(look)).size;
+        assert_eq!(size(&harness), expected, "{file}");
+        assert_ne!(expected, plain);
+    }
+    command(&mut harness, Key::Z);
+    let before = gear::captured_face(effect, Look::Cab(Cab::British)).size;
+    assert_eq!(size(&harness), before);
 }
 
 #[test]

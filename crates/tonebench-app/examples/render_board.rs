@@ -850,8 +850,10 @@ fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
     let effects = tonebench_dsp::effects().chain(&tonebench_captures::EFFECTS);
     let effects = effects.chain([&SPLIT]);
     let gear = effects.map(|effect| (effect.id, effect, face(effect)));
-    let nam = &tonebench_captures::EFFECTS[0];
-    let captured = gear::Look::all().map(|look| (look.id(), nam, captured_face(nam, look)));
+    let captured = gear::Look::all().map(|look| {
+        let effect = plays(look);
+        (look.id(), effect, captured_face(effect, look))
+    });
     for (id, effect, face) in gear.chain(captured) {
         let [width, height] = (face.size * PIXELS_PER_MM)
             .round()
@@ -888,6 +890,14 @@ fn pictures(gpu: &Gpu, renderer: &mut Renderer, folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The effect that plays captures of such gear.
+fn plays(look: gear::Look) -> &'static Descriptor {
+    let mut captures = tonebench_captures::EFFECTS.iter();
+    captures
+        .find(|effect| effect.id == look.effect_id())
+        .expect("built in")
+}
+
 /// A few effects side by side, as large as fits. A dash in front of a name
 /// switches it off.
 fn close_up(ids: &str, size: [u32; 2]) -> Result<Scene> {
@@ -900,7 +910,7 @@ fn close_up(ids: &str, size: [u32; 2]) -> Result<Scene> {
         let effect = find_effect(id).or_else(captures);
         let look = gear::Look::all().find(|look| look.id() == id);
         let face = match look {
-            Some(look) => captured_face(&tonebench_captures::EFFECTS[0], look),
+            Some(look) => captured_face(plays(look), look),
             None => face(effect.with_context(|| format!("no effect or scene {id}"))?),
         };
         let mut item = item(face, x + face.size.x / 2.0, 0.0, led);

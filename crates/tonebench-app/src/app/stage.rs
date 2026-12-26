@@ -175,7 +175,7 @@ impl Stage {
     /// go to [`Self::set_look`].
     pub fn unknown_captures(&mut self, chain: &[Block]) -> Vec<ChosenFile> {
         let mut unknown = Vec::new();
-        for block in chain.iter().filter(|block| block.effect.id == "nam") {
+        for block in chain {
             if let Some(file) = &block.file
                 && !self.looks.contains_key(file)
             {

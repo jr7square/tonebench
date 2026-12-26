@@ -21,6 +21,7 @@ See [the design and roadmap](docs/DESIGN.md).
 - Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
   captures and `.wav` impulse responses
 - Mono or stereo for every block
+- Cabinets look like the ones they were made of, with the right number of speakers
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
   and volume knobs
 - Splits: parallel pedals, two amps in stereo, up to three splits deep

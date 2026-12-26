@@ -1,5 +1,6 @@
 //! Choosing amps and cabs, and adding more of them.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use tonebench_engine::{Preset, PresetBlock, PresetFile};
@@ -127,11 +128,10 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     assert_eq!(names(&harness, "nam"), AMPS);
     assert_eq!(names(&harness, "cab"), CABS);
     assert!(models(&harness).iter().all(|model| model.included));
-    // Every one of the amps has a picture of its own.
+    // Every one of them has a picture of its own.
     let models = models(&harness);
-    let mut looks: Vec<_> = models.iter().filter_map(|model| model.look).collect();
-    looks.dedup();
-    assert_eq!(looks.len(), AMPS.len());
+    let looks: HashSet<_> = models.iter().filter_map(|model| model.look).collect();
+    assert_eq!(looks.len(), AMPS.len() + CABS.len());
 
     click(&mut harness, "Amps");
     for amp in AMPS {
