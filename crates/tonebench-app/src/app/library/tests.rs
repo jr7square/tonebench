@@ -1,3 +1,5 @@
+mod keeping;
+
 use std::{
     fs,
     io::Write as _,
@@ -6,7 +8,7 @@ use std::{
 
 use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, pos2, vec2};
 use tempfile::TempDir;
-use tonebench_engine::{Preset, PresetBlock, PresetFile};
+use tonebench_engine::{FileStatus, Preset, PresetBlock, PresetFile};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
 use super::{
@@ -18,7 +20,7 @@ use super::{
         session::Session,
         settings::Store,
     },
-    bundle,
+    NoticeAction, bundle,
     folder::{Draft, Folder, free_name, safe_name},
 };
 
@@ -707,7 +709,12 @@ fn lanes_notes_and_tempo_survive_the_library() {
         .expect("a valid preset");
     session.set_tempo(87.0);
     session.commit();
-    let made = session.preset("Rig");
+    // Their hashes are part of the preset once they are loaded.
+    frames(&mut harness, &|h| {
+        let mut chain = h.shell.session.chain().iter();
+        !chain.any(|block| h.shell.session.file_status(block.id) == Some(FileStatus::Loading))
+    });
+    let made = harness.shell.session.preset("Rig");
     assert_eq!(made.blocks[1].a[1].b[0].effect, "nam");
     assert_eq!(made.blocks[1].b[0].notes["time"], "1/8.");
 

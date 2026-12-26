@@ -44,6 +44,8 @@ pub struct Document {
     renaming: bool,
     /// What to do once saved.
     after_saving: Option<Leave>,
+    /// What to do once these edits are on disk, being unsaved.
+    leaving: Option<(Leave, Mark)>,
     /// The draft in the library that holds an older state of these edits.
     pub(super) draft: Option<u64>,
     /// Work the player agreed to lose, while choosing what to open instead.
@@ -125,6 +127,8 @@ pub enum Popup {
     Library(Panel),
     /// There is unsaved work.
     Unsaved(Leave),
+    /// The window would close, but unsaved work cannot be kept for this reason.
+    Unkept(Leave, String),
     /// A file would be replaced.
     Overwrite(Replacing),
     /// An amp or cabinet that these presets use would be removed.
@@ -140,6 +144,7 @@ impl Default for Document {
             save_again: false,
             renaming: false,
             after_saving: None,
+            leaving: None,
             draft: None,
             given_up: None,
             closing: false,
@@ -230,9 +235,11 @@ impl Shell {
         let (ticket, preset) = (save.ticket, save.preset.clone());
         match save.path.clone() {
             Some(path) => self.files.write(ticket, path, preset, overwrite),
-            None => self
-                .files
-                .with_library(move |folder| Done::Wrote(ticket, folder.add(&preset))),
+            None => self.files.with_library(move |folder| {
+                let mut preset = preset;
+                bundle::note_contents(&mut preset);
+                Done::Wrote(ticket, folder.add(&preset))
+            }),
         }
         self.document.saving = Some(save);
     }
@@ -304,15 +311,54 @@ impl Shell {
             }
             Leave::Quit | Leave::Restart => {
                 if let Some(draft) = self.unsaved() {
-                    self.set_aside(draft, self.document.draft);
+                    // Nobody could be told any more if that did not work.
+                    self.document.leaving = Some((leave, self.mark()));
+                    self.keep_last(draft, self.document.draft);
+                } else {
+                    self.stop_guarding();
+                    self.close(ctx, &leave);
                 }
-                self.stop_guarding();
-                self.document.closing = true;
-                self.restarting = matches!(leave, Leave::Restart);
-                ctx.send_viewport_cmd(ViewportCommand::Close);
             }
         }
         ctx.request_repaint();
+    }
+
+    /// Closes the window now that the edits are on disk, or asks what to do if
+    /// they are not.
+    pub(super) fn last_kept(&mut self, ctx: &egui::Context, id: u64, result: Result<(), String>) {
+        let Some((leave, mark)) = self.document.leaving.take() else {
+            return;
+        };
+        match result {
+            Ok(()) => {
+                self.document.draft = Some(id);
+                if mark == *self.session.snapshot() {
+                    self.stop_guarding();
+                    self.close(ctx, &leave);
+                } else {
+                    // Work went on in the meantime.
+                    self.leave(ctx, leave);
+                }
+            }
+            Err(error) => self.popup = Some(Popup::Unkept(leave, error)),
+        }
+    }
+
+    /// Closes the window although unsaved work cannot be kept.
+    pub(super) fn close_anyway(&mut self, ctx: &egui::Context, leave: &Leave) {
+        if let Some(draft) = self.unsaved() {
+            self.files.with_library(move |folder| {
+                folder.keep_live(&draft);
+                Done::Nothing
+            });
+        }
+        self.close(ctx, leave);
+    }
+
+    fn close(&mut self, ctx: &egui::Context, leave: &Leave) {
+        self.document.closing = true;
+        self.restarting = matches!(leave, Leave::Restart);
+        ctx.send_viewport_cmd(ViewportCommand::Close);
     }
 
     fn load(&mut self, ctx: &egui::Context, loaded: Loaded) {
@@ -396,9 +442,15 @@ impl Shell {
     /// Stops the window from closing while there is unsaved work.
     pub(super) fn guard_closing(&mut self, ctx: &egui::Context) {
         let asked = ctx.input(|i| i.viewport().close_requested());
-        if asked && !self.document.closing && self.session.is_modified() {
+        if !asked || self.document.closing {
+            return;
+        }
+        if self.session.is_modified() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.leave(ctx, Leave::Quit);
+        } else {
+            // The copy may be from before the last save.
+            self.stop_guarding();
         }
     }
 
@@ -455,6 +507,27 @@ impl Shell {
                 done => self.library_done(ctx, done),
             }
         }
+        if self.files.take_crash() {
+            self.abandon_work(ctx);
+        }
+    }
+
+    /// Stops waiting for answers after something crashed, so that everything can
+    /// be tried again.
+    fn abandon_work(&mut self, ctx: &egui::Context) {
+        let document = &mut self.document;
+        let again = std::mem::take(&mut document.save_again);
+        let unsaved = document.saving.take().is_some() || again;
+        document.renaming = false;
+        document.after_saving = None;
+        document.leaving = None;
+        self.abandon_library_work();
+        let text = if unsaved {
+            "Not saved, because something went wrong in Tonebench. Please try again."
+        } else {
+            "Something went wrong in Tonebench and was not finished"
+        };
+        self.notify(ctx, text.to_owned());
     }
 
     /// Shows the amps or cabinets that a block could be instead, if it is one.

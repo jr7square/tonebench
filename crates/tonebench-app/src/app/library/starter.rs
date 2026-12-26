@@ -22,6 +22,8 @@ pub const CREDITS: &str = include_str!("../../../assets/starter/CREDITS.txt");
 pub const CREDITS_NAME: &str = "CREDITS.txt";
 /// Notes that the library has been given its first presets.
 const MARK: &str = "starter-presets";
+/// Locked while they are being added.
+const LOCK: &str = "starter-presets.lock";
 
 /// A file that comes with the application.
 struct Included {
@@ -85,19 +87,34 @@ pub fn install(root: &Path) -> Result<(), String> {
     fs::create_dir_all(&captures).map_err(explain)?;
     let files = FILES.iter().map(|file| (file.name, file.bytes));
     for (name, bytes) in files.chain([(CREDITS_NAME, CREDITS.as_bytes())]) {
+        let path = captures.join(name);
         // Something the player put there comes first.
-        if !fs::exists(captures.join(name)).map_err(explain)? {
+        if !fs::exists(&path).map_err(explain)? {
+            write_new(&captures, name, bytes).map_err(explain)?;
+        } else if is_cut_short(&path, bytes) {
+            fs::remove_file(&path).map_err(explain)?;
             write_new(&captures, name, bytes).map_err(explain)?;
         }
     }
-    // Taken before the presets, so that two applications do not both add them.
-    match fs::File::create_new(root.join(MARK)) {
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
-        result => result.map_err(explain)?,
+    let mark = root.join(MARK);
+    if fs::exists(&mark).map_err(explain)? {
+        return Ok(());
+    }
+    // Two applications must not both add the presets.
+    let Ok(_lock) = folder::lock(&root.join(LOCK)) else {
+        return Ok(());
     };
+    if fs::exists(&mark).map_err(explain)? {
+        return Ok(());
+    }
     let mut taken = Vec::new();
     for text in PRESETS {
         let mut preset = Preset::from_toml(text).map_err(|error| error.to_string())?;
+        let file = format!("{}.toml", folder::safe_name(&preset.name));
+        if fs::exists(folder::presets_folder(root).join(file)).map_err(explain)? {
+            // Added by an earlier start that was interrupted.
+            continue;
+        }
         for file in &mut preset
             .blocks
             .iter_mut()
@@ -109,13 +126,22 @@ pub fn install(root: &Path) -> Result<(), String> {
         let added = folder::adopt(root, preset, &taken)?;
         taken.push(added.preset.name);
     }
-    Ok(())
+    // Last, so that an interrupted start is made up for by the next one.
+    fs::write(mark, "").map_err(explain)
+}
+
+/// Whether a file is only the beginning of what it should be.
+fn is_cut_short(path: &Path, bytes: &[u8]) -> bool {
+    let shorter =
+        fs::metadata(path).is_ok_and(|about| about.is_file() && about.len() < bytes.len() as u64);
+    shorter && fs::read(path).is_ok_and(|found| bytes.starts_with(&found))
 }
 
 /// Writes a file that appears once it is complete, unless there is one by then.
 fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(bytes)?;
+    file.as_file().sync_all()?;
     match file.persist_noclobber(folder.join(name)) {
         Err(error) if error.error.kind() != io::ErrorKind::AlreadyExists => Err(error.error),
         _ => Ok(()),

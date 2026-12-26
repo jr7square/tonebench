@@ -50,6 +50,31 @@ fn files_mut(blocks: &mut [PresetBlock]) -> Vec<&mut PresetFile> {
     found
 }
 
+/// Adds the hashes that are not known yet, because the preset is saved before
+/// its files have been loaded. Without them, nobody could tell later that a file
+/// was changed.
+pub fn note_contents(preset: &mut Preset) {
+    for file in files_mut(&mut preset.blocks) {
+        if file.sha256.is_none() {
+            // It is reported as missing when it is to be played.
+            file.sha256 = hash_of(&file.path).ok();
+        }
+    }
+}
+
+/// SHA-256 of a capture or impulse response in hexadecimal.
+pub(super) fn hash_of(path: &Path) -> io::Result<String> {
+    // Opening a pipe would wait for ever.
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("not a file"));
+    }
+    let mut total = 0;
+    copy(
+        Limited::new(fs::File::open(path)?, &mut total),
+        &mut io::sink(),
+    )
+}
+
 /// Writes a preset for use elsewhere: packed with its files, or alone if `path`
 /// says so. Returns the names of files that are missing.
 pub fn export(path: &Path, preset: &Preset, replace: bool) -> Result<Vec<String>, SaveError> {

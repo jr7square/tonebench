@@ -1,6 +1,6 @@
 //! Keyboard commands.
 
-use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
+use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use tonebench_engine::Side;
 
 /// Something the player can do from the keyboard.
@@ -80,71 +80,86 @@ pub enum Command {
 const COARSE: f32 = 0.05;
 const FINE: f32 = 0.005;
 
+const NONE: Modifiers = Modifiers::NONE;
+const ALT: Modifiers = Modifiers::ALT;
+const SHIFT: Modifiers = Modifiers::SHIFT;
+const MAIN: Modifiers = Modifiers::COMMAND;
+const MAIN_SHIFT: Modifiers = Modifiers {
+    shift: true,
+    ..Modifiers::COMMAND
+};
+
+/// Every key and what it does. The help and the tooltips are made from this. If
+/// several do the same, they show the first.
+const KEYS: &[(Modifiers, Key, Command)] = &[
+    (MAIN, Key::N, Command::New),
+    (NONE, Key::P, Command::Presets),
+    (MAIN, Key::O, Command::Presets),
+    (NONE, Key::PageUp, Command::StepPreset(-1)),
+    (NONE, Key::PageDown, Command::StepPreset(1)),
+    (MAIN, Key::S, Command::Save),
+    (MAIN_SHIFT, Key::S, Command::SaveAs),
+    (MAIN, Key::Z, Command::Undo),
+    (MAIN_SHIFT, Key::Z, Command::Redo),
+    (MAIN, Key::Y, Command::Redo),
+    (NONE, Key::G, Command::Gear),
+    // On many keyboards, plus needs Shift.
+    (MAIN, Key::Plus, Command::Zoom(1)),
+    (MAIN_SHIFT, Key::Plus, Command::Zoom(1)),
+    (MAIN, Key::Equals, Command::Zoom(1)),
+    (MAIN_SHIFT, Key::Equals, Command::Zoom(1)),
+    (MAIN, Key::Minus, Command::Zoom(-1)),
+    (MAIN, Key::Num0, Command::Fit),
+    (NONE, Key::A, Command::Audio),
+    (NONE, Key::T, Command::Tuner),
+    // So does the question mark.
+    (NONE, Key::Questionmark, Command::Help),
+    (SHIFT, Key::Questionmark, Command::Help),
+    (NONE, Key::F1, Command::Help),
+    (SHIFT, Key::F1, Command::Help),
+    (NONE, Key::ArrowLeft, Command::Previous),
+    (NONE, Key::ArrowRight, Command::Next),
+    (NONE, Key::ArrowUp, Command::Turn(COARSE)),
+    (NONE, Key::ArrowDown, Command::Turn(-COARSE)),
+    (SHIFT, Key::ArrowUp, Command::Turn(FINE)),
+    (SHIFT, Key::ArrowDown, Command::Turn(-FINE)),
+    (NONE, Key::Home, Command::TurnTo(0.0)),
+    (NONE, Key::End, Command::TurnTo(1.0)),
+    (NONE, Key::R, Command::Reset),
+    (NONE, Key::Enter, Command::Type),
+    (MAIN, Key::ArrowLeft, Command::Shift(-1)),
+    (MAIN, Key::ArrowRight, Command::Shift(1)),
+    (NONE, Key::Space, Command::Bypass),
+    (NONE, Key::M, Command::Stereo),
+    (NONE, Key::S, Command::Swap),
+    (NONE, Key::F, Command::File),
+    (NONE, Key::Delete, Command::Remove),
+    (NONE, Key::Backspace, Command::Remove),
+    (NONE, Key::Escape, Command::Deselect),
+    (ALT, Key::ArrowUp, Command::Across(Side::A)),
+    (ALT, Key::ArrowDown, Command::Across(Side::B)),
+    (MAIN, Key::ArrowUp, Command::ShiftAcross(Side::A)),
+    (MAIN, Key::ArrowDown, Command::ShiftAcross(Side::B)),
+    (NONE, Key::D, Command::Duplicate),
+    (NONE, Key::L, Command::Parallel),
+    (NONE, Key::Y, Command::Split),
+    (NONE, Key::W, Command::Spread),
+    (NONE, Key::N, Command::Follow),
+    (NONE, Key::B, Command::Tap),
+];
+
 /// Finds the command for a key press.
 #[must_use]
 pub fn command(key: Key, modifiers: Modifiers) -> Option<Command> {
-    let Modifiers { shift, alt, .. } = modifiers;
-    if modifiers.command {
-        return match (key, shift, alt) {
-            (Key::N, false, false) => Some(Command::New),
-            (Key::O, false, false) => Some(Command::Presets),
-            (Key::S, false, false) => Some(Command::Save),
-            (Key::S, true, false) => Some(Command::SaveAs),
-            (Key::Z, false, false) => Some(Command::Undo),
-            (Key::Z, true, false) | (Key::Y, false, false) => Some(Command::Redo),
-            (Key::ArrowLeft, false, false) => Some(Command::Shift(-1)),
-            (Key::ArrowRight, false, false) => Some(Command::Shift(1)),
-            (Key::ArrowUp, false, false) => Some(Command::ShiftAcross(Side::A)),
-            (Key::ArrowDown, false, false) => Some(Command::ShiftAcross(Side::B)),
-            // On many keyboards, plus needs Shift.
-            (Key::Plus | Key::Equals, _, false) => Some(Command::Zoom(1)),
-            (Key::Minus, false, false) => Some(Command::Zoom(-1)),
-            (Key::Num0, false, false) => Some(Command::Fit),
-            _ => None,
-        };
-    }
-    if alt && !shift && !modifiers.ctrl {
-        return match key {
-            Key::ArrowUp => Some(Command::Across(Side::A)),
-            Key::ArrowDown => Some(Command::Across(Side::B)),
-            _ => None,
-        };
-    }
-    if alt || modifiers.ctrl {
+    // Where it is not the main modifier, Ctrl means something else.
+    if modifiers.ctrl && !modifiers.command {
         return None;
     }
-    let step = if shift { FINE } else { COARSE };
-    match key {
-        Key::Questionmark | Key::F1 => Some(Command::Help),
-        Key::ArrowUp => Some(Command::Turn(step)),
-        Key::ArrowDown => Some(Command::Turn(-step)),
-        _ if shift => None,
-        Key::ArrowLeft => Some(Command::Previous),
-        Key::ArrowRight => Some(Command::Next),
-        Key::Home => Some(Command::TurnTo(0.0)),
-        Key::End => Some(Command::TurnTo(1.0)),
-        Key::R => Some(Command::Reset),
-        Key::Enter => Some(Command::Type),
-        Key::G => Some(Command::Gear),
-        Key::A => Some(Command::Audio),
-        Key::P => Some(Command::Presets),
-        Key::PageUp => Some(Command::StepPreset(-1)),
-        Key::PageDown => Some(Command::StepPreset(1)),
-        Key::T => Some(Command::Tuner),
-        Key::Space => Some(Command::Bypass),
-        Key::S => Some(Command::Swap),
-        Key::M => Some(Command::Stereo),
-        Key::F => Some(Command::File),
-        Key::D => Some(Command::Duplicate),
-        Key::L => Some(Command::Parallel),
-        Key::Y => Some(Command::Split),
-        Key::W => Some(Command::Spread),
-        Key::N => Some(Command::Follow),
-        Key::B => Some(Command::Tap),
-        Key::Delete | Key::Backspace => Some(Command::Remove),
-        Key::Escape => Some(Command::Deselect),
-        _ => None,
-    }
+    let held = |m: Modifiers| (m.command, m.shift, m.alt);
+    let is_it = |(wanted, other, _): &&(Modifiers, Key, Command)| {
+        *other == key && held(*wanted) == held(modifiers)
+    };
+    KEYS.iter().find(is_it).map(|(_, _, command)| *command)
 }
 
 impl Command {
@@ -192,81 +207,139 @@ impl Command {
     }
 }
 
+/// Something to press, as shown in the help.
+#[derive(Clone, Copy, Debug)]
+pub enum Press {
+    /// Whatever carries out this command.
+    Of(Command),
+    /// Something that is not in the table of keys. `CMD` is the main modifier.
+    Text(&'static str),
+}
+
+use Press::{Of, Text};
+
+impl Press {
+    /// The key caps to show.
+    #[must_use]
+    pub fn caps(self) -> Vec<&'static str> {
+        match self {
+            Of(command) => caps(command),
+            Text(text) => text
+                .split('+')
+                .map(|cap| if cap == "CMD" { command_name() } else { cap })
+                .collect(),
+        }
+    }
+}
+
 /// Key combinations and what they do.
-pub type Shortcut = (&'static [&'static str], &'static str);
+pub type Shortcut = (&'static [Press], &'static str);
 
 /// Everything in the shortcut overlay: a heading, then keys and what they do.
 pub const HELP: [(&str, &[Shortcut]); 7] = [
     (
         "Select",
         &[
-            (&["\u{2190}", "\u{2192}"], "Previous or next pedal"),
-            (&["Tab", "Shift+Tab"], "Next or previous control"),
-            (&["Alt+\u{2191}", "Alt+\u{2193}"], "Upper or lower lane"),
-            (&["Esc"], "Let go, or deselect"),
+            (
+                &[Of(Command::Previous), Of(Command::Next)],
+                "Previous or next pedal",
+            ),
+            (
+                &[Text("Tab"), Text("Shift+Tab")],
+                "Next or previous control",
+            ),
+            (
+                &[Of(Command::Across(Side::A)), Of(Command::Across(Side::B))],
+                "Upper or lower lane",
+            ),
+            (&[Of(Command::Deselect)], "Let go, or deselect"),
         ],
     ),
     (
         "Adjust",
         &[
-            (&["\u{2191}", "\u{2193}"], "Turn up or down"),
-            (&["Shift+\u{2191}", "Shift+\u{2193}"], "Turn finely"),
-            (&["0\u{2013}9", "Enter"], "Type a value"),
-            (&["Home", "End"], "Minimum or maximum"),
-            (&["R"], "Reset to default"),
+            (
+                &[Of(Command::Turn(COARSE)), Of(Command::Turn(-COARSE))],
+                "Turn up or down",
+            ),
+            (
+                &[Of(Command::Turn(FINE)), Of(Command::Turn(-FINE))],
+                "Turn finely",
+            ),
+            (&[Text("0\u{2013}9"), Of(Command::Type)], "Type a value"),
+            (
+                &[Of(Command::TurnTo(0.0)), Of(Command::TurnTo(1.0))],
+                "Minimum or maximum",
+            ),
+            (&[Of(Command::Reset)], "Reset to default"),
         ],
     ),
     (
         "Pedals",
         &[
-            (&["Space"], "Bypass"),
-            (&["M"], "Mono or stereo"),
-            (&["CMD+\u{2190}", "CMD+\u{2192}"], "Move along the chain"),
-            (&["G"], "Add gear"),
-            (&["S"], "Swap"),
-            (&["D"], "Duplicate"),
-            (&["F"], "Choose an amp or cab model"),
-            (&["Del"], "Remove"),
+            (&[Of(Command::Bypass)], "Bypass"),
+            (&[Of(Command::Stereo)], "Mono or stereo"),
+            (
+                &[Of(Command::Shift(-1)), Of(Command::Shift(1))],
+                "Move along the chain",
+            ),
+            (&[Of(Command::Gear)], "Add gear"),
+            (&[Of(Command::Swap)], "Swap"),
+            (&[Of(Command::Duplicate)], "Duplicate"),
+            (&[Of(Command::File)], "Choose an amp or cab model"),
+            (&[Of(Command::Remove)], "Remove"),
         ],
     ),
     (
         "Splits",
         &[
-            (&["L"], "Add in parallel"),
-            (&["Y"], "Split the path after it"),
-            (&["CMD+\u{2191}", "CMD+\u{2193}"], "Move to the other lane"),
-            (&["S"], "Swap the lanes of a split"),
-            (&["W"], "Pan them left and right"),
-            (&["Del"], "Remove split, keep pedals"),
+            (&[Of(Command::Parallel)], "Add in parallel"),
+            (&[Of(Command::Split)], "Split the path after it"),
+            (
+                &[
+                    Of(Command::ShiftAcross(Side::A)),
+                    Of(Command::ShiftAcross(Side::B)),
+                ],
+                "Move to the other lane",
+            ),
+            (&[Of(Command::Swap)], "Swap the lanes of a split"),
+            (&[Of(Command::Spread)], "Pan them left and right"),
+            (&[Of(Command::Remove)], "Remove split, keep pedals"),
         ],
     ),
     (
         "Preset",
         &[
-            (&["CMD+Z"], "Undo"),
-            (&["CMD+Shift+Z"], "Redo"),
-            (&["CMD+S"], "Save"),
-            (&["CMD+Shift+S"], "Save as"),
-            (&["CMD+N"], "New"),
-            (&["P"], "All presets"),
-            (&["PgUp", "PgDn"], "Previous or next preset"),
-            (&["A"], "Audio settings"),
-            (&["T"], "Tuner"),
+            (&[Of(Command::Undo)], "Undo"),
+            (&[Of(Command::Redo)], "Redo"),
+            (&[Of(Command::Save)], "Save"),
+            (&[Of(Command::SaveAs)], "Save as"),
+            (&[Of(Command::New)], "New"),
+            (&[Of(Command::Presets)], "All presets"),
+            (
+                &[Of(Command::StepPreset(-1)), Of(Command::StepPreset(1))],
+                "Previous or next preset",
+            ),
+            (&[Of(Command::Audio)], "Audio settings"),
+            (&[Of(Command::Tuner)], "Tuner"),
         ],
     ),
     (
         "Tempo",
         &[
-            (&["B"], "Tap the tempo"),
-            (&["N"], "Control follows the tempo"),
+            (&[Of(Command::Tap)], "Tap the tempo"),
+            (&[Of(Command::Follow)], "Control follows the tempo"),
         ],
     ),
     (
         "Board",
         &[
-            (&["CMD+PLUS", "CMD+\u{2212}"], "Zoom in or out"),
-            (&["CMD+Wheel"], "Zoom to the pointer"),
-            (&["CMD+0"], "Fit the whole chain"),
+            (
+                &[Of(Command::Zoom(1)), Of(Command::Zoom(-1))],
+                "Zoom in or out",
+            ),
+            (&[Text("CMD+Wheel")], "Zoom to the pointer"),
+            (&[Of(Command::Fit)], "Fit the whole chain"),
         ],
     ),
 ];
@@ -281,12 +354,47 @@ pub fn command_name() -> &'static str {
     }
 }
 
-/// Text for a shortcut in a tooltip.
+/// The keys to press together for a command.
+fn caps(command: Command) -> Vec<&'static str> {
+    let found = KEYS.iter().find(|(_, _, other)| *other == command);
+    found.map_or_else(Vec::new, |(modifiers, key, _)| key_caps(*modifiers, *key))
+}
+
+fn key_caps(modifiers: Modifiers, key: Key) -> Vec<&'static str> {
+    let modifiers = [
+        (modifiers.command, command_name()),
+        (modifiers.alt, "Alt"),
+        (modifiers.shift, "Shift"),
+    ];
+    let held = modifiers.into_iter().filter(|(held, _)| *held);
+    let key = match key {
+        Key::ArrowLeft => "\u{2190}",
+        Key::ArrowRight => "\u{2192}",
+        Key::ArrowUp => "\u{2191}",
+        Key::ArrowDown => "\u{2193}",
+        Key::Escape => "Esc",
+        Key::Delete => "Del",
+        Key::PageUp => "PgUp",
+        Key::PageDown => "PgDn",
+        key => key.symbol_or_name(),
+    };
+    held.map(|(_, name)| name).chain([key]).collect()
+}
+
+/// Text for the keys of a command in a tooltip.
 #[must_use]
-pub fn shortcut(modifiers: Modifiers, key: Key) -> String {
-    KeyboardShortcut::new(modifiers, key)
-        .format(&ModifierNames::NAMES, cfg!(target_os = "macos"))
-        .replace("Cmd+", "\u{2318}")
+pub fn label(command: Command) -> String {
+    together(&caps(command))
+}
+
+/// Text for a key that only works in one place, and so is not a [`Command`].
+#[must_use]
+pub fn shortcut(keys: KeyboardShortcut) -> String {
+    together(&key_caps(keys.modifiers, keys.logical_key))
+}
+
+fn together(caps: &[&str]) -> String {
+    caps.join("+").replace("\u{2318}+", "\u{2318}")
 }
 
 #[cfg(test)]
@@ -300,7 +408,40 @@ mod tests {
         let save_as = command(Key::S, Modifiers::COMMAND | Modifiers::SHIFT);
         assert_eq!(save_as, Some(Command::SaveAs));
         assert_eq!(command(Key::S, Modifiers::ALT), None);
+        // As on macOS, where this is not the main modifier.
+        assert_eq!(command(Key::S, Modifiers::CTRL), None);
         assert_eq!(command(Key::Delete, Modifiers::SHIFT), None);
+    }
+
+    #[test]
+    fn the_help_has_every_command_and_a_key_for_all_it_has() {
+        let presses =
+            || (HELP.iter()).flat_map(|(_, rows)| rows.iter().flat_map(|(keys, _)| *keys));
+        for press in presses() {
+            assert!(!press.caps().is_empty(), "{press:?}");
+        }
+        let listed: Vec<_> = presses()
+            .filter_map(|press| match press {
+                Of(command) => Some(*command),
+                Text(_) => None,
+            })
+            .collect();
+        for (_, key, command) in KEYS {
+            // Whoever sees the help has found out about this one.
+            let known = *command == Command::Help || listed.contains(command);
+            assert!(known, "{key:?}: {command:?}");
+        }
+    }
+
+    #[test]
+    fn no_key_has_two_meanings() {
+        for (index, (modifiers, key, _)) in KEYS.iter().enumerate() {
+            let same = |(other, others_key, _): &&(Modifiers, Key, Command)| {
+                other == modifiers && others_key == key
+            };
+            let first = KEYS.iter().position(|entry| same(&entry));
+            assert_eq!(first, Some(index), "{modifiers:?} {key:?}");
+        }
     }
 
     #[test]

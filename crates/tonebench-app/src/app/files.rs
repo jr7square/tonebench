@@ -3,6 +3,7 @@
 use std::{
     fs, io,
     io::Write as _,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -341,6 +342,12 @@ pub enum Done {
     PutBack(io::Result<PathBuf>),
     /// Unsaved edits are only in memory.
     NotKept(String),
+    /// The edits that closing would lose are on disk under this number, or not.
+    LastKept(u64, Result<(), String>),
+    /// The presets that come with the application could not be added.
+    NoStarter(String),
+    /// Something was not finished because of a bug, or cannot be told.
+    Crashed,
     /// What the gear of a capture looks like, if that could be told.
     Recognised(ChosenFile, Option<Look>),
     /// The copy for after a crash is up to date, or could not be written.
@@ -360,6 +367,12 @@ type Job<T> = Box<dyn FnOnce(&mut Option<T>) -> Done + Send>;
 struct Worker<T> {
     jobs: Option<mpsc::Sender<Job<T>>>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// Runs work whose bugs must not take the thread along, on which everything
+/// after it depends. Returns nothing if it panics.
+pub fn attempt<T>(work: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
 impl<T: 'static> Worker<T> {
@@ -392,6 +405,8 @@ pub struct Files {
     helpers: Vec<JoinHandle<()>>,
     waiting: usize,
     asking: bool,
+    /// Whether something has crashed that someone may still wait for.
+    crashed: bool,
     library: Option<PathBuf>,
 }
 
@@ -418,6 +433,7 @@ impl Files {
             // The first looks at the library.
             waiting: 2,
             asking: false,
+            crashed: false,
             library,
         }
     }
@@ -440,9 +456,18 @@ impl Files {
         self.library.as_deref()
     }
 
+    /// Whether something crashed and all the rest is finished. Then nobody will
+    /// get an answer who is still waiting for one. Says so once.
+    pub fn take_crash(&mut self) -> bool {
+        self.waiting == 0 && std::mem::take(&mut self.crashed)
+    }
+
     /// Takes the result of a finished operation.
     pub fn poll(&mut self) -> Option<Done> {
-        match self.receiver.try_recv().ok()? {
+        let message = self.receiver.try_recv().ok()?;
+        let (Message::News(done) | Message::Finished(done)) = &message;
+        self.crashed |= matches!(done, Done::Crashed);
+        match message {
             Message::News(done) => Some(done),
             Message::Finished(done) => {
                 match done {
@@ -470,6 +495,8 @@ impl Files {
     /// Writes a preset to a file.
     pub fn write(&mut self, ticket: u64, path: PathBuf, preset: Preset, overwrite: Overwrite) {
         self.send(Box::new(move |folder| {
+            let mut preset = preset;
+            bundle::note_contents(&mut preset);
             let kept = match (folder, &overwrite) {
                 (Some(folder), Overwrite::Always) => folder.keep_replaced(&path),
                 _ => Ok(()),
@@ -503,6 +530,7 @@ impl Files {
     pub fn alongside(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
         self.waiting += 1;
         self.helpers.retain(|helper| !helper.is_finished());
+        let work = move || attempt(work).unwrap_or(Done::Crashed);
         self.helpers.push(run(&self.sender, ctx, work));
     }
 
@@ -643,16 +671,18 @@ fn work_on_presets(
     folder: Option<PathBuf>,
     tell: &impl Fn(Message),
 ) {
-    let mut folder = folder.map(Folder::open);
     let look = |folder: &mut Folder| folder.look().map(Done::Listed);
-    let recovered = folder.as_mut().and_then(Folder::recover);
-    if let Some(news) = folder.as_mut().and_then(look) {
-        tell(Message::News(news));
-    }
-    tell(Message::Finished(
-        recovered.map_or(Done::Nothing, Done::Recovered),
-    ));
-    work(queue, folder, look, tell);
+    let recover = |folder: &mut Option<Folder>| {
+        let recovered = folder.as_mut().and_then(Folder::recover);
+        recovered.map_or(Done::Nothing, Done::Recovered)
+    };
+    work(
+        Box::new(recover),
+        queue,
+        folder.map(Folder::open),
+        look,
+        tell,
+    );
 }
 
 fn work_on_models(
@@ -660,40 +690,43 @@ fn work_on_models(
     folder: Option<PathBuf>,
     tell: &impl Fn(Message),
 ) {
-    let mut shelf = folder.map(Shelf::open);
     let look = |shelf: &mut Shelf| shelf.look().map(Done::Models);
-    if let Some(news) = shelf.as_mut().and_then(look) {
-        tell(Message::News(news));
-    }
-    tell(Message::Finished(Done::Nothing));
-    work(queue, shelf, look, tell);
+    let first = Box::new(|_: &mut Option<Shelf>| Done::Nothing);
+    work(first, queue, folder.map(Shelf::open), look, tell);
 }
 
-/// Works through the queue, and looks for changes in the folder after each job
-/// and now and then in between.
+/// Does the first job and then those in the queue, and looks for changes in the
+/// folder after each job and now and then in between.
 fn work<T>(
+    first: Job<T>,
     queue: &mpsc::Receiver<Job<T>>,
     mut folder: Option<T>,
     look: impl Fn(&mut T) -> Option<Done>,
     tell: &impl Fn(Message),
 ) {
+    let mut job = Ok(first);
+    let mut blind = false;
     loop {
-        let job = if folder.is_some() {
-            queue.recv_timeout(LOOK)
-        } else {
-            queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
         let done = match job {
-            Ok(job) => Some(job(&mut folder)),
+            Ok(job) => Some(attempt(|| job(&mut folder)).unwrap_or(Done::Crashed)),
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        if let Some(news) = folder.as_mut().and_then(&look) {
-            tell(Message::News(news));
+        match attempt(|| folder.as_mut().and_then(&look)) {
+            Some(Some(news)) => tell(Message::News(news)),
+            Some(None) => {}
+            // It will probably happen every time, which need not be said.
+            None if std::mem::replace(&mut blind, true) => {}
+            None => tell(Message::News(Done::Crashed)),
         }
         if let Some(done) = done {
             tell(Message::Finished(done));
         }
+        job = if folder.is_some() {
+            queue.recv_timeout(LOOK)
+        } else {
+            queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
     }
 }
 

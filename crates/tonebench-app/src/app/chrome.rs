@@ -1,14 +1,14 @@
 //! The top bar.
 
 use eframe::egui::{
-    self, Align, Color32, Frame, Id, Key, Layout, Margin, Modifiers, Panel, Rect, Role, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
+    self, Align, Color32, Frame, Id, Layout, Margin, Panel, Rect, Role, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use super::{
     Shell,
     audio::State,
-    keys::{Command, shortcut},
+    keys::{self, Command},
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
 
@@ -33,11 +33,10 @@ impl Shell {
             .exact_size(BAR_HEIGHT)
             .frame(frame)
             .show_separator_line(false);
-        let command_shift = Modifiers::COMMAND | Modifiers::SHIFT;
         let response = bar.show(ui, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let mut button = |ui: &mut Ui, icon, label, keys: String, enabled, wanted| {
-                if icon_button(ui, icon, label, &keys, enabled).clicked() {
+            let mut button = |ui: &mut Ui, icon, label, enabled, wanted| {
+                if icon_button(ui, icon, label, &keys::label(wanted), enabled).clicked() {
                     command = Some(wanted);
                 }
             };
@@ -47,61 +46,39 @@ impl Shell {
             let room = bar.width() - LEVELS - if live { METERS } else { 0.0 };
             let (narrow, tight) = (room < NARROW, room < TIGHT);
             ui.horizontal_centered(|ui| {
-                let plain = |key| shortcut(Modifiers::NONE, key);
-                let main = |key| shortcut(Modifiers::COMMAND, key);
-                button(
-                    ui,
-                    Icon::Plus,
-                    "Add gear",
-                    plain(Key::G),
-                    true,
-                    Command::Gear,
-                );
+                button(ui, Icon::Plus, "Add gear", true, Command::Gear);
                 divider(ui);
                 if !tight {
-                    let keys = main(Key::N);
-                    button(ui, Icon::Page, "New preset", keys, true, Command::New);
+                    button(ui, Icon::Page, "New preset", true, Command::New);
                 }
                 if !narrow {
-                    let keys = plain(Key::P);
-                    button(ui, Icon::Folder, "Presets", keys, true, Command::Presets);
+                    button(ui, Icon::Folder, "Presets", true, Command::Presets);
                 }
                 if !tight {
-                    button(ui, Icon::Save, "Save", main(Key::S), true, Command::Save);
+                    button(ui, Icon::Save, "Save", true, Command::Save);
                 }
                 if !narrow {
-                    let keys = shortcut(command_shift, Key::S);
-                    button(ui, Icon::SaveAs, "Save as", keys, true, Command::SaveAs);
+                    button(ui, Icon::SaveAs, "Save as", true, Command::SaveAs);
                 }
                 if !tight {
                     divider(ui);
                     let (undo, redo) = (self.session.can_undo(), self.session.can_redo());
-                    button(ui, Icon::Undo, "Undo", main(Key::Z), undo, Command::Undo);
-                    let keys = shortcut(command_shift, Key::Z);
-                    button(ui, Icon::Redo, "Redo", keys, redo, Command::Redo);
+                    button(ui, Icon::Undo, "Undo", undo, Command::Undo);
+                    button(ui, Icon::Redo, "Redo", redo, Command::Redo);
                     divider(ui);
                 }
-                self.tempo_controls(ui, &plain(Key::B));
+                self.tempo_controls(ui);
                 let left = ui.cursor().left();
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let keys = plain(Key::Questionmark);
                     button(
                         ui,
                         Icon::Keyboard,
                         "Keyboard shortcuts",
-                        keys,
                         true,
                         Command::Help,
                     );
-                    button(
-                        ui,
-                        Icon::Tuner,
-                        "Tuner",
-                        plain(Key::T),
-                        true,
-                        Command::Tuner,
-                    );
+                    button(ui, Icon::Tuner, "Tuner", true, Command::Tuner);
                     ui.add_space(6.0);
                     self.audio_status(ui);
                     let free = Rect::from_min_max(
@@ -171,26 +148,21 @@ impl Shell {
             Vec2::splat(18.0),
         );
         paint_icon(painter, arrow, Icon::Down, style::MUTED);
-        let keys = shortcut(Modifiers::NONE, Key::P);
+        let keys = keys::label(Command::Presets);
         let response = response.on_hover_ui(|ui| style::hint(ui, "Presets", &keys));
         let mut command = response.clicked().then_some(Command::Presets);
         if !steps {
             return command;
         }
-        for (icon, label, key, step, x) in [
-            (
-                Icon::Left,
-                "Previous preset",
-                "PgUp",
-                -1,
-                rect.left() - STEP,
-            ),
-            (Icon::Right, "Next preset", "PgDn", 1, rect.right()),
+        for (icon, label, step, x) in [
+            (Icon::Left, "Previous preset", -1, rect.left() - STEP),
+            (Icon::Right, "Next preset", 1, rect.right()),
         ] {
             let place = Rect::from_min_size(pos2(x, rect.top()), Vec2::splat(STEP));
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(place));
-            if icon_button(&mut ui, icon, label, key, true).clicked() {
-                command = Some(Command::StepPreset(step));
+            let wanted = Command::StepPreset(step);
+            if icon_button(&mut ui, icon, label, &keys::label(wanted), true).clicked() {
+                command = Some(wanted);
             }
         }
         command

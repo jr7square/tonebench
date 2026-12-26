@@ -258,10 +258,10 @@ impl Folder {
     /// Keeps unsaved edits, in place of older ones if they continue those.
     pub fn keep(&self, id: u64, draft: &Draft, replaces: Option<u64>) -> Result<(), String> {
         write_draft(&self.draft_path(id), draft)?;
-        if let Some(old) = replaces {
-            self.forget(old).map_err(|error| error.to_string())?;
-        }
         // Dropping old ones can wait if it does not work now.
+        if let Some(old) = replaces {
+            let _ = self.forget(old);
+        }
         let mut ids: Vec<_> = fs::read_dir(self.drafts_folder())
             .into_iter()
             .flatten()
@@ -293,6 +293,17 @@ impl Folder {
             (None, Some(slot)) => remove_if_there(&slot.live).map_err(|error| error.to_string()),
             (Some(draft), Some(slot)) => write_draft(&slot.live, draft),
             (Some(_), None) => Err("too many copies of Tonebench are running".to_owned()),
+        }
+    }
+
+    /// Keeps the copy of the chain that is there for after a crash, because the
+    /// player closes the application although the edits cannot be kept. That
+    /// takes no space, and an older copy is better than none.
+    pub fn keep_live(&mut self, draft: &Draft) {
+        // Newer if possible.
+        let _ = self.guard(Some(draft));
+        if let Some(slot) = &self.slot {
+            self.adopt_live(&slot.live);
         }
     }
 
@@ -566,9 +577,9 @@ fn draft_id(path: &Path) -> Option<u64> {
     path.file_stem()?.to_str()?.parse().ok()
 }
 
-/// Locks a file. The lock is absent on systems that have none; then only
-/// recovery with several applications at once is unreliable.
-fn lock(path: &Path) -> Result<Option<fs::File>, ()> {
+/// Locks a file, or fails if another application has. The lock is absent on
+/// systems that have none; then only several applications at once are a problem.
+pub(super) fn lock(path: &Path) -> Result<Option<fs::File>, ()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(|_| ())?;
     }

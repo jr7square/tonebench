@@ -1,10 +1,10 @@
 //! Buttons and keys that show the board larger or smaller.
 
-use eframe::egui::{self, Align2, Area, DragValue, Id, Key, Margin, Modifiers, Order, Rect, vec2};
+use eframe::egui::{self, Align2, Area, DragValue, Id, Margin, Order, Rect, vec2};
 
 use super::{
     Shell,
-    keys::{Command, shortcut},
+    keys::{self, Command},
     style::{self, Icon, icon_button},
     view::ZOOMS,
 };
@@ -66,11 +66,10 @@ impl Shell {
             frame.show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
-                    let main = |key| shortcut(Modifiers::COMMAND, key);
                     let percent = self.stage.view.percent();
                     let (low, high) = (*ZOOMS.start(), *ZOOMS.end());
                     let smaller = percent > low + THERE;
-                    let keys = main(Key::Minus);
+                    let keys = keys::label(Command::Zoom(-1));
                     if icon_button(ui, Icon::Minus, "Zoom out", &keys, smaller).clicked() {
                         command = Some(Command::Zoom(-1));
                     }
@@ -90,7 +89,7 @@ impl Shell {
                     }
                     field.on_hover_ui(|ui| style::hint(ui, "Zoom", "Drag, or click to type"));
                     let larger = percent < high - THERE;
-                    let keys = main(Key::Plus);
+                    let keys = keys::label(Command::Zoom(1));
                     if icon_button(ui, Icon::Plus, "Zoom in", &keys, larger).clicked() {
                         command = Some(Command::Zoom(1));
                     }
@@ -106,7 +105,7 @@ impl Shell {
                     } else {
                         "Show the whole chain"
                     };
-                    let keys = main(Key::Num0);
+                    let keys = keys::label(Command::Fit);
                     let fit = fit.on_hover_ui(|ui| style::hint(ui, hint, &keys));
                     if fit.clicked() {
                         command = Some(Command::Fit);

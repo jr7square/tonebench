@@ -286,6 +286,18 @@ impl Shell {
         self.show_notice(&ctx, board, now);
         self.set_cursor(&ctx);
         self.update_title(&ctx);
+        self.watch_settings(&ctx);
+    }
+
+    /// Tells the player if settings cannot be written.
+    fn watch_settings(&mut self, ctx: &egui::Context) {
+        if let Some(problem) = self.store.take_failure() {
+            let text = format!("Settings are not being saved. {}", sentence(&problem));
+            self.notify(ctx, text);
+        }
+        if self.store.is_saving() {
+            ctx.request_repaint_after_secs(LOADING_SECONDS);
+        }
     }
 
     /// Shows the drawer and shares the rest of the window between the board and

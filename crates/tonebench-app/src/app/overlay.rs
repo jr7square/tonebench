@@ -327,7 +327,11 @@ impl Shell {
         area.show(ctx, |ui| {
             let frame = style::pill().inner_margin(Margin::symmetric(12, 7));
             frame.show(ui, |ui| {
-                style::hint(ui, split_switch(block.bypassed), "Space");
+                style::hint(
+                    ui,
+                    split_switch(block.bypassed),
+                    &keys::label(Command::Bypass),
+                );
             });
         });
     }
@@ -377,26 +381,21 @@ impl Shell {
                 (Icon::Spread, "Pan lanes left and right")
             };
             &[
-                (Icon::Power, power, "Space", Command::Bypass),
-                (icon, label, "W", Command::Spread),
-                (Icon::SwapLanes, "Swap lanes", "S", Command::Swap),
-                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
-                (Icon::Copy, "Duplicate", "D", Command::Duplicate),
-                (
-                    Icon::Bin,
-                    "Remove split, keep pedals",
-                    "Del",
-                    Command::Remove,
-                ),
+                (Icon::Power, power, Command::Bypass),
+                (icon, label, Command::Spread),
+                (Icon::SwapLanes, "Swap lanes", Command::Swap),
+                (Icon::Parallel, "Add in parallel", Command::Parallel),
+                (Icon::Copy, "Duplicate", Command::Duplicate),
+                (Icon::Bin, "Remove split, keep pedals", Command::Remove),
             ]
         } else {
             &[
-                (Icon::Power, power, "Space", Command::Bypass),
-                (Icon::Swap, "Swap", "S", Command::Swap),
-                (Icon::Parallel, "Add in parallel", "L", Command::Parallel),
-                (Icon::Split, "Split here", "Y", Command::Split),
-                (Icon::Copy, "Duplicate", "D", Command::Duplicate),
-                (Icon::Bin, "Remove", "Del", Command::Remove),
+                (Icon::Power, power, Command::Bypass),
+                (Icon::Swap, "Swap", Command::Swap),
+                (Icon::Parallel, "Add in parallel", Command::Parallel),
+                (Icon::Split, "Split here", Command::Split),
+                (Icon::Copy, "Duplicate", Command::Duplicate),
+                (Icon::Bin, "Remove", Command::Remove),
             ]
         };
         let middle = rect.center().x;
@@ -438,9 +437,10 @@ impl Shell {
                     if !block.is_split() && stereo_switch(ui, block.stereo).clicked() {
                         command = Some(Command::Stereo);
                     }
-                    for (icon, label, keys, wanted) in tools {
+                    for (icon, label, wanted) in tools {
                         let refusal = refusal(*wanted);
-                        let button = icon_button(ui, *icon, label, keys, refusal.is_none());
+                        let button =
+                            icon_button(ui, *icon, label, &keys::label(*wanted), refusal.is_none());
                         if button.clicked() {
                             command = Some(*wanted);
                         }
@@ -669,7 +669,8 @@ impl Shell {
         let corner = self.dashboard.rect().right_top() + vec2(-40.0, 6.0);
         let close = Rect::from_min_size(corner, egui::Vec2::splat(34.0));
         let mut close = ui.new_child(egui::UiBuilder::new().max_rect(close));
-        if icon_button(&mut close, Icon::Close, "Close knobs", "Esc", true).clicked() {
+        let keys = keys::label(Command::Deselect);
+        if icon_button(&mut close, Icon::Close, "Close knobs", &keys, true).clicked() {
             self.deselect(&ctx);
         }
     }
@@ -713,6 +714,21 @@ impl Shell {
                     None => self.popup = Some(Popup::Unsaved(leave)),
                     Some(Answer::Yes) => self.save_and_leave(ctx, leave),
                     Some(Answer::No) => self.leave_anyway(ctx, leave),
+                    Some(Answer::Cancel) => self.stay(),
+                }
+            }
+            Some(Popup::Unkept(leave, reason)) => {
+                let reason = sentence(&reason);
+                let question = Question {
+                    title: format!("Your edits to {} cannot be kept", self.document.name),
+                    text: format!("{reason}. If you close now, you may lose the latest.").into(),
+                    yes: "Try again",
+                    no: Some("Close anyway"),
+                };
+                match question.ask(ctx) {
+                    None => self.popup = Some(Popup::Unkept(leave, reason)),
+                    Some(Answer::Yes) => self.leave_anyway(ctx, leave),
+                    Some(Answer::No) => self.close_anyway(ctx, &leave),
                     Some(Answer::Cancel) => self.stay(),
                 }
             }
@@ -895,7 +911,7 @@ fn stereo_switch(ui: &mut Ui, stereo: bool) -> egui::Response {
     } else {
         "Play in stereo"
     };
-    response.on_hover_ui(|ui| style::hint(ui, label, "M"))
+    response.on_hover_ui(|ui| style::hint(ui, label, &keys::label(Command::Stereo)))
 }
 
 /// What switching a split does. Like an A/B box, it then plays only one lane.
@@ -1068,12 +1084,7 @@ fn shortcuts(ui: &mut Ui, heading: &str, rows: &[Shortcut]) {
                 if index > 0 {
                     ui.add_space(3.0);
                 }
-                for cap in key.split('+') {
-                    let cap = match cap {
-                        "CMD" => keys::command_name(),
-                        "PLUS" => "+",
-                        _ => cap,
-                    };
+                for cap in key.caps() {
                     key_cap(ui, cap);
                 }
             }

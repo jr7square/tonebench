@@ -200,8 +200,7 @@ impl Shell {
     /// Keeps edits in the library, in place of an older state of the same.
     /// Returns what they can be brought back by.
     pub(super) fn set_aside(&mut self, draft: Draft, replaces: Option<u64>) -> u64 {
-        let id = folder::now().max(self.library.last_draft + 1);
-        self.library.last_draft = id;
+        let id = self.library.new_draft();
         let draft = Arc::new(draft);
         self.library.drafts.push(Arc::new(Kept {
             id,
@@ -218,6 +217,14 @@ impl Shell {
         id
     }
 
+    /// Keeps edits like [`Self::set_aside`], but they stay on the board until
+    /// [`Self::last_kept`] knows that they are on disk.
+    pub(super) fn keep_last(&mut self, draft: Draft, replaces: Option<u64>) {
+        let id = self.library.new_draft();
+        self.files
+            .with_library(move |folder| Done::LastKept(id, folder.keep(id, &draft, replaces)));
+    }
+
     /// Goes on with edits that were set aside.
     pub(super) fn bring_back(&mut self, ctx: &egui::Context, id: u64) {
         let drafts = self.library.drafts();
@@ -227,9 +234,12 @@ impl Shell {
         match &kept.draft {
             Ok(draft) => {
                 self.resume(ctx, id, draft);
-                // It is on disk already. Were it written again right away, a
-                // chain that crashes the application would do so at every start.
-                self.library.guarded = self.unsaved();
+                // It is on disk already, unless later edits to it have just taken
+                // its place there. Were it written again right away, a chain that
+                // crashes the application would do so at every start.
+                if !self.library.dropped.contains(&id) {
+                    self.library.guarded = self.unsaved();
+                }
             }
             Err(error) => {
                 let text = format!("Cannot bring back the edits. {}", sentence(error));
@@ -367,6 +377,11 @@ impl Shell {
                 let text = "Your edits can only be kept until Tonebench is closed";
                 self.notify(ctx, format!("{text}. {}", sentence(&error)));
             }
+            Done::LastKept(id, result) => self.last_kept(ctx, id, result),
+            Done::NoStarter(error) => {
+                let text = "The included presets could not be added";
+                self.notify(ctx, format!("{text}. {}", sentence(&error)));
+            }
             Done::Guarded(result) => {
                 self.library.guarding = false;
                 if let Err(error) = result
@@ -376,8 +391,25 @@ impl Shell {
                     self.notify(ctx, format!("{text}. {}", sentence(&error)));
                 }
             }
-            _ => {}
+            // These are not about the library, see `Shell::poll_files`. They are
+            // listed so that nothing new can be forgotten.
+            Done::Nothing
+            | Done::Cancelled
+            | Done::Crashed
+            | Done::SaveTo(_)
+            | Done::OpenFrom(_)
+            | Done::Chosen(..)
+            | Done::Read(..)
+            | Done::Wrote(..)
+            | Done::Renamed { .. }
+            | Done::Recognised(..) => {}
         }
+    }
+
+    /// Stops waiting for answers that will never come.
+    pub(super) fn abandon_library_work(&mut self) {
+        self.library.guarding = false;
+        self.library.adding = 0;
     }
 
     /// Copies a preset from elsewhere into the library.
@@ -482,6 +514,12 @@ impl Shell {
 }
 
 impl Library {
+    /// A number for edits that are about to be kept.
+    fn new_draft(&mut self) -> u64 {
+        self.last_draft = folder::now().max(self.last_draft + 1);
+        self.last_draft
+    }
+
     fn drop_draft(&mut self, id: u64) {
         self.drafts.retain(|kept| kept.id != id);
         self.dropped.insert(id);

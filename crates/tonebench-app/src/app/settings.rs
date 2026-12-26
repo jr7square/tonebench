@@ -1,14 +1,17 @@
 //! Choices that are kept between launches.
 
 use std::{
+    cell::Cell,
     fs, io,
     ops::RangeInclusive,
-    path::PathBuf,
-    sync::mpsc::{Sender, channel},
+    path::{Path, PathBuf},
+    sync::mpsc::{Receiver, Sender, channel},
     thread::JoinHandle,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
 
 use super::{files, tuning::TUNINGS};
 
@@ -22,6 +25,12 @@ pub const OUTPUT_GAINS: RangeInclusive<f32> = -60.0..=12.0;
 pub const REFERENCES: RangeInclusive<f32> = 430.0..=450.0;
 /// Output gain until the player raises it, quiet enough for any headphones.
 pub const FIRST_OUTPUT_GAIN: f32 = -30.0;
+
+/// Name of the set list in the file.
+const SET_LIST: &str = "set_list";
+/// How often to try to lock the file, and the time in between.
+const TRIES: u32 = 200;
+const RETRY: Duration = Duration::from_millis(10);
 
 /// Everything that is remembered.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,7 +135,13 @@ pub struct Store {
 
 /// Writes in the background, in order.
 struct Writer {
-    queue: Option<Sender<String>>,
+    queue: Option<Sender<Settings>>,
+    /// How many of the queued settings were dealt with, and what came of it.
+    results: Receiver<(usize, Result<(), String>)>,
+    /// How many have not been.
+    waiting: Cell<usize>,
+    /// Whether the last ones could not be written.
+    failing: bool,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -149,10 +164,10 @@ impl Store {
         };
         match read {
             Ok(settings) => Self {
+                writer: Some(Writer::start(path, settings.clone())),
                 settings,
                 problem: None,
                 folder,
-                writer: Some(Writer::start(path)),
             },
             Err(problem) => Self {
                 problem: Some(problem),
@@ -162,39 +177,138 @@ impl Store {
         }
     }
 
-    /// Writes the settings in the background.
+    /// Writes what has changed in the settings, in the background.
     pub fn save(&self) {
-        if let Some(queue) = self
-            .writer
-            .as_ref()
-            .and_then(|writer| writer.queue.as_ref())
-            && let Ok(text) = toml::to_string_pretty(&self.settings)
+        if let Some(writer) = &self.writer
+            && let Some(queue) = &writer.queue
+            && queue.send(self.settings.clone()).is_ok()
         {
-            // The writer only stops when this store is dropped.
-            let _ = queue.send(text);
+            writer.waiting.update(|waiting| waiting + 1);
         }
+    }
+
+    /// Whether settings are still being written.
+    #[must_use]
+    pub fn is_saving(&self) -> bool {
+        (self.writer.as_ref()).is_some_and(|writer| writer.waiting.get() > 0)
+    }
+
+    /// Why settings could not be written, if that has just begun.
+    pub fn take_failure(&mut self) -> Option<String> {
+        let writer = self.writer.as_mut()?;
+        let mut news = None;
+        while let Ok((count, result)) = writer.results.try_recv() {
+            writer
+                .waiting
+                .update(|waiting| waiting.saturating_sub(count));
+            let was_failing = std::mem::replace(&mut writer.failing, result.is_err());
+            news = result.err().filter(|_| !was_failing).or(news);
+        }
+        news
     }
 }
 
 impl Writer {
-    fn start(path: PathBuf) -> Self {
-        let (queue, texts) = channel::<String>();
+    /// `known` is what this application has read.
+    fn start(path: PathBuf, mut known: Settings) -> Self {
+        let (queue, changed) = channel::<Settings>();
+        let (tell, results) = channel();
         let thread = std::thread::spawn(move || {
-            while let Ok(mut text) = texts.recv() {
+            while let Ok(mut settings) = changed.recv() {
+                let mut count = 1;
                 // Only the latest matters.
-                while let Ok(newer) = texts.try_recv() {
-                    text = newer;
+                while let Ok(newer) = changed.try_recv() {
+                    settings = newer;
+                    count += 1;
                 }
-                if let Err(error) = files::replace(&path, &text) {
-                    eprintln!("cannot save {}: {error}", path.display());
+                let result = write(&path, &known, &settings);
+                match &result {
+                    Ok(()) => known = settings,
+                    // Nobody else says so if the application is closing.
+                    Err(error) => eprintln!("cannot save {}: {error}", path.display()),
                 }
+                let _ = tell.send((count, result));
             }
         });
         Self {
             queue: Some(queue),
+            results,
+            waiting: Cell::new(0),
+            failing: false,
             thread: Some(thread),
         }
     }
+}
+
+/// Changes in the file what is different between `old` and `new`. The rest stays,
+/// because another copy of the application may have written it since.
+fn write(path: &Path, old: &Settings, new: &Settings) -> Result<(), String> {
+    let table = |settings| {
+        let text = toml::to_string(settings).map_err(|error| error.to_string())?;
+        text.parse::<Table>().map_err(|error| error.to_string())
+    };
+    let (old, new) = (table(old)?, table(new)?);
+    let _lock = lock(path);
+    let mut now = match fs::read_to_string(path) {
+        Ok(text) => (text.parse()).map_err(|error: toml::de::Error| error.message().to_owned())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => old.clone(),
+        Err(error) => return Err(error.to_string()),
+    };
+    merge(&mut now, &old, &new);
+    let text = toml::to_string_pretty(&now).map_err(|error| error.to_string())?;
+    files::replace(path, &text).map_err(|error| error.to_string())
+}
+
+/// Makes the changes from `old` to `new` in a table that may have others.
+fn merge(now: &mut Table, old: &Table, new: &Table) {
+    for key in old.keys().filter(|key| !new.contains_key(*key)) {
+        now.remove(key);
+    }
+    for (key, value) in new {
+        if old.get(key) == Some(value) {
+            continue;
+        }
+        match (now.get_mut(key), old.get(key), value) {
+            (Some(Value::Table(now)), Some(Value::Table(old)), Value::Table(new)) => {
+                merge(now, old, new);
+            }
+            (Some(Value::Array(now)), Some(Value::Array(old)), Value::Array(new))
+                if key == SET_LIST =>
+            {
+                *now = merge_lists(now, old, new);
+            }
+            _ => {
+                now.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// `new`, without what others have removed since `old` and with what they added.
+fn merge_lists(now: &[Value], old: &[Value], new: &[Value]) -> Vec<Value> {
+    let removed = |item: &&Value| old.contains(item) && !now.contains(item);
+    let added = |item: &&Value| !old.contains(item) && !new.contains(item);
+    let kept = new.iter().filter(|item| !removed(item));
+    kept.chain(now.iter().filter(added)).cloned().collect()
+}
+
+/// Keeps other copies of the application from writing at the same time. The
+/// system releases the lock of one that has crashed. After a while it goes on
+/// without: the file is still replaced in one piece, and a choice that is not
+/// saved is worse than one that another copy may undo.
+fn lock(path: &Path) -> Option<fs::File> {
+    fs::create_dir_all(path.parent()?).ok()?;
+    let mut options = fs::File::options();
+    let options = options.create(true).truncate(false).write(true);
+    let file = options.open(path.with_extension("lock")).ok()?;
+    for _ in 0..TRIES {
+        match file.try_lock() {
+            Ok(()) => return Some(file),
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(RETRY),
+            Err(fs::TryLockError::Error(_)) => return None,
+        }
+    }
+    None
 }
 
 impl Drop for Writer {
@@ -228,6 +342,53 @@ mod tests {
         let saved = store.settings.clone();
         drop(store);
         assert_eq!(Store::at(path).settings, saved);
+    }
+
+    #[test]
+    fn two_applications_do_not_undo_each_others_choices() {
+        let folder = tempfile::tempdir().unwrap();
+        let open = || Store::at(folder.path().to_owned());
+        let names = |names: &[&str]| -> Vec<String> {
+            names.iter().map(|name| (*name).to_owned()).collect()
+        };
+        let mut first = open();
+        first.settings.set_list = names(&["A", "B", "C"]);
+        first.settings.tuner.reference = 442.0;
+        first.save();
+        drop(first);
+
+        let (mut first, mut second) = (open(), open());
+        second.settings.set_list = names(&["C", "A", "New"]);
+        second.settings.tuner.mute = false;
+        second.save();
+        drop(second);
+        first.settings.output_gain = -20.0;
+        first.settings.tuner.reference = 432.0;
+        first.save();
+        // This one does not know what the other has done to the list.
+        first.settings.set_list.push("Mine".to_owned());
+        first.save();
+        drop(first);
+
+        let now = open().settings;
+        assert_eq!(now.output_gain, -20.0);
+        assert_eq!(now.tuner.reference, 432.0);
+        assert!(!now.tuner.mute);
+        let mut list = now.set_list;
+        list.sort_unstable();
+        assert_eq!(list, ["A", "C", "Mine", "New"]);
+    }
+
+    #[test]
+    fn a_copy_that_hangs_does_not_keep_others_from_saving() {
+        let folder = tempfile::tempdir().unwrap();
+        let hanging = lock(&folder.path().join("settings.toml")).unwrap();
+        let mut store = Store::at(folder.path().to_owned());
+        store.settings.buffer = 256;
+        store.save();
+        drop(store);
+        drop(hanging);
+        assert_eq!(Store::at(folder.path().to_owned()).settings.buffer, 256);
     }
 
     #[test]
