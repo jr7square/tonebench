@@ -268,9 +268,18 @@ animation to finish. Animation is time-based, not frame-based.
 
 ### Usable as well as beautiful
 
-Every control works from the keyboard, shows its exact value, accepts typed
-values, and resets on double-click. Fine adjustment is always available. Edits
-can be undone. Labels meet WCAG AA contrast. Reduced motion is respected.
+Every control works from the keyboard, shows its value, accepts typed values, and
+resets on double-click. Fine adjustment is always available. Edits can be undone. Labels meet WCAG AA contrast. Reduced motion is respected.
+
+### Numbers for players
+
+Knobs read from 0.0 to 10.0, like the dial of an amp. The number is where the knob
+points, so 5.0 is the middle, and on an EQ that is neither more nor less. Only what
+says something to a player reads otherwise: delay times and pre-delay in whole
+milliseconds, reverb decay in seconds, pan as left or right, and modes and switches by
+name. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
+typed with its unit, such as `3.5k` or `-6 dB`. Presets, the command line and the effects
+use the real values, which are never rounded for being shown.
 
 ### Technology
 
