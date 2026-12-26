@@ -3603,7 +3603,7 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tonebench-app"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "assert_no_alloc",
@@ -3629,7 +3629,7 @@ dependencies = [
 
 [[package]]
 name = "tonebench-audio"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "jack",
@@ -3639,7 +3639,7 @@ dependencies = [
 
 [[package]]
 name = "tonebench-captures"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "hound",
@@ -3653,7 +3653,7 @@ dependencies = [
 
 [[package]]
 name = "tonebench-cli"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3665,14 +3665,14 @@ dependencies = [
 
 [[package]]
 name = "tonebench-dsp"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
 ]
 
 [[package]]
 name = "tonebench-engine"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 dependencies = [
  "assert_no_alloc",
  "rtrb",
