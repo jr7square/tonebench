@@ -69,7 +69,7 @@ fn paper_cap() -> Ink {
 // Pebbled covering in a colour of its own.
 fn covering(p: vec2f, color: vec3f) -> Ink {
     let grain = noise(p * 1.7) * 0.6 + noise(p * 3.9) * 0.4;
-    var out = ink(color * mix(0.80, 1.12, grain) * mix(1.06, 0.84, smoothstep(-HALF.y, HALF.y, p.y)));
+    var out = ink(color * mix(0.80, 1.12, grain) * mix(1.06, 0.84, smoothstep(-BOX.y, BOX.y, p.y)));
     out.rough = 0.6;
     out.height = 0.4 + 0.25 * grain;
     return out;
@@ -98,7 +98,7 @@ fn open(p: vec2f) -> Ink {
     out.rough = 0.25;
     out.height = 0.5;
     // The boards of the sides, let into those of the top.
-    let side = abs(p.x) - HALF.x + 9.0;
+    let side = abs(p.x) - BOX.x + 9.0;
     let tail = abs(fract(p.y / 13.0) - 0.5) * 13.0 - 3.2 - 0.12 * side;
     let joint = max(-side, tail);
     if side > 0.0 {
@@ -156,8 +156,7 @@ fn diamonds(p: vec2f) -> Ink {
     let thread = max(w.x, lattice * 1.5);
     var out = over(bare(), veil(f, rig(f, vec2f(2.0, 1.0), blue), cloth(brown, 0.3 + 0.7 * w.x), thread), fill(f.d));
     out = cord(out, f.d - 0.9, 2.0, ink(hex(0xF3EDDF)));
-    let low = p - vec2f(0.0, HALF.y - EDGE - 0.5 * PANEL);
-    out = cord(out, box(low, vec2f(HALF.x - EDGE, 0.5 * PANEL) + 1.4, 3.0), 1.3, metal(hex(0xE3B65A), 0.2));
+    out = cord(out, panel(p) - 1.4, 1.3, metal(hex(0xE3B65A), 0.2));
     return corners(out, p, 12.0, metal(hex(0xD9B05C), 0.25));
 }
 
@@ -168,7 +167,7 @@ fn tweed(p: vec2f) -> Ink {
     var thread = mix(hex(0xC9964A), hex(0xEBC884), t.z);
     thread = mix(thread, hex(0x7A4A1E), 0.85 * step(1.5, abs(stripe) % 3.0) * (1.0 - t.y));
     var out = cloth(thread, 0.35 + 0.65 * t.x);
-    let worn = smoothstep(0.0, 26.0, min(HALF.x - abs(p.x), HALF.y - abs(p.y)));
+    let worn = smoothstep(0.0, 26.0, min(BOX.x - abs(p.x), BOX.y - abs(p.y)));
     out.color *= mix(vec3f(0.62, 0.50, 0.36), vec3f(1.0, 0.95, 0.84), worn) * mix(0.84, 1.08, fbm(p * 0.05, 4));
     out.rough = 0.42;
     let f = front(p, false, 4.0, 12.0);
@@ -190,8 +189,7 @@ fn british(p: vec2f) -> Ink {
     var out = over(bare(), veil(f, rig(f, vec2f(2.0), paper_cap()), grille, w.x), fill(f.d));
     let gold = metal(hex(0xE0B254), 0.25);
     out = cord(out, f.d - 1.4, 2.4, gold);
-    let low = p - vec2f(0.0, HALF.y - EDGE - 0.5 * PANEL);
-    out = cord(out, box(low, vec2f(HALF.x - EDGE, 0.5 * PANEL) + 1.5, 3.0), 1.4, gold);
+    out = cord(out, panel(p) - 1.5, 1.4, gold);
     return corners(out, p, 14.0, ink(hex(0x0B0B0C)));
 }
 
@@ -238,6 +236,10 @@ fn basket(p: vec2f) -> Ink {
 
 // The tower for bass: eight behind silver and blue cloth in an aluminium frame.
 fn tower(p: vec2f) -> Ink {
+    return checked(p, vec2f(2.0, 4.0));
+}
+
+fn checked(p: vec2f, count: vec2f) -> Ink {
     let f = front(p, false, 5.0, 2.0);
     let w = weave(f.p, 1.7);
     var thread = mix(hex(0xA5AEB6), hex(0xF0F4F6), w.z);
@@ -248,7 +250,7 @@ fn tower(p: vec2f) -> Ink {
     grille.foil = 0.3 * step(0.5, w.z) * (1.0 - check);
     grille.rough = 0.35;
     let dome = metal(hex(0xD5DADF), 0.18);
-    var out = over(bare(), veil(f, rig(f, vec2f(2.0, 4.0), dome), grille, w.x), fill(f.d));
+    var out = over(bare(), veil(f, rig(f, count, dome), grille, w.x), fill(f.d));
     let brushed = 0.85 + 0.15 * noise(vec2f(f.p.x * 0.5, f.p.y * 8.0));
     out = over(out, metal(hex(0xCDD2D7) * brushed, 0.28), line(f.d - 2.0, 4.0));
     out = over(out, ink(vec3f(0.004)), line(f.d, 0.5) + line(f.d - 4.0, 0.5));

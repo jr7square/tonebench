@@ -45,7 +45,7 @@ const GOAL: f32 = 22.0;
 const OPTION: f32 = 28.0;
 const SEARCH: f32 = 42.0;
 /// Heights a section may have. The largest at which all are visible is used.
-const SECTION: std::ops::RangeInclusive<f32> = 26.0..=36.0;
+const SECTION: std::ops::RangeInclusive<f32> = 24.5..=36.0;
 
 /// The open gear drawer.
 #[derive(Default)]
@@ -248,7 +248,7 @@ impl Shell {
         }
         let stock = self.stock(&drawer);
         if (self.open_section).is_some_and(|kind| !stock.sections.contains(&kind)) {
-            // The last amp and cab in one has been removed.
+            // It is not there any more.
             self.open_section = None;
         }
         let time = if self.stage.reduced_motion() {
@@ -278,7 +278,7 @@ impl Shell {
             let mut items: Vec<_> = items
                 .filter(|item| shown && open.is_none_or(|kind| item.kind() == kind))
                 .collect();
-            let gear = items.iter().position(|item| !matches!(item, Item::Add(_)));
+            let gear = items.iter().position(|item| !matches!(item, Item::Add(..)));
             (!items.is_empty()).then(|| items.swap_remove(gear.unwrap_or(0)))
         } else {
             asked.chosen
@@ -310,7 +310,7 @@ impl Shell {
             Goal::Parallel { .. } => effect.id != SPLIT.id,
         };
         Stock {
-            sections: sections(models.unwrap_or_default()),
+            sections: sections(),
             items: matching(&drawer.search, models.unwrap_or_default(), wanted),
             about: block.map_or(String::new(), |block| match &block.file {
                 Some(file) => label(&file.path),
@@ -325,7 +325,7 @@ impl Shell {
     /// Does what the drawer was opened for.
     fn choose(&mut self, ctx: &egui::Context, goal: Goal, item: &Item, current: Option<&Model>) {
         let Some(gear) = item.gear() else {
-            if let Item::Add(effect) = item {
+            if let Item::Add(effect, _) = item {
                 let purpose = match goal {
                     Goal::Swap(id) => Purpose::Block(id),
                     Goal::Add | Goal::Parallel { .. } => Purpose::List,
@@ -359,8 +359,8 @@ impl Shell {
 
 impl Drawer {
     /// The height at which its list still shows every section.
-    pub fn least_height(models: &[Arc<Model>]) -> f32 {
-        EDGE + TITLE + SEARCH + sections(models).len() as f32 * SECTION.start()
+    pub fn least_height() -> f32 {
+        EDGE + TITLE + SEARCH + sections().len() as f32 * SECTION.start()
     }
 
     fn is_searching(&self) -> bool {
@@ -460,7 +460,7 @@ impl Drawer {
             .auto_shrink(false);
         area.show(&mut ui, |ui| {
             for &kind in kinds {
-                let is_gear = |item: &&Item| item.kind() == kind && !matches!(item, Item::Add(_));
+                let is_gear = |item: &&Item| item.kind() == kind && !matches!(item, Item::Add(..));
                 let is_open = !searching && open == Some(kind);
                 let row = SectionRow {
                     kind,
@@ -592,7 +592,7 @@ impl Drawer {
                     let items = stock.items.iter().filter(|item| item.kind() == kind);
                     self.items(ui, items, stock, asked);
                     let mut items = stock.items.iter().filter(|item| item.kind() == kind);
-                    if !stock.loading && items.all(|item| matches!(item, Item::Add(_))) {
+                    if !stock.loading && items.all(|item| matches!(item, Item::Add(..))) {
                         nothing(ui, "Nothing else here yet");
                     }
                 }
@@ -622,7 +622,7 @@ impl Drawer {
         for item in items {
             let row = match item {
                 Item::Effect(effect) => rows::gear(ui, effect, to_board),
-                Item::Add(effect) => rows::add(ui, effect, stock.adding),
+                Item::Add(effect, kind) => rows::add(ui, effect, *kind, stock.adding),
                 Item::Model(model) => {
                     let current = stock.current.as_ref();
                     let mark = if current.is_some_and(|now| now.path == model.path) {

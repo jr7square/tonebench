@@ -1,5 +1,5 @@
 // A sheet of polished tread plate, held by hexagon screws.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 1.0, 2.5);
     // Lozenges, turned one way and the other in turn.
     let pitch = 8.6;

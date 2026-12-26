@@ -8,7 +8,6 @@ use tonebench_engine::{Preset, PresetBlock, PresetFile};
 use super::*;
 use crate::app::{
     document::Popup,
-    drawer::catalog::sections,
     library::{
         folder::presets_folder,
         models::{Model, Shelf, captures_folder},
@@ -17,14 +16,32 @@ use crate::app::{
     settings::Store,
 };
 
-const AMPS: [&str; 7] = [
+const AMPS: [&str; 14] = [
     "American Clean",
+    "Bass Rig",
+    "Boutique Clean Stack",
     "Boutique Edge",
     "British Crunch",
+    "British Stack",
+    "Chime Combo",
     "Chime Crunch",
+    "German Stack",
+    "Lead Stack",
     "Modern High Gain",
+    "Seventies Stack",
     "Solid-State Clean",
     "Tube Bass",
+];
+/// Those of them that have their speakers in them.
+const RIGS: [&str; 8] = [
+    "Bass Rig",
+    "Boutique Clean Stack",
+    "British Stack",
+    "Chime Combo",
+    "German Stack",
+    "Lead Stack",
+    "Seventies Stack",
+    "Solid-State Clean",
 ];
 const CABS: [&str; 10] = [
     "1x12 Open Back",
@@ -147,7 +164,8 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
 
     click_section(&mut harness, Kind::Amp);
     for amp in AMPS {
-        find(&harness, amp);
+        // Those that have their speakers in them are elsewhere.
+        assert_eq!(is_shown(&harness, amp), !RIGS.contains(&amp), "{amp}");
     }
     // No block that has yet to be given a file.
     assert!(!is_shown(&harness, "NAM Capture"));
@@ -157,7 +175,10 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     is_ready(&mut harness, 0);
     let looks_like = harness.shell.stage.block_size(id(&harness, 0)).unwrap();
     let nam = harness.shell.session.chain()[0].effect;
-    assert_eq!(looks_like, gear::captured_face(nam, Look::Plexi).size);
+    assert_eq!(
+        looks_like,
+        gear::captured_face(nam, Look::Head(Amp::Plexi)).size
+    );
 
     click_gear(&mut harness, "4x12 Closed Back");
     assert_eq!(chain(&harness), ["nam", "cab"]);
@@ -177,7 +198,7 @@ fn an_amp_is_dragged_onto_the_board_with_its_own_look() {
     press(&mut harness, row);
     drag(&mut harness, row, left_of_first);
     let (carried, on_board) = harness.shell.stage.carried().unwrap();
-    assert_eq!((carried.look, on_board), (Some(Look::Jazz), true));
+    assert_eq!((carried.look, on_board), (Some(Look::Rig(Amp::Jazz)), true));
     release(&mut harness, left_of_first);
     // Where exactly depends on how the rows wrap, but it is not just added last.
     let place = chain(&harness).iter().position(|id| *id == "nam").unwrap();
@@ -206,9 +227,15 @@ fn added_models_are_copied_listed_and_still_there_after_a_restart() {
         let model = models.iter().find(|model| model.name == name);
         model.expect(name).look
     };
-    assert_eq!(look(&harness, "JCM800 2203 bright"), Some(Look::Plexi));
+    assert_eq!(
+        look(&harness, "JCM800 2203 bright"),
+        Some(Look::Head(Amp::Plexi))
+    );
     // The folder said what it was.
-    assert_eq!(look(&harness, "Orange clean 2"), Some(Look::Orange));
+    assert_eq!(
+        look(&harness, "Orange clean 2"),
+        Some(Look::Head(Amp::Orange))
+    );
 
     let cab = elsewhere.path().join("My Cab.WAV");
     let source = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -639,14 +666,28 @@ fn amp_and_cab_captures_are_grouped_separately() {
         1,
     );
     fs::write(&path, text).unwrap();
-    let sections = |harness: &Harness| sections(harness.shell.library.models.as_ref().unwrap());
-    assert!(!sections(&harness).contains(&Kind::AmpCab));
+    // Some of the amps that come with the application are miked, whatever they say.
+    let kind = |harness: &Harness, name: &str| {
+        let models = models(harness);
+        models.iter().find(|m| m.name == name).unwrap().kind
+    };
+    for amp in AMPS {
+        let expected = if RIGS.contains(&amp) {
+            Kind::AmpCab
+        } else {
+            Kind::Amp
+        };
+        assert_eq!(kind(&harness, amp), expected, "{amp}");
+    }
+    click_section(&mut harness, Kind::AmpCab);
+    assert!(is_shown(&harness, "Solid-State Clean"));
+    assert!(is_shown(&harness, "Add amp + cab model"));
     add(&mut harness, "Add amp model", &[path]);
     let list = models(&harness);
     let added = list.iter().find(|m| m.name == "5150 Full Rig").unwrap();
     assert!(added.about.contains("no cab needed"), "{}", added.about);
-    // The drawer goes to its section, which has only this one.
-    assert!(sections(&harness).contains(&Kind::AmpCab));
+    assert_eq!(added.look, Some(Look::Rig(Amp::Block)));
+    // The drawer goes to its section.
     assert_eq!(harness.shell.open_section, Some(Kind::AmpCab));
     assert!(is_shown(&harness, "5150 Full Rig"));
     assert!(!is_shown(&harness, "British Crunch"));
@@ -662,12 +703,21 @@ fn amp_and_cab_captures_are_grouped_separately() {
     click(&mut harness, "Close");
     click(&mut harness, "5150 Full Rig");
     assert_eq!(harness.shell.open_section, Some(Kind::AmpCab));
-    // Without any there is no section, and the drawer does not stay in it.
-    click(&mut harness, "Remove 5150 Full Rig");
-    if is_shown(&harness, "Remove anyway") {
-        click(&mut harness, "Remove anyway");
+}
+
+#[test]
+fn a_head_is_drawn_without_speakers_and_a_full_rig_with_them() {
+    let effect = crate::app::effects::find("nam").unwrap();
+    let looks: Vec<_> = Look::all().collect();
+    let mut count = 0;
+    for look in &looks {
+        if let Look::Head(amp) = look {
+            let size = |look| gear::captured_face(effect, look).size;
+            let (head, rig) = (size(Look::Head(*amp)), size(Look::Rig(*amp)));
+            assert!(head.x > 1.7 * head.y, "{amp:?} is low and wide");
+            assert!(rig.y > 1.5 * head.y, "{amp:?} has room for speakers");
+            count += 1;
+        }
     }
-    harness.settle().unwrap();
-    assert!(!sections(&harness).contains(&Kind::AmpCab));
-    assert_eq!(harness.shell.open_section, None);
+    assert_eq!(count, 16);
 }

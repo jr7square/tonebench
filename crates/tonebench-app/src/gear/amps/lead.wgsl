@@ -1,5 +1,5 @@
 // A black sheet with long slots, and power tubes at work behind them.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 1.0, 2.5);
     let q = vec2f(f.p.x, (fract(f.p.y / 6.0) - 0.5) * 6.0);
     let third = (fract(f.p.x / 68.0 + 0.5) - 0.5) * 68.0;

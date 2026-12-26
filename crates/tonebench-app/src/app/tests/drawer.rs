@@ -29,6 +29,7 @@ fn drawer(size: [u32; 2], effects: &[&str]) -> Harness {
 fn kinds() -> Vec<Kind> {
     let mut kinds: Vec<_> = crate::app::effects::all()
         .map(|effect| effect.kind)
+        .chain([Kind::AmpCab])
         .collect();
     kinds.sort_unstable();
     kinds.dedup();
@@ -128,7 +129,7 @@ fn all_sections_stay_in_sight_and_in_place_whatever_is_open() {
             assert_eq!(marked, [kind]);
             // Only its own gear. Amps and cabs need a library.
             let expected = match kind {
-                Kind::Amp | Kind::Cab => 0,
+                Kind::Amp | Kind::AmpCab | Kind::Cab => 0,
                 _ => names_of(kind),
             };
             assert_eq!(listed(&harness).len(), expected, "{kind:?}");
@@ -349,7 +350,11 @@ fn sections_and_gear_are_reached_from_the_keyboard() {
         let mut harness = drawer(size, &[]);
         click(&mut harness, "Search gear");
         // On from the search: the first section, then the one below it.
-        for _ in 0..3 {
+        let boosts = 1 + kinds()
+            .iter()
+            .position(|kind| *kind == Kind::Boost)
+            .unwrap();
+        for _ in 0..boosts {
             key(&mut harness, Key::Tab);
         }
         key(&mut harness, Key::Enter);
@@ -496,6 +501,9 @@ fn pictures() {
         harness.move_to(row);
         harness.settle().unwrap();
         draw(&mut harness, "4-amps");
+        click_section(&mut harness, Kind::AmpCab);
+        draw(&mut harness, "4-amps-with-cabs");
+        click_section(&mut harness, Kind::Amp);
         harness.shell.drawer.as_mut().unwrap().set_search("tape");
         harness.settle().unwrap();
         draw(&mut harness, "5-search");

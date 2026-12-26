@@ -43,7 +43,7 @@ macro_rules! starter {
     };
 }
 
-static FILES: [Included; 17] = starter!(
+static FILES: [Included; 24] = starter!(
     "1x12 Open Back.wav": "One twelve-inch speaker. Airy, with a light low end.",
     "2x12 Open Back.wav": "Two twelve-inch speakers. Wide and clear, for clean tones.",
     "4x12 Closed Back.wav": "Four twelve-inch speakers. Full and punchy, for crunch and high gain.",
@@ -56,11 +56,19 @@ static FILES: [Included; 17] = starter!(
     "4x12 Oversized.wav": "A big American 4x12 for heavy tones.",
     "Boutique Edge.nam": "A hand-made head on the edge of breakup. Follows your touch.",
     "British Crunch.nam": "The mid-forward crunch of a British head, for rock rhythm.",
-    "Chime Crunch.nam": "The bright, ringing crunch of a British combo.",
-    "American Clean.nam": "The sparkling clean of an American combo. Breaks up warmly when pushed.",
+    "Chime Crunch.nam": "The bright, ringing crunch of a British amp.",
+    "American Clean.nam": "The sparkling clean of an American amp. Breaks up warmly when pushed.",
     "Modern High Gain.nam": "Tight, saturated high gain for heavy rhythm and leads.",
-    "Solid-State Clean.nam": "The glassy clean of a solid-state combo. Takes pedals well.",
+    "Solid-State Clean.nam": "The glassy clean of a solid-state combo, speakers and all. No cab needed.",
     "Tube Bass.nam": "A round, warm tube head for bass guitar.",
+    // With their speakers.
+    "Bass Rig.nam": "A clean bass amp with its cabinet. No cab needed.",
+    "Boutique Clean Stack.nam": "A sweet, open clean that takes pedals well. No cab needed.",
+    "British Stack.nam": "The roar of a seventies British head on its cabinet. No cab needed.",
+    "Chime Combo.nam": "A small, chiming combo close to breakup. No cab needed.",
+    "German Stack.nam": "Thick, modern high gain from a head on its cabinet. No cab needed.",
+    "Lead Stack.nam": "Singing, saturated leads from a head on its cabinet. No cab needed.",
+    "Seventies Stack.nam": "Fat, fuzzy seventies crunch from a head on its cabinet. No cab needed.",
 );
 
 /// Their paths start with `files/`.

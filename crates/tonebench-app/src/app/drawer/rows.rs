@@ -285,9 +285,14 @@ pub fn model(ui: &mut Ui, model: &Model, mark: Mark, draggable: bool) -> ModelRo
 }
 
 /// The way to more amps or cabs.
-pub fn add(ui: &mut Ui, effect: &Descriptor, busy: bool) -> egui::Response {
+pub fn add(ui: &mut Ui, effect: &Descriptor, kind: Kind, busy: bool) -> egui::Response {
     let need = effects::file_need(effect);
     let (name, extension) = need.map_or(("", ""), |need| (need.name, need.extension));
+    let name = if kind == Kind::AmpCab {
+        "amp + cab"
+    } else {
+        name
+    };
     let size = vec2(ui.available_width(), ADD_HEIGHT);
     let sense = if busy { Sense::hover() } else { Sense::click() };
     let (rect, response) = ui.allocate_exact_size(size, sense);

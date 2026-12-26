@@ -150,7 +150,7 @@ player has changed in it, under a lock that the system releases if a copy crashe
 
 ## Amps and cabs
 
-The sections Amps and Cabs list every one by itself, and none of them is ever an empty
+The sections Amps, Amp + Cab and Cabs list every one by itself, and none of them is ever an empty
 block that asks for a file. The list is the folder `captures` (`app/library/models.rs`): what
 comes with the application, what imported presets brought, and what the player added.
 
@@ -160,6 +160,10 @@ comes with the application, what imported presets brought, and what the player a
   name that is taken gets a number.
 - The name on an amp or cab on the board, or the F key, opens the same list to choose
   another. The knobs stay as they are, and the list stays open to compare.
+- **Amp + Cab** has the captures that need no cab after them. Files call nearly everything
+  an amp, so unless one clearly says that it is a full rig, Tonebench plays noise through
+  it: a speaker lets next to nothing through above 7 kHz (`speaker.rs` in
+  `tonebench-captures`).
 - Only what the player added can be removed. It is moved to `captures/deleted`, can be
   put back, and is asked about if a preset plays it.
 - Presets go on storing a path and hash. Files elsewhere are played from where they are
@@ -205,6 +209,8 @@ The interface is a main feature, not a skin over the engine.
 - A NAM block looks like the kind of amp that was captured: its covering, cloth,
   panel and knobs (`gear/amps`). What the file says about itself tells which, then
   its name and folder. If nothing does, it is a head with glowing tubes.
+- A captured head is drawn as a head. One with its cabinet shows its speakers, as a combo
+  or a stack, so that it is plain whether a cab has to follow.
 - Its knobs are those of an amp: gain, bass, mid, treble and volume. The tone controls
   follow the capture, which has the amp's own ones baked in, and leave its sound
   alone while they point straight up. Gain is how hard the capture is driven.

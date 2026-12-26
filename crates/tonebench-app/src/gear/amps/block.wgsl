@@ -1,5 +1,5 @@
 // Black steel mesh with two bright bars across.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 1.0, 2.0);
     let cell = vec2f(5.0, 3.0);
     let q = f.p / cell;

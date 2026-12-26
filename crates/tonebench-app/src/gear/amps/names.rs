@@ -4,14 +4,14 @@ use std::path::Path;
 
 use tonebench_captures::About;
 
-use super::{Look, Paint, cabs};
+use super::{Amp, Look, Paint, cabs};
 
 /// Names of makers and models, the more particular ones first. A name matches
 /// whole words; its last word may go on if it is long enough to be meant, or with
 /// a number, as in `jcm800`.
-const AMPS: &[(Look, &[&str])] = &[
+const AMPS: &[(Amp, &[&str])] = &[
     (
-        Look::Tweed,
+        Amp::Tweed,
         &[
             "tweed",
             "5e3",
@@ -27,13 +27,13 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Ivory,
+        Amp::Ivory,
         &[
             "5153", "5150iii", "5150 iii", "5150 3", "evh", "lbx", "lbxii",
         ],
     ),
     (
-        Look::Block,
+        Amp::Block,
         &[
             "5150",
             "5152",
@@ -46,7 +46,7 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Hardwood,
+        Amp::Hardwood,
         &[
             "mark i",
             "mark ii",
@@ -78,7 +78,7 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Rectifier,
+        Amp::Rectifier,
         &[
             "rectifier",
             "recto",
@@ -94,10 +94,11 @@ const AMPS: &[(Look, &[&str])] = &[
             "stiletto",
         ],
     ),
-    (Look::Jazz, &["jc", "jazz chorus", "roland"]),
+    (Amp::Jazz, &["jc", "jazz chorus", "roland"]),
     (
-        Look::Plexi,
+        Amp::Plexi,
         &[
+            "british stack",
             "marshall",
             "jcm",
             "jmp",
@@ -122,8 +123,9 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Chime,
+        Amp::Chime,
         &[
+            "chime combo",
             "vox",
             "ac30",
             "ac15",
@@ -139,8 +141,9 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Orange,
+        Amp::Orange,
         &[
+            "seventies stack",
             "orange",
             "rockerverb",
             "thunderverb",
@@ -154,17 +157,26 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Stage,
+        Amp::Stage,
         &["hiwatt", "dr103", "dr504", "sound city", "reeves"],
     ),
     (
-        Look::Bass,
-        &["ampeg", "svt", "b15", "b 15", "portaflex", "v4b"],
-    ),
-    (Look::Lead, &["soldano", "slo", "decatone"]),
-    (
-        Look::Boutique,
+        Amp::Bass,
         &[
+            "bass rig",
+            "ampeg",
+            "svt",
+            "b15",
+            "b 15",
+            "portaflex",
+            "v4b",
+        ],
+    ),
+    (Amp::Lead, &["lead stack", "soldano", "slo", "decatone"]),
+    (
+        Amp::Boutique,
+        &[
+            "boutique clean",
             "dumble",
             "ods",
             "overdrive special",
@@ -180,8 +192,9 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Steel,
+        Amp::Steel,
         &[
+            "german stack",
             "engl",
             "powerball",
             "fireball",
@@ -202,7 +215,7 @@ const AMPS: &[(Look, &[&str])] = &[
         ],
     ),
     (
-        Look::Blackface,
+        Amp::Blackface,
         &[
             "fender",
             "blackface",
@@ -277,8 +290,8 @@ const PEDALS: &[(Paint, &[&str])] = &[
 
 /// What the gear of a capture looks like, or nothing if there is no telling. What
 /// the file says counts more than what it is called, which counts more than the
-/// folder it is in.
-pub fn recognise(path: &Path, about: &About) -> Option<Look> {
+/// folder it is in. A `full_rig` is an amp with its cabinet.
+pub fn recognise(path: &Path, about: &About, full_rig: bool) -> Option<Look> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
@@ -292,7 +305,13 @@ pub fn recognise(path: &Path, about: &About) -> Option<Look> {
         let known = first(PEDALS, &texts).copied();
         return Some(Look::Pedal(known.unwrap_or(Paint::Silver)));
     }
-    first(AMPS, &texts).copied()
+    let known = first(AMPS, &texts).copied();
+    if full_rig {
+        // There is no usual one to show instead.
+        Some(Look::Rig(known.unwrap_or(Amp::Plain)))
+    } else {
+        known.map(Look::Head)
+    }
 }
 
 /// The words in the name of a file, and in that of its folder.
@@ -346,19 +365,19 @@ mod tests {
             kind: kind.into(),
             ..About::default()
         };
-        recognise(Path::new(file), &about)
+        recognise(Path::new(file), &about, false)
     }
 
     #[test]
     fn captures_are_recognised_by_what_they_say() {
         // The captures that come with the application.
         for (file, name, expected) in [
-            ("Boutique Edge.nam", "dumble", Look::Boutique),
-            ("British Crunch.nam", "jcm", Look::Plexi),
-            ("Chime Crunch.nam", "ac10", Look::Chime),
-            ("Modern High Gain.nam", "5153", Look::Ivory),
-            ("Solid-State Clean.nam", "jc", Look::Jazz),
-            ("Tube Bass.nam", "ampeg", Look::Bass),
+            ("Boutique Edge.nam", "dumble", Look::Head(Amp::Boutique)),
+            ("British Crunch.nam", "jcm", Look::Head(Amp::Plexi)),
+            ("Chime Crunch.nam", "ac10", Look::Head(Amp::Chime)),
+            ("Modern High Gain.nam", "5153", Look::Head(Amp::Ivory)),
+            ("Solid-State Clean.nam", "jc", Look::Head(Amp::Jazz)),
+            ("Tube Bass.nam", "ampeg", Look::Head(Amp::Bass)),
         ] {
             assert_eq!(look(file, name, "amp"), Some(expected), "{name}");
         }
@@ -367,17 +386,20 @@ mod tests {
     #[test]
     fn file_names_and_folders_help_out() {
         for (file, expected) in [
-            ("JCM800_2203 bright.nam", Some(Look::Plexi)),
-            ("Mesa DualRec Red Ch3.nam", Some(Look::Rectifier)),
-            ("Mesa Boogie Mark IV lead.nam", Some(Look::Hardwood)),
-            ("PVH 6505+ boosted.nam", Some(Look::Block)),
-            ("EVH 5150III 50w.nam", Some(Look::Ivory)),
-            ("5150 block letter.nam", Some(Look::Block)),
-            ("SLO-100 crunch.nam", Some(Look::Lead)),
-            ("Fender '59 Bassman.nam", Some(Look::Tweed)),
-            ("Twin Reverb 65.nam", Some(Look::Blackface)),
-            ("AC-30 top boost.nam", Some(Look::Chime)),
-            ("rigs/Orange/clean 2.nam", Some(Look::Orange)),
+            ("JCM800_2203 bright.nam", Some(Look::Head(Amp::Plexi))),
+            ("Mesa DualRec Red Ch3.nam", Some(Look::Head(Amp::Rectifier))),
+            (
+                "Mesa Boogie Mark IV lead.nam",
+                Some(Look::Head(Amp::Hardwood)),
+            ),
+            ("PVH 6505+ boosted.nam", Some(Look::Head(Amp::Block))),
+            ("EVH 5150III 50w.nam", Some(Look::Head(Amp::Ivory))),
+            ("5150 block letter.nam", Some(Look::Head(Amp::Block))),
+            ("SLO-100 crunch.nam", Some(Look::Head(Amp::Lead))),
+            ("Fender '59 Bassman.nam", Some(Look::Head(Amp::Tweed))),
+            ("Twin Reverb 65.nam", Some(Look::Head(Amp::Blackface))),
+            ("AC-30 top boost.nam", Some(Look::Head(Amp::Chime))),
+            ("rigs/Orange/clean 2.nam", Some(Look::Head(Amp::Orange))),
             // Not every word that starts alike.
             ("Slow burn.nam", None),
             ("Mark's favourite.nam", None),
@@ -397,7 +419,12 @@ mod tests {
             ..About::default()
         };
         let path = Path::new("Vox.nam");
-        assert_eq!(recognise(path, &about), Some(Look::Blackface));
+        assert_eq!(
+            recognise(path, &about, true),
+            Some(Look::Rig(Amp::Blackface))
+        );
+        let unknown = recognise(Path::new("my rig.nam"), &About::default(), true);
+        assert_eq!(unknown, Some(Look::Rig(Amp::Plain)));
     }
 
     #[test]

@@ -1,4 +1,5 @@
-// A box of oiled hardwood with jointed corners, and woven cane.
+// A box of oiled hardwood with jointed corners, and woven cane. The combo has its
+// speaker behind that.
 fn timber(p: vec2f, along: bool) -> Ink {
     let q = select(p.yx, p, along);
     let wave = 3.0 * fbm(vec2f(q.x * 0.018, q.y * 0.07), 4);
@@ -11,8 +12,16 @@ fn timber(p: vec2f, along: bool) -> Ink {
     return out;
 }
 
-fn paint(p: vec2f) -> Ink {
-    let c = HALF - abs(p);
+fn head(p: vec2f) -> Ink {
+    return chest(p, false);
+}
+
+fn combo(p: vec2f) -> Ink {
+    return chest(p, true);
+}
+
+fn chest(p: vec2f, loud: bool) -> Ink {
+    let c = BOX - abs(p);
     // The boards interlock like fingers.
     let finger = abs(floor(c.y / 4.5)) % 2.0 > 0.5;
     let side = c.x < EDGE && (c.y > EDGE || finger);
@@ -27,8 +36,12 @@ fn paint(p: vec2f) -> Ink {
     let q = select(f.p.y, f.p.x, w.y > 0.5);
     let strand = 0.5 + 0.5 * cos(q / 5.2 * 2.0 * TAU);
     var cane = cloth(mix(hex(0xA87A40), hex(0xE6C188), 0.35 * w.z + 0.65 * strand), 0.25 + 0.75 * w.x);
-    cane.color *= 1.0 - 0.22 * speaker(f.p, 48.0);
     cane.rough = 0.5;
-    out = over(out, recess(cane, f), fill(f.d));
+    if loud {
+        let one = rig(f, vec2f(1.0), metal(hex(0xD9A860), 0.25));
+        out = over(out, veil(f, one, cane, w.x), fill(f.d));
+    } else {
+        out = over(out, recess(cane, f), fill(f.d));
+    }
     return over(out, ink(hex(0x1A0D06)), line(f.d, 1.0));
 }

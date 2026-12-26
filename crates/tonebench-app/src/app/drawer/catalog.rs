@@ -16,15 +16,16 @@ pub enum Item {
     Effect(&'static Descriptor),
     /// An amp or cab.
     Model(Arc<Model>),
-    /// Adds files for this effect to the list.
-    Add(&'static Descriptor),
+    /// Adds files for this effect to the list, from this section.
+    Add(&'static Descriptor, Kind),
 }
 
 impl Item {
     /// The section it is in.
     pub fn kind(&self) -> Kind {
         match self {
-            Self::Effect(effect) | Self::Add(effect) => effect.kind,
+            Self::Effect(effect) => effect.kind,
+            Self::Add(_, kind) => *kind,
             Self::Model(model) => model.kind,
         }
     }
@@ -34,18 +35,16 @@ impl Item {
         match self {
             Self::Effect(effect) => Some(Gear::from(*effect)),
             Self::Model(model) => Some(Gear::from(&**model)),
-            Self::Add(_) => None,
+            Self::Add(..) => None,
         }
     }
 }
 
-/// Every kind of gear there is, in order. No effect is an amp and cab in one, so
-/// that section is there once a capture of one is.
-pub fn sections(models: &[Arc<Model>]) -> Vec<Kind> {
+/// Every kind of gear there is, in order. No effect is an amp and cab in one, but
+/// captures are.
+pub fn sections() -> Vec<Kind> {
     let effects = effects::all().map(|effect| effect.kind);
-    let mut kinds: Vec<_> = effects
-        .chain(models.iter().map(|model| model.kind))
-        .collect();
+    let mut kinds: Vec<_> = effects.chain([Kind::AmpCab]).collect();
     kinds.sort_unstable();
     kinds.dedup();
     kinds
@@ -79,13 +78,16 @@ pub fn matching(
         let (name, kind) = (effect.name, effect.kind.plural());
         if effects::file_need(effect).is_some() {
             // Not of use without a file, so its files are listed instead.
-            let title = format!("add {kind} model").to_lowercase();
-            if has_all(&title) {
-                found.push(Match {
-                    item: Item::Add(effect),
-                    is_close: true,
-                    order: (0, String::new()),
-                });
+            let full_rigs = (effect.kind == Kind::Amp).then_some(Kind::AmpCab);
+            for kind in [effect.kind].into_iter().chain(full_rigs) {
+                let title = format!("add {} model", kind.plural()).to_lowercase();
+                if has_all(&title) {
+                    found.push(Match {
+                        item: Item::Add(effect, kind),
+                        is_close: true,
+                        order: (0, String::new()),
+                    });
+                }
             }
         } else if wanted(effect) {
             let inspired = effect.inspired_by.unwrap_or_default();

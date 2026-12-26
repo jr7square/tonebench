@@ -1,5 +1,5 @@
 // Brushed steel, cut open in slanted blades and lit in blue from behind.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 1.0, 2.0);
     let brushed = 0.82 + 0.18 * noise(vec2f(f.p.x * 0.6, f.p.y * 9.0));
     var sheet = metal(hex(0x9DA2A9) * brushed, 0.3);

@@ -79,6 +79,7 @@ pub(super) fn design(cab: Cab) -> Design {
     let chrome = KnobStyle::Capped(rgb(0xD6DADF));
     let look = |size: [f32; 2], cover, panel, ink, knob, lamp| Design {
         size: Vec2::from(size),
+        stand: 0.0,
         corner: 6.0,
         cover,
         place: Place::Below,

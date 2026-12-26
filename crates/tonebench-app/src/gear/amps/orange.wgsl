@@ -1,5 +1,5 @@
 // Basket cloth in a cream frame, all in bright covering.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 5.0, 3.0);
     let w = weave(f.p, 3.0);
     let q = weave(f.p, 1.0);

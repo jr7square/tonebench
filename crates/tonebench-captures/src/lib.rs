@@ -12,6 +12,7 @@ mod convolver;
 mod nam;
 mod network;
 mod resample;
+mod speaker;
 mod tone;
 mod wav;
 
@@ -20,6 +21,7 @@ use std::{fs::File, io::Read, path::Path};
 pub use about::{About, about_nam};
 pub use cab::load_cab;
 pub use nam::load_nam;
+pub use speaker::is_full_rig;
 use tonebench_dsp::{Descriptor, Effect};
 
 /// The effects in this crate.

@@ -17,104 +17,182 @@ use super::design::rgb;
 use super::{is_switch, pedal};
 use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
 
-macro_rules! looks {
-    ($($(#[$doc:meta])* $look:ident = $name:literal, $about:literal);* $(;)?) => {
-        /// What the gear of a capture looks like.
+macro_rules! amps {
+    ($($(#[$doc:meta])* $amp:ident = $name:literal, $head:literal, $rig:literal, $paint:literal);* $(;)?) => {
+        /// A family of amps.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum Look {
-            $($(#[$doc])* $look,)*
-            /// A stompbox in one of the usual colours.
-            Pedal(Paint),
-            /// A speaker cabinet.
-            Cab(Cab),
+        pub enum Amp {
+            $($(#[$doc])* $amp,)*
         }
 
-        impl Look {
-            /// Every look there is.
-            pub fn all() -> impl Iterator<Item = Self> {
-                let amps = [$(Self::$look),*].into_iter();
-                let cabs = Cab::ALL.iter().copied().map(Self::Cab);
-                amps.chain(Paint::ALL.map(Self::Pedal)).chain(cabs)
-            }
+        impl Amp {
+            const ALL: &[Self] = &[$(Self::$amp),*];
 
-            /// The effect that plays captures of such gear.
-            pub fn effect_id(self) -> &'static str {
-                match self {
-                    Self::Cab(_) => "cab",
-                    _ => "nam",
+            fn id(self, form: Form) -> &'static str {
+                match (self, form) {
+                    $((Self::$amp, Form::Head) => concat!("amp-", $name),
+                    (Self::$amp, Form::Rig) => concat!("rig-", $name),)*
                 }
             }
 
-            /// Tells it from all others.
-            pub fn id(self) -> &'static str {
-                match self {
-                    $(Self::$look => concat!("amp-", $name),)*
-                    Self::Pedal(paint) => paint.id(),
-                    Self::Cab(cab) => cab.id(),
+            fn about(self, form: Form) -> &'static str {
+                match (self, form) {
+                    $((Self::$amp, Form::Head) => $head,
+                    (Self::$amp, Form::Rig) => $rig,)*
                 }
             }
 
-            /// Says what sort of gear it is.
-            pub fn about(self) -> &'static str {
-                match self {
-                    $(Self::$look => $about,)*
-                    Self::Pedal(_) => "Pedal capture",
-                    Self::Cab(cab) => cab.about(),
-                }
-            }
-
-            fn art(self) -> Art {
-                match self {
-                    $(Self::$look => Art {
-                        name: concat!("amp-", $name),
-                        source: concat!(
-                            include_str!("common.wgsl"),
-                            include_str!(concat!($name, ".wgsl")),
-                        ),
-                    },)*
-                    Self::Pedal(_) => Art {
-                        name: "captured-pedal",
-                        source: include_str!("pedal.wgsl"),
-                    },
-                    Self::Cab(cab) => cab.art(),
+            fn source(self, form: Form) -> &'static str {
+                match (self, form) {
+                    $((Self::$amp, Form::Head) => concat!(
+                        include_str!("common.wgsl"),
+                        include_str!("cabs.wgsl"),
+                        include_str!(concat!($name, ".wgsl")),
+                        "fn paint(p: vec2f) -> Ink { return head(p); }",
+                    ),
+                    (Self::$amp, Form::Rig) => concat!(
+                        include_str!("common.wgsl"),
+                        include_str!("cabs.wgsl"),
+                        include_str!(concat!($name, ".wgsl")),
+                        "fn paint(p: vec2f) -> Ink { ", $paint, " }",
+                    ),)*
                 }
             }
         }
     };
 }
 
-looks!(
-    /// American combos of the sixties: black, with silver cloth.
-    Blackface = "blackface", "American combo of the sixties";
-    /// American combos of the fifties, in lacquered tweed.
-    Tweed = "tweed", "American combo of the fifties";
-    /// British heads: black with gold piping and a gold panel.
-    Plexi = "plexi", "British head";
-    /// British combos with diamonds in their cloth.
-    Chime = "chime", "British combo";
-    /// Heads behind a sheet of tread plate.
-    Rectifier = "rectifier", "Californian high-gain head";
-    /// Small Californian combos in hardwood and wicker.
-    Hardwood = "hardwood", "Californian combo";
-    /// Black heads with a steel mesh and a silver panel.
-    Block = "block", "American high-gain head";
-    /// Ivory heads with a black mesh.
-    Ivory = "ivory", "Modern high-gain head";
-    /// Bright orange heads.
-    Orange = "orange", "British head in orange";
-    /// Black British heads with white piping.
-    Stage = "stage", "Loud and clean British head";
-    /// Grey solid-state combos.
-    Jazz = "jazz", "Solid-state combo";
-    /// Bass heads with blue and silver cloth.
-    Bass = "bass", "Bass head";
-    /// Hand-made heads in suede.
-    Boutique = "boutique", "Hand-made head";
-    /// Hot-rodded heads in purple.
-    Lead = "lead", "Hot-rodded lead head";
-    /// German heads in steel, lit from inside.
-    Steel = "steel", "German high-gain head";
+// The last text paints the amp with its speakers: a combo, which has its controls on
+// top, or a head on its cabinet.
+amps!(
+    /// American amps of the sixties: black, with silver cloth.
+    Blackface = "blackface", "American head of the sixties", "American combo of the sixties",
+        "ABOVE = true; return silver(p);";
+    /// American amps of the fifties, in lacquered tweed.
+    Tweed = "tweed", "American head of the fifties", "American combo of the fifties",
+        "ABOVE = true; return tweed(p);";
+    /// British amps: black with gold piping and a gold panel.
+    Plexi = "plexi", "British head", "British stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, british(to_cab(p)));";
+    /// British amps with diamonds in their cloth.
+    Chime = "chime", "Chiming British head", "British combo",
+        "ABOVE = true; return diamonds(p);";
+    /// Amps behind a sheet of tread plate.
+    Rectifier = "rectifier", "Californian high-gain head", "Californian high-gain stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, mesh(to_cab(p)));";
+    /// Small Californian amps in hardwood and wicker.
+    Hardwood = "hardwood", "Californian head", "Californian combo",
+        "return combo(p);";
+    /// Black amps with a steel mesh and a silver panel.
+    Block = "block", "American high-gain head", "American high-gain stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, mesh(to_cab(p)));";
+    /// Ivory amps with a black mesh.
+    Ivory = "ivory", "Modern high-gain head", "Modern high-gain stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, mesh(to_cab(p)));";
+    /// Bright orange amps.
+    Orange = "orange", "British head in orange", "British stack in orange",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, basket(to_cab(p)));";
+    /// Black British amps with white piping.
+    Stage = "stage", "Loud and clean British head", "Loud and clean British stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, cabinet(to_cab(p)));";
+    /// Grey solid-state amps.
+    Jazz = "jazz", "Solid-state head", "Solid-state combo",
+        "return combo(p);";
+    /// Bass amps with blue and silver cloth.
+    Bass = "bass", "Bass head", "Bass stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, checked(to_cab(p), vec2f(4.0, 2.0)));";
+    /// Hand-made amps in suede.
+    Boutique = "boutique", "Hand-made head", "Hand-made stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, cabinet(to_cab(p)));";
+    /// Hot-rodded amps in purple.
+    Lead = "lead", "Hot-rodded lead head", "Hot-rodded lead stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, mesh(to_cab(p)));";
+    /// German amps in steel, lit from inside.
+    Steel = "steel", "German high-gain head", "German high-gain stack",
+        "if on_head(p) { return head(to_head(p)); } return stand(p, mesh(to_cab(p)));";
+    /// One that is like no other, or not known.
+    Plain = "plain", "Amp head", "Amp and cab in one",
+        "return combo(p);";
 );
+
+/// How much of an amp was captured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Form {
+    /// Only the head, which needs a cabinet after it.
+    Head,
+    /// The amp with its speakers.
+    Rig,
+}
+
+/// What the gear of a capture looks like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Look {
+    /// An amp without speakers.
+    Head(Amp),
+    /// An amp with its speakers: a combo, or a head on its cabinet.
+    Rig(Amp),
+    /// A stompbox in one of the usual colours.
+    Pedal(Paint),
+    /// A speaker cabinet.
+    Cab(Cab),
+}
+
+impl Look {
+    /// Every look there is.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let amps = Amp::ALL.iter().copied();
+        let cabs = Cab::ALL.iter().copied().map(Self::Cab);
+        amps.flat_map(|amp| [Self::Head(amp), Self::Rig(amp)])
+            .chain(Paint::ALL.map(Self::Pedal))
+            .chain(cabs)
+    }
+
+    /// The effect that plays captures of such gear.
+    pub fn effect_id(self) -> &'static str {
+        match self {
+            Self::Cab(_) => "cab",
+            _ => "nam",
+        }
+    }
+
+    /// Tells it from all others.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Head(amp) => amp.id(Form::Head),
+            Self::Rig(amp) => amp.id(Form::Rig),
+            Self::Pedal(paint) => paint.id(),
+            Self::Cab(cab) => cab.id(),
+        }
+    }
+
+    /// Says what sort of gear it is.
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Head(amp) => amp.about(Form::Head),
+            Self::Rig(amp) => amp.about(Form::Rig),
+            Self::Pedal(_) => "Pedal capture",
+            Self::Cab(cab) => cab.about(),
+        }
+    }
+
+    fn art(self) -> Art {
+        let source = match self {
+            Self::Head(amp) => amp.source(Form::Head),
+            Self::Rig(amp) => amp.source(Form::Rig),
+            Self::Pedal(_) => {
+                return Art {
+                    name: "captured-pedal",
+                    source: include_str!("pedal.wgsl"),
+                };
+            }
+            Self::Cab(cab) => return cab.art(),
+        };
+        Art {
+            name: self.id(),
+            source,
+        }
+    }
+}
 
 /// The colour of a stompbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -175,6 +253,11 @@ const BORDER: f32 = 9.0;
 const PANEL: f32 = 38.0;
 /// Panel space at each end, for the lamp and the switch.
 const END: f32 = 28.0;
+/// Heads are low and wide. Bass heads are a little larger.
+const HEAD: Vec2 = Vec2::new(238.0, 122.0);
+const COMBO: Vec2 = Vec2::new(226.0, 208.0);
+/// Height of the cabinet below a head. `common.wgsl` has the same.
+const STAND: f32 = 142.0;
 
 /// Where the controls are.
 #[derive(Clone, Copy, PartialEq)]
@@ -185,6 +268,8 @@ enum Place {
 
 struct Design {
     size: Vec2,
+    /// How much of its height is a cabinet below the amp.
+    stand: f32,
     corner: f32,
     cover: Finish,
     place: Place,
@@ -195,14 +280,48 @@ struct Design {
 }
 
 fn design(look: Look) -> Design {
-    let head = Vec2::new(236.0, 138.0);
-    let combo = Vec2::new(226.0, 172.0);
+    let (amp, form) = match look {
+        Look::Head(amp) => (amp, Form::Head),
+        Look::Rig(amp) => (amp, Form::Rig),
+        Look::Cab(cab) => return cabs::design(cab),
+        Look::Pedal(paint) => return stompbox_design(paint),
+    };
+    let mut design = amp_design(amp);
+    match (form, design.place) {
+        (Form::Head, _) => {}
+        (Form::Rig, Place::Above) => design.size = COMBO,
+        (Form::Rig, Place::Below) => {
+            design.size.y += STAND;
+            design.stand = STAND;
+        }
+    }
+    design
+}
+
+fn stompbox_design(paint: Paint) -> Design {
+    let (cover, ink) = paint.colors();
+    Design {
+        size: Vec2::new(116.0, pedal::LENGTH),
+        stand: 0.0,
+        corner: 6.0,
+        cover,
+        place: Place::Above,
+        panel: cover,
+        ink,
+        knob: KnobStyle::Fluted,
+        lamp: rgb(0xFF2A1A),
+    }
+}
+
+/// That of a head. Where its controls are above, the whole amp is a combo.
+fn amp_design(amp: Amp) -> Design {
     let black = Finish::Tolex(rgb(0x19191B));
     let (cream, coal) = (rgb(0xF5EBD3), rgb(0x141416));
     let red = rgb(0xFF2A1A);
-    match look {
-        Look::Blackface => Design {
-            size: combo,
+    match amp {
+        Amp::Blackface => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: black,
             place: Place::Above,
@@ -211,8 +330,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Bakelite,
             lamp: red,
         },
-        Look::Tweed => Design {
-            size: combo,
+        Amp::Tweed => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 7.0,
             cover: Finish::PowderCoat(rgb(0xC79A4E)),
             place: Place::Above,
@@ -221,8 +341,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Pointer(rgb(0x1A1413)),
             lamp: red,
         },
-        Look::Plexi => Design {
-            size: head,
+        Amp::Plexi => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: black,
             place: Place::Below,
@@ -231,8 +352,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Capped(rgb(0xE2B75C)),
             lamp: red,
         },
-        Look::Chime => Design {
-            size: combo,
+        Amp::Chime => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: black,
             place: Place::Above,
@@ -241,8 +363,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Pointer(rgb(0x121214)),
             lamp: red,
         },
-        Look::Rectifier => Design {
-            size: head,
+        Amp::Rectifier => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: Finish::Tolex(rgb(0x121214)),
             place: Place::Below,
@@ -251,8 +374,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Metal,
             lamp: red,
         },
-        Look::Hardwood => Design {
-            size: combo,
+        Amp::Hardwood => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: Finish::PowderCoat(rgb(0x7A4322)),
             place: Place::Above,
@@ -261,8 +385,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Fluted,
             lamp: red,
         },
-        Look::Block => Design {
-            size: head,
+        Amp::Block => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: black,
             place: Place::Below,
@@ -271,8 +396,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Fluted,
             lamp: red,
         },
-        Look::Ivory => Design {
-            size: head,
+        Amp::Ivory => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: Finish::Tolex(rgb(0xDDD4BD)),
             place: Place::Below,
@@ -281,8 +407,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Cream,
             lamp: rgb(0x3D8BFF),
         },
-        Look::Orange => Design {
-            size: head,
+        Amp::Orange => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 6.0,
             cover: Finish::Tolex(rgb(0xE8641A)),
             place: Place::Below,
@@ -291,8 +418,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Fluted,
             lamp: rgb(0xFF7A1F),
         },
-        Look::Stage => Design {
-            size: head,
+        Amp::Stage => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 4.0,
             cover: Finish::Tolex(rgb(0x141416)),
             place: Place::Below,
@@ -301,8 +429,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Pointer(rgb(0x0F0F10)),
             lamp: red,
         },
-        Look::Jazz => Design {
-            size: combo,
+        Amp::Jazz => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 4.0,
             cover: Finish::Tolex(rgb(0x3A3D40)),
             place: Place::Above,
@@ -311,8 +440,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Capped(rgb(0xC6CBD1)),
             lamp: red,
         },
-        Look::Bass => Design {
-            size: Vec2::new(244.0, 142.0),
+        Amp::Bass => Design {
+            size: Vec2::new(246.0, 126.0),
+            stand: 0.0,
             corner: 5.0,
             cover: black,
             place: Place::Below,
@@ -321,8 +451,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Capped(rgb(0xD6DADF)),
             lamp: red,
         },
-        Look::Boutique => Design {
-            size: head,
+        Amp::Boutique => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 6.0,
             cover: Finish::PowderCoat(rgb(0x6E6A66)),
             place: Place::Below,
@@ -331,8 +462,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Capped(rgb(0xDDB468)),
             lamp: rgb(0xFFB347),
         },
-        Look::Lead => Design {
-            size: head,
+        Amp::Lead => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 5.0,
             cover: Finish::Tolex(rgb(0x4B2A66)),
             place: Place::Below,
@@ -341,8 +473,9 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Pointer(rgb(0xEDE8DC)),
             lamp: red,
         },
-        Look::Steel => Design {
-            size: head,
+        Amp::Steel => Design {
+            size: HEAD,
+            stand: 0.0,
             corner: 4.0,
             cover: Finish::Tolex(rgb(0x131416)),
             place: Place::Below,
@@ -351,20 +484,17 @@ fn design(look: Look) -> Design {
             knob: KnobStyle::Metal,
             lamp: rgb(0x4DA8FF),
         },
-        Look::Cab(cab) => cabs::design(cab),
-        Look::Pedal(paint) => {
-            let (cover, ink) = paint.colors();
-            Design {
-                size: Vec2::new(116.0, pedal::LENGTH),
-                corner: 6.0,
-                cover,
-                place: Place::Above,
-                panel: cover,
-                ink,
-                knob: KnobStyle::Fluted,
-                lamp: red,
-            }
-        }
+        Amp::Plain => Design {
+            size: HEAD,
+            stand: 0.0,
+            corner: 6.0,
+            cover: Finish::Tolex(rgb(0x1D1C1F)),
+            place: Place::Above,
+            panel: Finish::BrushedMetal(rgb(0x2B2A2C)),
+            ink: rgb(0xFFF0D2),
+            knob: KnobStyle::Capped(rgb(0xE2B468)),
+            lamp: rgb(0xFF7A1F),
+        },
     }
 }
 
@@ -374,11 +504,13 @@ pub fn face(effect: &Descriptor, look: Look) -> Face {
     if let Look::Pedal(_) = look {
         return stompbox(effect, look, &design);
     }
-    let Design { size, ink, .. } = design;
+    let Design {
+        size, stand, ink, ..
+    } = design;
     let mut builder = Builder::new(size);
     let y = match design.place {
         Place::Above => BORDER + PANEL / 2.0,
-        Place::Below => size.y - BORDER - PANEL / 2.0,
+        Place::Below => size.y - stand - BORDER - PANEL / 2.0,
     };
     let panel = Vec2::new(size.x - 2.0 * BORDER, PANEL);
     builder.plate(0.0, y, panel, 2.0, 0.8, design.panel);

@@ -3,6 +3,51 @@
 
 const EDGE: f32 = 9.0;
 const PANEL: f32 = 38.0;
+// Height of the cabinet that a head stands on. `mod.rs` has the same.
+const STAND: f32 = 142.0;
+
+// The box that is painted: half its size, whether its panel is above, and the room
+// for that. A head on its cabinet is two of them.
+var<private> BOX: vec2f = HALF;
+var<private> ABOVE: bool = false;
+var<private> ROOM: f32 = PANEL + 4.0;
+
+fn on_head(p: vec2f) -> bool {
+    return p.y < HALF.y - STAND;
+}
+
+fn to_head(p: vec2f) -> vec2f {
+    BOX = vec2f(HALF.x, HALF.y - 0.5 * STAND);
+    return p + vec2f(0.0, 0.5 * STAND);
+}
+
+// The cabinet has no panel.
+fn to_cab(p: vec2f) -> vec2f {
+    BOX = vec2f(HALF.x, 0.5 * STAND);
+    ROOM = 0.0;
+    return p - vec2f(0.0, HALF.y - 0.5 * STAND);
+}
+
+// Puts the head on its cabinet: there is a gap between them, and a shadow.
+fn stand(p: vec2f, cab: Ink) -> Ink {
+    let y = p.y - (HALF.y - STAND);
+    var shade = ink(vec3f(0.0));
+    shade.rough = 0.9;
+    shade.height = 0.0;
+    var out = over(cab, shade, 0.7 * exp(-y / 4.0));
+    let foot = abs(abs(p.x) - HALF.x + 26.0) - 9.0;
+    let gap = over(shade, ink(hex(0x1C1C1E)), fill(foot));
+    return over(out, gap, fill(y - 3.0));
+}
+
+// Distance to the outline of the panel, for what runs around it.
+fn panel(p: vec2f) -> f32 {
+    if ROOM == 0.0 {
+        return 1e3;
+    }
+    let y = (BOX.y - EDGE - 0.5 * PANEL) * select(1.0, -1.0, ABOVE);
+    return box(p - vec2f(0.0, y), vec2f(BOX.x - EDGE, 0.5 * PANEL), 3.0);
+}
 
 struct Front {
     // Distance to its outline, negative inside.
@@ -14,10 +59,10 @@ struct Front {
 
 // The front, below or above the panel.
 fn front(p: vec2f, panel_above: bool, inset: f32, corner: f32) -> Front {
-    let room = PANEL + 4.0;
-    let top = -HALF.y + EDGE + select(0.0, room, panel_above);
-    let bottom = HALF.y - EDGE - select(room, 0.0, panel_above);
-    let half = vec2f(HALF.x - EDGE, 0.5 * (bottom - top)) - inset;
+    let above = panel_above || ABOVE;
+    let top = -BOX.y + EDGE + select(0.0, ROOM, above);
+    let bottom = BOX.y - EDGE - select(ROOM, 0.0, above);
+    let half = vec2f(BOX.x - EDGE, 0.5 * (bottom - top)) - inset;
     let q = p - vec2f(0.0, 0.5 * (top + bottom));
     return Front(box(q, half, corner), q, half);
 }
@@ -81,7 +126,7 @@ fn cord(out: Ink, d: f32, width: f32, cord_: Ink) -> Ink {
 
 // Metal or plastic on the corners of the box.
 fn corners(out: Ink, p: vec2f, size: f32, guard_: Ink) -> Ink {
-    let c = HALF - abs(p);
+    let c = BOX - abs(p);
     let guard = max(max(c.x, c.y) - size, (c.x + c.y) - size * 1.35);
     let rivet = length(c - vec2f(size * 0.46)) - 1.3;
     var g = guard_;
@@ -98,10 +143,3 @@ fn holes(p: vec2f, pitch: f32, radius: f32) -> f32 {
     let b = (fract(p / cell + 0.5) - 0.5) * cell;
     return sqrt(min(dot(a, a), dot(b, b))) - radius;
 }
-
-// How much a round speaker behind cloth shows: a soft ring.
-fn speaker(p: vec2f, radius: f32) -> f32 {
-    let r = length(p);
-    return smoothstep(radius + 2.0, radius - 3.0, r) * (0.75 + 0.25 * smoothstep(radius * 0.2, radius, r));
-}
-

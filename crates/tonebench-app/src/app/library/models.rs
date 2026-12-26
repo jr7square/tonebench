@@ -15,7 +15,7 @@ use std::{
 
 use eframe::egui;
 use tempfile::NamedTempFile;
-use tonebench_captures::{About, about_nam, load_cab, load_nam};
+use tonebench_captures::{About, about_nam, is_full_rig, load_cab, load_nam};
 use tonebench_dsp::{Descriptor, Kind};
 use tonebench_engine::{BlockId, PresetBlock};
 
@@ -83,10 +83,10 @@ impl Model {
             try_out(effect, path)?;
             About::default()
         };
-        let look = gear::recognise(path, &about);
         let included = starter::included(&sha256);
+        let is_amp_cab = effect.id == "nam" && is_full_rig(path, &about);
+        let look = gear::recognise(path, &about, is_amp_cab);
         let name = label(path);
-        let is_amp_cab = effect.id == "nam" && is_full_rig(&about.kind);
         let kind = if is_amp_cab {
             Kind::AmpCab
         } else {
@@ -109,7 +109,8 @@ impl Model {
         ];
         Ok(Self {
             title: title.join(" ").to_lowercase(),
-            about: included.map_or_else(|| describe(effect, &about, look), str::to_owned),
+            about: included
+                .map_or_else(|| describe(effect, &about, look, is_amp_cab), str::to_owned),
             included: included.is_some(),
             real: fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
             path: path.to_owned(),
@@ -136,29 +137,19 @@ pub fn label(path: &Path) -> String {
     words.join(" ")
 }
 
-/// Whether a `.nam` capture's `gear_type` represents a full amp + cabinet rig.
-fn is_full_rig(kind: &str) -> bool {
-    matches!(
-        kind.trim().to_ascii_lowercase().as_str(),
-        "amp_cab" | "amp+cab" | "full_rig" | "full rig"
-    )
-}
-
 /// Puts what a file says about itself on one line.
-fn describe(effect: &Descriptor, about: &About, look: Option<Look>) -> String {
+fn describe(effect: &Descriptor, about: &About, look: Option<Look>, full_rig: bool) -> String {
     if effect.id != "nam" {
         return look
             .map_or("Cabinet impulse response", Look::about)
             .to_owned();
     }
-    let full_rig = is_full_rig(&about.kind);
     let model = format!("{} {}", about.make, about.model);
     let gear = match (model.trim(), look, full_rig) {
         ("", Some(look), true) => format!("{} (no cab needed)", look.about()),
         ("", Some(look), false) => look.about().to_owned(),
-        ("", None, true) => "Amp + Cab capture (no cab needed)".to_owned(),
-        ("", None, false) => "Amp capture".to_owned(),
-        (model, _, true) => format!("{model} (amp + cab)"),
+        ("", None, _) => "Amp capture".to_owned(),
+        (model, _, true) => format!("{model} (no cab needed)"),
         (model, _, false) => model.to_owned(),
     };
     let tone = about.tone.replace('_', " ");
@@ -351,8 +342,8 @@ impl Shelf {
         let folder = from.parent().and_then(Path::file_name);
         match folder {
             Some(folder)
-                if gear::recognise(&here, &about).is_none()
-                    && gear::recognise(from, &about).is_some() =>
+                if gear::recognise(&here, &about, false).is_none()
+                    && gear::recognise(from, &about, false).is_some() =>
             {
                 safe_name(&format!("{} {name}", folder.to_string_lossy()))
             }

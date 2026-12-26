@@ -10,7 +10,7 @@ use std::{
 };
 
 use eframe::egui::{self, ViewportCommand};
-use tonebench_captures::about_nam;
+use tonebench_captures::{about_nam, is_full_rig};
 use tonebench_engine::{BlockId, Error, Preset};
 
 use super::{
@@ -546,7 +546,8 @@ impl Shell {
                 let capture = effects::for_file(&file.path).is_some_and(|e| e.id == "nam");
                 let about = capture.then(|| about_nam(&file.path).ok()).flatten();
                 let about = about.unwrap_or_default();
-                let look = gear::recognise(&file.path, &about);
+                let full_rig = capture && is_full_rig(&file.path, &about);
+                let look = gear::recognise(&file.path, &about, full_rig);
                 Done::Recognised(file, look)
             });
         }

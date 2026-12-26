@@ -25,10 +25,12 @@ See [the design and roadmap](docs/DESIGN.md).
   times stay in milliseconds
 - Mono or stereo for every block
 - Cabinets look like the ones they were made of, with the right number of speakers
-- Captures look like the kind of amp they were made of, with gain, bass, mid, treble
-  and volume knobs
+- Captures look like the kind of amp they were made of: only a head if a cab has to
+  follow, or a combo or stack if its speakers were captured too. Tonebench listens to
+  each capture to tell which it is
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
-- Six ready-made rigs to start from, with seven amp captures and ten cabinets
+- Six ready-made rigs to start from, with six amp heads, eight full amps
+  that need no cab, and ten cabinets
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
 - Tap tempo and note lengths: every delay has a TAP button and a display under it.

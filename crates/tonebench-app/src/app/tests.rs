@@ -27,7 +27,7 @@ use super::{
     library::models::{Gear, Purpose},
     offscreen::Harness,
 };
-use crate::gear::{self, Cab, Look};
+use crate::gear::{self, Amp, Cab, Look};
 
 const SCALE: f32 = 1.6;
 
@@ -122,9 +122,9 @@ pub(super) fn gear(harness: &mut Harness, name: &str) -> Pos2 {
     let effect = effects.find(|effect| effect.name == name);
     let models = harness.shell.library.models.as_deref().unwrap_or_default();
     let model = models.iter().find(|model| model.name == name);
-    let kind = (effect.or(model.map(|model| model.effect)))
-        .expect(name)
-        .kind;
+    let kind = (effect.map(|effect| effect.kind))
+        .or(model.map(|model| model.kind))
+        .expect(name);
     if harness.shell.open_section != Some(kind) {
         click_section(harness, kind);
     }
@@ -483,9 +483,9 @@ fn a_capture_makes_the_amp_look_like_the_real_one() {
         ..Gear::from(effect)
     };
     for (file, look) in [
-        ("British Crunch.nam", Look::Plexi),
-        ("American Clean.nam", Look::Blackface),
-        ("Solid-State Clean.nam", Look::Jazz),
+        ("British Crunch.nam", Look::Head(Amp::Plexi)),
+        ("American Clean.nam", Look::Head(Amp::Blackface)),
+        ("Solid-State Clean.nam", Look::Rig(Amp::Jazz)),
     ] {
         harness.shell.swap(&ctx, nam, &play(&files.join(file)));
         harness.settle().unwrap();
@@ -496,7 +496,10 @@ fn a_capture_makes_the_amp_look_like_the_real_one() {
     harness.settle().unwrap();
     assert_eq!(size(&harness), plain);
     command(&mut harness, Key::Z);
-    assert_eq!(size(&harness), gear::captured_face(effect, Look::Jazz).size);
+    assert_eq!(
+        size(&harness),
+        gear::captured_face(effect, Look::Rig(Amp::Jazz)).size
+    );
 }
 
 #[test]

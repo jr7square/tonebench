@@ -1,5 +1,5 @@
 // Silver and blue cloth in a broad frame of brushed aluminium.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 5.0, 2.0);
     let w = weave(f.p, 1.7);
     var silver = mix(hex(0x9FA8B0), hex(0xE4E9EC), w.z);

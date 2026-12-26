@@ -1,5 +1,5 @@
 // A black punched grille behind two rails, in ivory covering.
-fn paint(p: vec2f) -> Ink {
+fn head(p: vec2f) -> Ink {
     let f = front(p, false, 1.5, 3.0);
     let hole = holes(f.p, 3.4, 1.15);
     var sheet = ink(hex(0x1A1A1D));
