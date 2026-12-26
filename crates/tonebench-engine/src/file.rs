@@ -3,7 +3,8 @@
 use std::{
     collections::VecDeque,
     error::Error,
-    fmt, io,
+    fmt,
+    io::{self, Read},
     panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
@@ -17,6 +18,8 @@ use crate::{BlockId, PresetFile};
 
 /// Files loaded at the same time.
 const WORKERS: usize = 4;
+/// Largest file read. Loaders may allow less.
+const MAX_FILE: u64 = 64 << 20;
 
 /// Any error a loader wants to report. Its message is shown to the player.
 pub type LoadError = Box<dyn Error + Send + Sync>;
@@ -243,17 +246,26 @@ pub(crate) fn prepare(effect: &mut dyn Effect, values: &[f32]) {
     effect.reset();
 }
 
+/// SHA-256 of a file, which must be of a kind and size that can be loaded.
 fn hash(path: &Path) -> io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    // Checked before opening, because opening a pipe can block for ever.
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::other("not a regular file"));
+    }
+    let mut file = std::fs::File::open(path)?.take(MAX_FILE + 1);
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 16];
     loop {
-        match io::Read::read(&mut file, &mut buffer) {
+        match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => hasher.update(&buffer[..read]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error),
         }
+    }
+    if file.limit() == 0 {
+        let reason = format!("the file is larger than {} MB", MAX_FILE >> 20);
+        return Err(io::Error::other(reason));
     }
     let digest = hasher.finalize();
     Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())

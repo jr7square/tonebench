@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{Folder, Rig};
 use tonebench_engine::{Error, FileStatus, Preset, PresetError};
 
@@ -81,6 +83,46 @@ fn unusable_files_are_reported_and_pass_sound() {
     let gain = rig.add("gain", &[]);
     let refused = rig.controller.set_file(gain, &bad);
     assert_eq!(refused, Err(Error::NoFile("gain")));
+}
+
+/// Reading one of these never ends, and there are as many as worker threads.
+#[cfg(unix)]
+#[test]
+fn pipes_and_devices_are_refused_and_do_not_stop_loading() {
+    let folder = Folder::new("pipe");
+    let pipe = folder.0.join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let device = std::path::PathBuf::from("/dev/zero");
+    let good = folder.file("good", "gain 0.5");
+    let mut rig = Rig::new();
+    for path in [&pipe, &device, &pipe, &device, &good] {
+        let id = rig.add("capture", &[]);
+        rig.controller.set_file(id, path).unwrap();
+    }
+    let start = Instant::now();
+    while rig.controller.is_loading() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still loading");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.controller.collect();
+    }
+    let refused = FileStatus::Failed("not a regular file".to_owned());
+    for index in 0..4 {
+        assert_eq!(status(&rig, index), refused);
+    }
+    assert_eq!(status(&rig, 4), FileStatus::Ready);
+}
+
+#[test]
+fn oversized_files_are_refused() {
+    let folder = Folder::new("oversized");
+    let path = folder.0.join("large");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len((64 << 20) + 1).unwrap();
+    let mut rig = Rig::new();
+    rig.add_file("capture", &path);
+    let refused = FileStatus::Failed("the file is larger than 64 MB".to_owned());
+    assert_eq!(status(&rig, 0), refused);
 }
 
 #[test]
