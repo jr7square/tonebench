@@ -237,9 +237,8 @@ impl Shell {
                 // It is on disk already, unless later edits to it have just taken
                 // its place there. Were it written again right away, a chain that
                 // crashes the application would do so at every start.
-                if !self.library.dropped.contains(&id) {
-                    self.library.guarded = self.unsaved();
-                }
+                let is_on_disk = !self.library.dropped.contains(&id);
+                self.library.guarded = self.unsaved().filter(|_| is_on_disk);
             }
             Err(error) => {
                 let text = format!("Cannot bring back the edits. {}", sentence(error));

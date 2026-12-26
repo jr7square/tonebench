@@ -236,8 +236,11 @@ fn edits_brought_back_twice_survive_a_crash() {
     harness.shell.bring_back(&ctx, id);
     harness.settle().unwrap();
     assert_eq!(harness.shell.session.chain().len(), 2);
-    wait(&mut harness);
-    wait(&mut harness);
+    // The disk takes real time, unlike the frames.
+    until(&mut harness, "copy on disk", |h| {
+        let library = &h.shell.library;
+        !library.guarding && library.guarded.is_some() && library.guarded == h.shell.unsaved()
+    });
     drop(harness);
     let harness = start(root.path());
     let mut sizes = kept(&harness);
