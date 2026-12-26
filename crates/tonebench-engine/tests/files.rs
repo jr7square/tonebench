@@ -4,6 +4,7 @@
 
 mod common;
 
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 use common::{Folder, Rig};
