@@ -949,6 +949,12 @@ impl Session {
         Ok(self.progress)
     }
 
+    /// Whether the engine had no room for all changes when last asked.
+    #[must_use]
+    pub fn is_waiting_for_engine(&self) -> bool {
+        self.progress.busy
+    }
+
     /// Whether the engine holds the same chain.
     #[cfg(test)]
     pub fn is_synced(&self) -> bool {

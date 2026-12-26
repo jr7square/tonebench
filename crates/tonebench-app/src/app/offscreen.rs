@@ -194,13 +194,17 @@ impl Harness {
         elapsed
     }
 
-    /// Draws frames until nothing moves and no file is being read or written.
+    /// Draws frames until nothing moves, no file is being read or written and the
+    /// engine has taken all changes. The last two take real time, unlike frames.
     pub fn settle(&mut self) -> Result<()> {
-        let end = self.time + SETTLE_SECONDS;
+        let mut end = self.time + SETTLE_SECONDS;
         self.frame();
-        while self.shell.files.is_busy() || self.repaint < Duration::from_millis(20) {
-            if self.shell.files.is_busy() {
+        let is_waiting =
+            |shell: &Shell| shell.files.is_busy() || shell.session.is_waiting_for_engine();
+        while is_waiting(&self.shell) || self.repaint < Duration::from_millis(20) {
+            if is_waiting(&self.shell) {
                 std::thread::sleep(Duration::from_millis(1));
+                end = self.time + SETTLE_SECONDS;
             } else {
                 ensure!(self.time < end, "the interface never comes to rest");
             }
