@@ -380,6 +380,18 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_that_hangs_does_not_keep_others_from_saving() {
+        let folder = tempfile::tempdir().unwrap();
+        let hanging = lock(&folder.path().join("settings.toml")).unwrap();
+        let mut store = Store::at(folder.path().to_owned());
+        store.settings.buffer = 256;
+        store.save();
+        drop(store);
+        drop(hanging);
+        assert_eq!(Store::at(folder.path().to_owned()).settings.buffer, 256);
+    }
+
+    #[test]
     fn an_unreadable_file_is_left_alone() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("settings.toml");

@@ -186,6 +186,25 @@ fn a_capture_saved_before_it_was_loaded_is_still_checked() {
 }
 
 #[test]
+fn a_new_preset_knows_a_capture_that_is_not_loaded_yet() {
+    let (root, mut harness) = with_presets(&[]);
+    let amp = harness.shell.session.new_id();
+    let nam = effects::find("nam").unwrap();
+    harness.shell.session.insert(amp, nam, 0).unwrap();
+    (harness.shell.session).set_file(amp, &fixture("lstm.nam"));
+    harness.shell.save_new("Rig");
+    until(&mut harness, "saved", |h| !h.shell.session.is_modified());
+    let saved = files::read(&root.path().join("presets/Rig.toml"))
+        .unwrap()
+        .0;
+    until(&mut harness, "loaded", |h| {
+        h.shell.session.file_hash(amp).is_some()
+    });
+    let hash = saved.blocks[0].file.as_ref().unwrap().sha256.as_deref();
+    assert_eq!(hash, harness.shell.session.file_hash(amp));
+}
+
+#[test]
 fn settings_that_cannot_be_written_are_mentioned() {
     let (root, mut harness) = with_presets(&["A"]);
     fs::create_dir_all(root.path().join("settings.toml/x")).unwrap();

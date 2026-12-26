@@ -127,6 +127,8 @@ were cut short. If the first start is interrupted, the next one adds the rest.
 
 Presets are TOML files in `presets`. Deleted ones move to `presets/deleted`. Edits
 that were not saved are kept in `drafts`, which is also how work survives a crash.
+A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
+it are never used as paths on disk.
 
 The last copy of an edit is only deleted once the edit is somewhere else on disk. So
 closing without saving waits until the edits are kept. If they cannot be, as on a full
@@ -138,8 +140,6 @@ operation, not all later ones.
 
 `settings.toml` belongs to all running copies of the app. Each changes only what the
 player has changed in it, under a lock that the system releases if a copy crashes.
-A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
-it are never used as paths on disk.
 
 ## Amps and cabs
 

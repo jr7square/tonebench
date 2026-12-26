@@ -6,9 +6,9 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Modal, Modifiers, Rect,
-    RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, WidgetInfo,
-    pos2,
+    self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, KeyboardShortcut, Layout, Modal,
+    Modifiers, Rect, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    UiBuilder, WidgetInfo, pos2,
     text::{CCursor, CCursorRange},
     vec2,
 };
@@ -17,7 +17,7 @@ use tonebench_engine::PresetBlock;
 use super::{
     super::{
         Shell, chrome, effects,
-        keys::shortcut,
+        keys::{self, Command, shortcut},
         overlay::popup_frame,
         sentence,
         style::{self, Icon, icon_button},
@@ -38,6 +38,16 @@ const PAGE: isize = 8;
 const LONGEST_NAME: usize = 80;
 /// Pedals drawn in a row.
 const PICTURES: usize = 7;
+
+/// Keys for the chosen row, which its buttons name as well.
+const CHOOSE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Enter);
+const RENAME: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F2);
+const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+const STAR: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::L);
+const DELETE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Delete);
+/// Key for the button under the list.
+const IMPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::I);
 
 /// The open library.
 #[derive(Default)]
@@ -287,6 +297,7 @@ impl Shell {
             index = Some(0);
         }
         let pressed = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        let used = |keys: KeyboardShortcut| pressed(keys.modifiers, keys.logical_key);
         let chosen = index.map(|index| rows[index].1);
         let preset = match chosen {
             Some(Item::Preset(entry, place)) => Some((entry, *place)),
@@ -322,26 +333,26 @@ impl Shell {
         {
             self.follow(ctx, action);
         }
-        if pressed(Modifiers::COMMAND, Key::I) {
+        if used(IMPORT) {
             return Some(Act::Import);
         }
         // With another widget focused, Enter is for that one.
         let focused = ctx.memory(|memory| memory.focused());
         let at_home = focused.is_none_or(|focused| focused == search_id());
-        let enter = at_home && pressed(Modifiers::NONE, Key::Enter);
-        let delete = pressed(Modifiers::COMMAND, Key::Delete)
+        let enter = at_home && used(CHOOSE);
+        let delete = used(DELETE)
             // Deletes text otherwise.
             || !searching && pressed(Modifiers::NONE, Key::Delete);
         match chosen? {
             Item::Preset(entry, _) => {
                 let entry = entry.clone();
-                for (modifiers, key, act) in [
-                    (Modifiers::NONE, Key::F2, Act::Rename as fn(_) -> _),
-                    (Modifiers::COMMAND, Key::D, Act::Duplicate),
-                    (Modifiers::COMMAND, Key::E, Act::Export),
-                    (Modifiers::COMMAND, Key::L, Act::Star),
+                for (keys, act) in [
+                    (RENAME, Act::Rename as fn(_) -> _),
+                    (DUPLICATE, Act::Duplicate),
+                    (EXPORT, Act::Export),
+                    (STAR, Act::Star),
                 ] {
-                    if pressed(modifiers, key) {
+                    if used(keys) {
                         return Some(act(entry));
                     }
                 }
@@ -415,7 +426,7 @@ impl Shell {
             } else if !self.library.listed {
                 ("Looking for presets\u{2026}", String::new())
             } else {
-                let keys = shortcut(Modifiers::COMMAND, Key::S);
+                let keys = keys::label(Command::Save);
                 let text = format!("Save the chain on the board with {keys}");
                 ("No presets yet", text)
             };
@@ -448,7 +459,7 @@ impl Shell {
                 ui.label(RichText::new(format!("{count} {presets}")).color(style::MUTED))
                     .on_hover_text(stepping);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let keys = shortcut(Modifiers::COMMAND, Key::I);
+                    let keys = shortcut(IMPORT);
                     let import = ui.button("Import\u{2026}").on_hover_ui(|ui| {
                         style::hint(ui, "Copy a preset from elsewhere to here", &keys);
                     });
@@ -714,16 +725,10 @@ impl Shell {
 
     /// Buttons of a row, from right to left.
     fn actions(&self, item: &Item) -> Vec<(Icon, &'static str, String, Act)> {
-        let command = |key| shortcut(Modifiers::COMMAND, key);
         match item {
             Item::Preset(entry, place) => {
                 let entry = || entry.clone();
-                let delete = (
-                    Icon::Bin,
-                    "Delete",
-                    command(Key::Delete),
-                    Act::Delete(entry()),
-                );
+                let delete = (Icon::Bin, "Delete", shortcut(DELETE), Act::Delete(entry()));
                 if entry().contents.is_err() {
                     return vec![delete];
                 }
@@ -736,42 +741,42 @@ impl Shell {
                     (
                         Icon::Export,
                         "Export",
-                        command(Key::E),
+                        shortcut(EXPORT),
                         Act::Export(entry()),
                     ),
                     (
                         Icon::Copy,
                         "Duplicate",
-                        command(Key::D),
+                        shortcut(DUPLICATE),
                         Act::Duplicate(entry()),
                     ),
                     (
                         Icon::Pencil,
                         "Rename",
-                        "F2".to_owned(),
+                        shortcut(RENAME),
                         Act::Rename(entry()),
                     ),
-                    (icon, label, command(Key::L), Act::Star(entry())),
+                    (icon, label, shortcut(STAR), Act::Star(entry())),
                 ]
             }
             Item::Draft(kept) => vec![
                 (
                     Icon::Bin,
                     "Drop these edits",
-                    command(Key::Delete),
+                    shortcut(DELETE),
                     Act::Forget(kept.clone()),
                 ),
                 (
                     Icon::Undo,
                     "Bring back",
-                    "Enter".to_owned(),
+                    shortcut(CHOOSE),
                     Act::BringBack(kept.id),
                 ),
             ],
             Item::Deleted(entry) => vec![(
                 Icon::Undo,
                 "Put back",
-                "Enter".to_owned(),
+                shortcut(CHOOSE),
                 Act::PutBack(entry.path.clone()),
             )],
             Item::Heading(_) | Item::DeletedHeading(_) => Vec::new(),

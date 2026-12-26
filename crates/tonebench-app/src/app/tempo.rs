@@ -9,6 +9,7 @@ use tonebench_engine::BlockId;
 
 use super::{
     Shell,
+    keys::{self, Command},
     notes::{self, DIVISIONS, Feel, Note, Synced},
     session::TEMPOS,
     style, value,
@@ -189,13 +190,13 @@ impl Shell {
     }
 
     /// The tap button with its beat light, and the tempo.
-    pub(super) fn tempo_controls(&mut self, ui: &mut Ui, keys: &str) {
+    pub(super) fn tempo_controls(&mut self, ui: &mut Ui) {
         let shown = match self.tempo.tapping {
             Some(tapping) => tapping.tempo,
             None => self.session.tempo(),
         };
         let level = self.beat_light(ui.ctx(), shown);
-        let button = tap_button(ui, level, keys);
+        let button = tap_button(ui, level);
         // Reacting to the press, not the release, keeps time with the finger.
         let pressed = button.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
         let from_keyboard = button.clicked() && !ui.input(|i| i.pointer.any_click());
@@ -282,7 +283,7 @@ impl Shell {
     }
 }
 
-fn tap_button(ui: &mut Ui, level: f32, keys: &str) -> Response {
+fn tap_button(ui: &mut Ui, level: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(58.0, 34.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Tap tempo"));
     style::paint_button(ui, rect, &response);
@@ -302,7 +303,7 @@ fn tap_button(ui: &mut Ui, level: f32, keys: &str) -> Response {
         style::regular(13.5),
         style::TEXT,
     );
-    response.on_hover_ui(|ui| style::hint(ui, "Tap tempo", keys))
+    response.on_hover_ui(|ui| style::hint(ui, "Tap tempo", &keys::label(Command::Tap)))
 }
 
 /// What the player chose in [`note_picker`].
@@ -441,7 +442,7 @@ fn follow_button(ui: &mut Ui, on: bool) -> Response {
         painter.galley(pos2(left + 16.0, top), galley, color);
     };
     choice(ui, size, "Follow the tempo", on, paint)
-        .on_hover_ui(|ui| style::hint(ui, "Follow the tempo", "N"))
+        .on_hover_ui(|ui| style::hint(ui, "Follow the tempo", &keys::label(Command::Follow)))
 }
 
 /// One of several things to choose from.
