@@ -13,7 +13,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
-use super::{files, tuning::TUNINGS};
+use super::files;
 
 /// Buffer sizes offered, in samples.
 pub const BUFFERS: [u32; 4] = [64, 128, 256, 512];
@@ -21,8 +21,6 @@ pub const BUFFERS: [u32; 4] = [64, 128, 256, 512];
 pub const INPUT_GAINS: RangeInclusive<f32> = -24.0..=24.0;
 /// Output gains offered, in decibels.
 pub const OUTPUT_GAINS: RangeInclusive<f32> = -60.0..=12.0;
-/// Reference pitches offered, in Hz.
-pub const REFERENCES: RangeInclusive<f32> = 430.0..=450.0;
 /// Output gain until the player raises it, quiet enough for any headphones.
 pub const FIRST_OUTPUT_GAIN: f32 = -30.0;
 
@@ -59,21 +57,13 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TunerSettings {
-    /// Frequency of the A above middle C in Hz.
-    pub reference: f32,
-    /// Which strings are expected, as [`super::tuning::Tuning::id`].
-    pub tuning: String,
     /// Whether tuning is silent.
     pub mute: bool,
 }
 
 impl Default for TunerSettings {
     fn default() -> Self {
-        Self {
-            reference: 440.0,
-            tuning: TUNINGS[0].id.to_owned(),
-            mute: true,
-        }
+        Self { mute: true }
     }
 }
 
@@ -116,7 +106,6 @@ impl Settings {
         };
         settings.input_gain = limit(settings.input_gain, INPUT_GAINS, 0.0);
         settings.output_gain = limit(settings.output_gain, OUTPUT_GAINS, FIRST_OUTPUT_GAIN);
-        settings.tuner.reference = limit(settings.tuner.reference, REFERENCES, 440.0);
         Ok(settings)
     }
 }
@@ -337,7 +326,7 @@ mod tests {
             output: ["a:l", "a:r"].map(str::to_owned),
         });
         store.settings.set_list = vec!["Lead 2.toml".to_owned()];
-        store.settings.tuner.tuning = "dadgad".to_owned();
+        store.settings.tuner.mute = false;
         store.save();
         let saved = store.settings.clone();
         drop(store);
@@ -353,17 +342,16 @@ mod tests {
         };
         let mut first = open();
         first.settings.set_list = names(&["A", "B", "C"]);
-        first.settings.tuner.reference = 442.0;
         first.save();
         drop(first);
 
         let (mut first, mut second) = (open(), open());
         second.settings.set_list = names(&["C", "A", "New"]);
         second.settings.tuner.mute = false;
+        second.settings.input_gain = 3.0;
         second.save();
         drop(second);
         first.settings.output_gain = -20.0;
-        first.settings.tuner.reference = 432.0;
         first.save();
         // This one does not know what the other has done to the list.
         first.settings.set_list.push("Mine".to_owned());
@@ -372,7 +360,7 @@ mod tests {
 
         let now = open().settings;
         assert_eq!(now.output_gain, -20.0);
-        assert_eq!(now.tuner.reference, 432.0);
+        assert_eq!(now.input_gain, 3.0);
         assert!(!now.tuner.mute);
         let mut list = now.set_list;
         list.sort_unstable();
@@ -411,8 +399,13 @@ mod tests {
         assert_eq!(settings, Settings::default());
         let settings = Settings::from_toml("output_gain = 90.0").unwrap();
         assert_eq!(settings.output_gain, 12.0);
-        let settings = Settings::from_toml("[tuner]\nreference = 4400.0").unwrap();
-        assert_eq!(settings.tuner.reference, 450.0);
-        assert!(settings.tuner.mute);
+    }
+
+    #[test]
+    fn a_file_from_before_the_tuner_was_simple_still_works() {
+        let old = "buffer = 256\n[tuner]\nreference = 432.0\ntuning = \"drop-d\"\nmute = false";
+        let settings = Settings::from_toml(old).unwrap();
+        assert_eq!(settings.buffer, 256);
+        assert!(!settings.tuner.mute);
     }
 }

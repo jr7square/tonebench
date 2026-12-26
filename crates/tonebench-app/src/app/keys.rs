@@ -322,6 +322,7 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
             ),
             (&[Of(Command::Audio)], "Audio settings"),
             (&[Of(Command::Tuner)], "Tuner"),
+            (&[Text("M")], "Mute the tuner"),
         ],
     ),
     (

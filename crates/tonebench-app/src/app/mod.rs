@@ -34,7 +34,6 @@ pub mod tempo;
 #[cfg(test)]
 mod tests;
 mod tuner;
-pub mod tuning;
 pub mod value;
 pub mod view;
 mod zoom;

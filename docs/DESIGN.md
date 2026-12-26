@@ -116,6 +116,8 @@ note outside a control's range moves by octaves until it fits. The beat light ru
 only while something follows the tempo, so an idle app still draws nothing.
 
 The tuner hears the instrument before any effect and mutes the output by default.
+It has no settings but the mute: it names the nearest note at A = 440 Hz, whatever
+the tuning, and turns green within 2 cents.
 It finds the period, then fits the partials of a stiff string and reports the first.
 
 ## Presets
