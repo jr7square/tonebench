@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod live;
+mod models;
 mod rig;
 
 use std::{
@@ -16,6 +17,7 @@ use tonebench_engine::{BlockId, FileStatus};
 
 use super::{
     files::{Dialog, Done},
+    library::models::{Gear, Purpose},
     offscreen::Harness,
 };
 use crate::gear::{self, Look};
@@ -28,7 +30,7 @@ pub(super) fn harness(effects: &[&str]) -> Harness {
     for id in effects {
         let effect = super::effects::find(id).unwrap();
         let ctx = harness.ctx.clone();
-        harness.shell.add_after_selection(&ctx, effect, None);
+        harness.shell.add_after_selection(&ctx, effect);
     }
     harness.settle().unwrap();
     harness
@@ -89,8 +91,13 @@ pub(super) fn click(harness: &mut Harness, label: &str) {
 
 /// Middle of an effect's row in the drawer, whose group is unfolded first.
 pub(super) fn gear(harness: &mut Harness, name: &str) -> Pos2 {
-    let effect = super::effects::all().find(|effect| effect.name == name);
-    let kind = effect.unwrap().kind;
+    let mut effects = super::effects::all();
+    let effect = effects.find(|effect| effect.name == name);
+    let models = harness.shell.library.models.as_deref().unwrap_or_default();
+    let model = models.iter().find(|model| model.name == name);
+    let kind = (effect.or(model.map(|model| model.effect)))
+        .expect(name)
+        .kind;
     if !harness.shell.open_groups.contains(&kind) {
         click(harness, kind.plural());
         harness.settle().unwrap();
@@ -328,12 +335,17 @@ fn capture() -> PathBuf {
 #[test]
 fn a_capture_is_chosen_saved_and_opened_again() {
     let mut harness = harness(&["gain"]);
-    click_gear(&mut harness, "NAM Capture");
-    let Some(Dialog::Pick { id, need, .. }) = harness.shell.take_dialog() else {
-        panic!("did not ask for a file");
+    click(&mut harness, Kind::Amp.plural());
+    click(&mut harness, "Add amp model");
+    let Some(Dialog::Models { need, purpose, .. }) = harness.shell.take_dialog() else {
+        panic!("did not ask for files");
     };
     assert_eq!(need.extension, "nam");
-    harness.shell.files.answer(Done::Picked(id, capture()));
+    // Without a library, there is no list for it to go to.
+    let chosen = Done::Chosen(vec![capture()], purpose);
+    harness.shell.files.answer(chosen);
+    harness.settle().unwrap();
+    let id = id(&harness, 1);
     let ready = |h: &Harness| h.shell.session.file_status(id) == Some(FileStatus::Ready);
     wait_until(&mut harness, "capture", ready);
     harness.settle().unwrap();
@@ -349,15 +361,17 @@ fn a_capture_is_chosen_saved_and_opened_again() {
     let file = other.shell.session.chain()[1].file.clone().unwrap();
     assert!(file.path.canonicalize().unwrap() == capture().canonicalize().unwrap());
 
-    // The name on the gear leads back to the dialog, without picking it up.
+    // The name on the gear leads to the others, without picking it up.
     let tape = find(&harness, "lstm");
     press(&mut harness, tape);
     assert!(!harness.shell.stage.is_dragging());
     release(&mut harness, tape);
-    assert!(matches!(
-        harness.shell.take_dialog(),
-        Some(Dialog::Pick { .. })
-    ));
+    find(&harness, "Replaces lstm");
+    click(&mut harness, "Add amp model");
+    let dialog = harness.shell.take_dialog();
+    assert!(
+        matches!(dialog, Some(Dialog::Models { purpose: Purpose::Block(block), .. }) if block == id)
+    );
 }
 
 #[test]
@@ -389,16 +403,20 @@ fn a_capture_makes_the_amp_look_like_the_real_one() {
     let effect = harness.shell.session.chain()[0].effect;
     let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/starter/files");
     let ctx = harness.ctx.clone();
+    let play = |path: &Path| Gear {
+        file: Some(path.to_owned()),
+        ..Gear::from(effect)
+    };
     for (file, look) in [
         ("British Crunch.nam", Look::Plexi),
         ("Solid-State Clean.nam", Look::Jazz),
     ] {
-        harness.shell.use_file(&ctx, nam, &files.join(file));
+        harness.shell.swap(&ctx, nam, &play(&files.join(file)));
         harness.settle().unwrap();
         assert_eq!(size(&harness), gear::captured_face(effect, look).size);
     }
     // A capture without a telling name gets the usual amp.
-    harness.shell.use_file(&ctx, nam, &capture());
+    harness.shell.swap(&ctx, nam, &play(&capture()));
     harness.settle().unwrap();
     assert_eq!(size(&harness), plain);
     command(&mut harness, Key::Z);

@@ -22,6 +22,12 @@ pub struct About {
     /// What sort of gear it is, such as `amp` or `pedal`.
     #[serde(rename = "gear_type", deserialize_with = "text")]
     pub kind: String,
+    /// How it was set, such as `clean` or `hi_gain`.
+    #[serde(rename = "tone_type", deserialize_with = "text")]
+    pub tone: String,
+    /// Who captured it.
+    #[serde(rename = "modeled_by", deserialize_with = "text")]
+    pub author: String,
 }
 
 /// Reads what a `.nam` file says about itself. Reads the whole file, so call it
@@ -65,13 +71,16 @@ mod tests {
     fn metadata_may_be_complete_partial_odd_or_missing() {
         let full = about(
             r#"{"weights": [1.0], "metadata": {"name": " Lead ", "gear_make": "A",
-                "gear_model": "T3K-Null", "gear_type": "amp", "gain": 0.5}}"#,
+                "gear_model": "T3K-Null", "gear_type": "amp", "tone_type": "clean",
+                "modeled_by": 7, "gain": 0.5}}"#,
         );
         let expected = About {
             name: "Lead".into(),
             make: "A".into(),
             model: String::new(),
             kind: "amp".into(),
+            tone: "clean".into(),
+            author: String::new(),
         };
         assert_eq!(full.unwrap(), expected);
         let odd = about(r#"{"metadata": {"name": null, "gear_make": 5}}"#);

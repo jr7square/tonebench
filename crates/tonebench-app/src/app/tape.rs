@@ -9,6 +9,7 @@ use super::{
     Shell,
     effects::{FileNeed, file_need},
     files::article,
+    library::models::label,
     sentence, style,
 };
 
@@ -18,8 +19,8 @@ const WARNING_PAPER: Color32 = Color32::from_rgb(246, 178, 150);
 const PEN: Color32 = Color32::from_rgb(38, 34, 30);
 
 impl Shell {
-    /// Draws the tape of every block that needs a file. Clicking it chooses
-    /// another file.
+    /// Draws the tape of every amp and cab. Clicking it shows the others to choose
+    /// from.
     pub(super) fn tapes(&mut self, ui: &Ui, clear: Rect) {
         self.tapes.clear();
         let mut chosen = None;
@@ -31,11 +32,9 @@ impl Shell {
                 continue;
             };
             let status = self.session.file_status(block.id);
-            let name = (block.file.as_ref())
-                .and_then(|file| file.path.file_stem())
-                .map(|stem| stem.to_string_lossy().into_owned());
+            let name = (block.file.as_ref()).map(|file| label(&file.path));
             let text = tape_text(name.as_deref(), status.as_ref(), need);
-            let rect = tape(ui, clear, gear, &text, status.as_ref(), block.id);
+            let rect = tape(ui, clear, gear, &text, status.as_ref(), (block.id, need));
             self.tapes.push(rect.0);
             if rect.1 {
                 chosen = Some(block.id);
@@ -43,7 +42,7 @@ impl Shell {
         }
         if let Some(id) = chosen {
             self.selected = Some(id);
-            self.choose_file(ui.ctx(), id);
+            self.choose_model(id);
         }
     }
 }
@@ -68,7 +67,7 @@ fn tape(
     gear: Rect,
     text: &str,
     status: Option<&FileStatus>,
-    id: BlockId,
+    (id, need): (BlockId, FileNeed),
 ) -> (Rect, bool) {
     let painter = ui.painter_at(clear);
     let mut job =
@@ -111,7 +110,7 @@ fn tape(
                 .to_owned()
         }
         Some(status) if problem => sentence(status),
-        Some(_) => "Click to choose another file".to_owned(),
+        Some(_) => format!("Click to choose another {}", need.name),
     };
     response.on_hover_text(hint);
     (rect, clicked)

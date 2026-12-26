@@ -26,6 +26,7 @@ use super::{
         files::{self, Added, LARGEST_PRESET, SaveError},
     },
     folder::{self, free_name, safe_name, stem},
+    models::captures_folder,
     starter,
 };
 
@@ -107,7 +108,7 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
                     .start_file(file.path.to_string_lossy(), options)
                     .map_err(io::Error::from)?;
                 let hash = copy(input, &mut archive)?;
-                credits |= starter::is_included(&hash);
+                credits |= starter::included(&hash).is_some();
                 file.sha256 = Some(hash);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(name),
@@ -164,7 +165,7 @@ pub fn import(path: &Path, root: &Path, taken: &[String]) -> Result<Added, Strin
         preset.name = stem(path);
     }
 
-    let captures = root.join("captures");
+    let captures = captures_folder(root);
     fs::create_dir_all(&captures).map_err(|error| error.to_string())?;
     let mut unpacked: HashMap<PathBuf, Unpacked> = HashMap::new();
     let mut total = 0;
@@ -223,17 +224,17 @@ pub fn import(path: &Path, root: &Path, taken: &[String]) -> Result<Added, Strin
     result
 }
 
-/// A file from an archive.
-struct Unpacked {
+/// A file that is about to go among the captures.
+pub(super) struct Unpacked {
     /// Safe name and extension.
-    name: (String, String),
+    pub name: (String, String),
     /// Its contents and their hash, unless they were left out.
-    new: Option<(NamedTempFile, String)>,
+    pub new: Option<(NamedTempFile, String)>,
 }
 
 impl Unpacked {
     /// Gives the file a name in `folder` unless the same one is already there.
-    fn place(self, folder: &Path, created: &mut Vec<PathBuf>) -> io::Result<PathBuf> {
+    pub fn place(self, folder: &Path, created: &mut Vec<PathBuf>) -> io::Result<PathBuf> {
         let (name, extension) = self.name;
         let mut path = folder.join(format!("{name}.{extension}"));
         let Some((mut file, hash)) = self.new else {
@@ -261,7 +262,7 @@ impl Unpacked {
 }
 
 /// Copies everything and returns its SHA-256 in hexadecimal.
-fn copy(mut from: impl Read, to: &mut impl Write) -> io::Result<String> {
+pub(super) fn copy(mut from: impl Read, to: &mut impl Write) -> io::Result<String> {
     let mut hash = Sha256::new();
     let mut buffer = vec![0; 1 << 16];
     loop {
@@ -276,14 +277,14 @@ fn copy(mut from: impl Read, to: &mut impl Write) -> io::Result<String> {
 }
 
 /// Refuses to read more than a file, or all of them together, may hold.
-struct Limited<'a, R> {
+pub(super) struct Limited<'a, R> {
     from: R,
     left: u64,
     total: &'a mut u64,
 }
 
 impl<'a, R> Limited<'a, R> {
-    fn new(from: R, total: &'a mut u64) -> Self {
+    pub fn new(from: R, total: &'a mut u64) -> Self {
         Self {
             from,
             left: LARGEST_FILE,

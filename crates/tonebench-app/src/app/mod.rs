@@ -36,17 +36,13 @@ pub mod tuning;
 pub mod value;
 pub mod view;
 
-use std::{
-    cell::RefCell,
-    path::{Path, PathBuf},
-    rc::Rc,
-};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 use eframe::{
     egui::{self, Id, Pos2, Rect, Ui, ViewportCommand},
     egui_wgpu,
 };
-use tonebench_dsp::{Descriptor, Kind};
+use tonebench_dsp::Kind;
 use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 
 use self::{
@@ -57,7 +53,7 @@ use self::{
     files::{Dialog, Files},
     keys::Command,
     lanes::Routed as _,
-    library::{Library, NoticeAction},
+    library::{Library, NoticeAction, models::Gear},
     meters::Meters,
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
@@ -358,8 +354,8 @@ impl Shell {
         for intent in self.stage.intents() {
             match intent {
                 Intent::Insert { to } => {
-                    if let Some((id, effect)) = self.stage.take_dropped() {
-                        self.add(ctx, id, effect, to, None);
+                    if let Some((id, gear)) = self.stage.take_dropped() {
+                        self.add(ctx, id, &gear, to);
                     }
                 }
                 Intent::Move { id, to } => {
@@ -393,28 +389,14 @@ impl Shell {
         }
     }
 
-    /// Adds gear to the board. If it needs a file and none is given, asks for
-    /// one.
-    fn add(
-        &mut self,
-        ctx: &egui::Context,
-        id: BlockId,
-        effect: &'static Descriptor,
-        to: Place,
-        file: Option<&Path>,
-    ) {
+    /// Adds gear to the board.
+    fn add(&mut self, ctx: &egui::Context, id: BlockId, gear: &Gear, to: Place) {
         self.session.commit();
-        let inserted = self.session.insert(id, effect, to);
+        let inserted = self.session.insert(id, gear.effect, to);
         if self.explain(ctx, inserted).is_none() {
             return;
         }
-        match file {
-            Some(file) => {
-                self.session.set_file(id, file);
-                self.remember_folder(file);
-            }
-            None => self.choose_file(ctx, id),
-        }
+        self.use_file_of(id, gear);
         self.session.commit();
         self.select(ctx, id);
     }
@@ -426,14 +408,9 @@ impl Shell {
         ctx.request_repaint();
     }
 
-    /// Adds an effect after the selected block, or at the end. A selected split
-    /// is filled first if one of its lanes is empty.
-    fn add_after_selection(
-        &mut self,
-        ctx: &egui::Context,
-        effect: &'static Descriptor,
-        file: Option<&Path>,
-    ) {
+    /// Adds gear after the selected block, or at the end. A selected split is
+    /// filled first if one of its lanes is empty.
+    fn add_after_selection(&mut self, ctx: &egui::Context, gear: impl Into<Gear>) {
         let chain = self.session.chain();
         let selected = self.selected.and_then(|id| self.session.block(id));
         let empty_lane = selected.filter(|block| block.is_split()).and_then(|split| {
@@ -452,32 +429,26 @@ impl Shell {
             (None, None) => Place::from(usize::MAX),
         };
         let id = self.session.new_id();
-        self.add(ctx, id, effect, to, file);
+        self.add(ctx, id, &gear.into(), to);
     }
 
-    /// Adds an effect that plays alongside a block, in one undo step. With
+    /// Adds gear that plays alongside a block, in one undo step. With
     /// `spread`, one is heard on the left and the other on the right.
-    fn add_in_parallel(
-        &mut self,
-        ctx: &egui::Context,
-        with: BlockId,
-        effect: &'static Descriptor,
-        spread: bool,
-    ) {
+    fn add_in_parallel(&mut self, ctx: &egui::Context, with: BlockId, gear: &Gear, spread: bool) {
         self.session.commit();
-        let added = self.session.insert_beside(with, effect, spread);
+        let added = self.session.insert_beside(with, gear.effect, spread);
         let Some(id) = self.explain(ctx, added) else {
             return;
         };
-        self.choose_file(ctx, id);
+        self.use_file_of(id, gear);
         self.session.commit();
         self.select(ctx, id);
     }
 
-    fn pick_up(&mut self, ctx: &egui::Context, effect: &'static Descriptor) {
+    fn pick_up(&mut self, ctx: &egui::Context, gear: Gear) {
         if self.session.has_room() {
             let id = self.session.new_id();
-            self.stage.pick_up(id, effect);
+            self.stage.pick_up(id, gear);
         } else {
             self.notify(ctx, sentence(&Error::ChainFull));
         }
@@ -609,7 +580,7 @@ impl Shell {
                     ..place
                 });
                 let id = self.session.new_id();
-                self.add(ctx, id, &SPLIT, to, None);
+                self.add(ctx, id, &Gear::from(&SPLIT), to);
             }
             Command::Spread => {
                 if let Some(id) = block.filter(|id| self.is_split(*id)) {
@@ -661,7 +632,7 @@ impl Shell {
             }
             Command::File => {
                 if let Some(id) = block {
-                    self.choose_file(ctx, id);
+                    self.choose_model(id);
                 }
             }
             Command::Bypass => {
@@ -898,14 +869,6 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
         },
         ..Default::default()
     };
-    if let Some(folder) = store.folder.clone() {
-        // The library notices the presets when they are there.
-        std::thread::spawn(move || {
-            if let Err(error) = library::starter::install(&folder) {
-                eprintln!("cannot add the included presets: {error}");
-            }
-        });
-    }
     let restart = Rc::<RefCell<Option<Restart>>>::default();
     let answer = restart.clone();
     eframe::run_native(
@@ -916,6 +879,7 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
             stage::install_renderer(state, true);
             let ctx = &creation.egui_ctx;
             let mut shell = Shell::new(ctx, store);
+            shell.add_included();
             if let Some(path) = preset {
                 shell.open(ctx, path);
             }

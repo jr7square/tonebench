@@ -3,7 +3,7 @@
 //! Inside the application's folder there are
 //! - `presets`: one file per preset, which the player may also manage with
 //!   other programs, and in it `deleted`, from where nothing is ever removed;
-//! - `captures`: files that came with imported presets;
+//! - `captures`: amps and cabinets, see [`super::models`];
 //! - `drafts`: unsaved edits. `live-N.toml` follows the chain being edited, and
 //!   is held by the running application that has locked `live-N.lock`. If a live
 //!   draft has no holder, its session ended unexpectedly.
@@ -100,7 +100,7 @@ impl Listing {
 
 /// Tells whether a file has changed without reading it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp(Option<SystemTime>, u64);
+pub(super) struct Stamp(Option<SystemTime>, u64);
 
 impl Stamp {
     fn of(path: &Path) -> Self {
@@ -113,7 +113,7 @@ impl Stamp {
 }
 
 /// Files that have been read before, so that only changed ones are read again.
-type Known<T> = HashMap<PathBuf, (Stamp, Arc<T>)>;
+pub(super) type Known<T> = HashMap<PathBuf, (Stamp, Arc<T>)>;
 
 /// The library's folder.
 pub struct Folder {
@@ -161,13 +161,13 @@ impl Folder {
     /// Looks what there is. Returns nothing if that is the same as last time.
     pub fn look(&mut self) -> Option<Listing> {
         let mut listing = Listing::default();
-        match look_in(&self.presets_folder(), &mut self.presets, |path| {
+        match look_in(&self.presets_folder(), &mut self.presets, is_toml, |path| {
             Some(read_entry(path))
         }) {
             Ok(presets) => listing.presets = presets,
             Err(error) => listing.problem = Some(error.to_string()),
         }
-        let deleted = look_in(&self.deleted_folder(), &mut self.deleted, |path| {
+        let deleted = look_in(&self.deleted_folder(), &mut self.deleted, is_toml, |path| {
             let mut entry = read_entry(path);
             if entry.contents.is_err() {
                 entry.name = stem(&original_name(path));
@@ -175,7 +175,7 @@ impl Folder {
             Some(entry)
         });
         listing.deleted = deleted.unwrap_or_default();
-        let drafts = look_in(&self.drafts_folder(), &mut self.drafts, read_kept);
+        let drafts = look_in(&self.drafts_folder(), &mut self.drafts, is_toml, read_kept);
         listing.drafts = drafts.unwrap_or_default();
         listing
             .presets
@@ -247,40 +247,12 @@ impl Folder {
     }
 
     fn place_among_deleted(&self, path: &Path) -> io::Result<PathBuf> {
-        let folder = self.deleted_folder();
-        fs::create_dir_all(&folder)?;
-        let name = path
-            .file_name()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file name"))?;
-        let mut time = now();
-        loop {
-            let mut stamped = std::ffi::OsString::from(format!("{time} "));
-            stamped.push(name);
-            let to = folder.join(stamped);
-            if !fs::exists(&to)? {
-                return Ok(to);
-            }
-            time += 1;
-        }
+        place_among_deleted(&self.presets_folder(), path)
     }
 
     /// Puts a deleted preset back where it was, or next to what is there now.
     pub fn put_back(&self, path: &Path) -> io::Result<PathBuf> {
-        let name = original_name(path);
-        let folder = self.presets_folder();
-        fs::create_dir_all(&folder)?;
-        let mut to = folder.join(&name);
-        let mut number = 1;
-        loop {
-            match move_file(path, &to) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    number += 1;
-                    let stem = stem(&name);
-                    to = folder.join(format!("{stem} {number}.toml"));
-                }
-                result => return result.map(|()| to),
-            }
-        }
+        put_back(&self.presets_folder(), path)
     }
 
     /// Keeps unsaved edits, in place of older ones if they continue those.
@@ -373,6 +345,43 @@ impl Folder {
 #[must_use]
 pub fn presets_folder(root: &Path) -> PathBuf {
     root.join("presets")
+}
+
+/// A free place in `deleted` in a folder, for a file with this name.
+pub(super) fn place_among_deleted(folder: &Path, path: &Path) -> io::Result<PathBuf> {
+    let folder = folder.join("deleted");
+    fs::create_dir_all(&folder)?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a file name"))?;
+    let mut time = now();
+    loop {
+        let mut stamped = std::ffi::OsString::from(format!("{time} "));
+        stamped.push(name);
+        let to = folder.join(stamped);
+        if !fs::exists(&to)? {
+            return Ok(to);
+        }
+        time += 1;
+    }
+}
+
+/// Moves a deleted file back to a folder, or next to what has its name now.
+pub(super) fn put_back(folder: &Path, path: &Path) -> io::Result<PathBuf> {
+    let name = original_name(path);
+    fs::create_dir_all(folder)?;
+    let mut to = folder.join(&name);
+    let mut number = 1;
+    loop {
+        match move_file(path, &to) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                number += 1;
+                let extension = name.extension().unwrap_or_default().to_string_lossy();
+                to = folder.join(format!("{} {number}.{extension}", stem(&name)));
+            }
+            result => return result.map(|()| to),
+        }
+    }
 }
 
 /// Saves a preset under a file name that is like its own and not taken.
@@ -476,10 +485,16 @@ pub fn safe_name(name: &str) -> String {
     }
 }
 
-/// Lists the TOML files in a folder. One that is not there is empty.
-fn look_in<T>(
+fn is_toml(path: &Path) -> bool {
+    has_extension(path, "toml")
+}
+
+/// Lists the files in a folder that are `wanted` by their names. A folder that is
+/// not there is empty.
+pub(super) fn look_in<T>(
     folder: &Path,
     known: &mut Known<T>,
+    wanted: impl Fn(&Path) -> bool,
     read: impl Fn(&Path) -> Option<T>,
 ) -> io::Result<Vec<Arc<T>>> {
     let files = match fs::read_dir(folder) {
@@ -498,7 +513,7 @@ fn look_in<T>(
             let name: &OsStr = name;
             name.as_encoded_bytes().starts_with(b".")
         });
-        if hidden || !has_extension(&path, "toml") || path.is_dir() {
+        if hidden || !wanted(&path) || path.is_dir() {
             continue;
         }
         let stamp = Stamp::of(&path);
@@ -568,7 +583,7 @@ fn lock(path: &Path) -> Result<Option<fs::File>, ()> {
 }
 
 /// Moves a file within a file system, never replacing anything.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => fs::remove_file(from),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),

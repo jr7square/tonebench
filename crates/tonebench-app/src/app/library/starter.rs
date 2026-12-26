@@ -1,18 +1,20 @@
 //! Presets, captures and cabinets that come with the application.
 //!
-//! They are copied into the library once and are ordinary presets from then
-//! on: what the player changes or deletes stays that way.
+//! The presets are copied into the library once and are ordinary ones from then
+//! on: what the player changes or deletes stays that way. The files are always
+//! there to choose from, so missing ones are put back at every start.
 
 use std::{
     fs,
     io::{self, Write as _},
     path::Path,
+    sync::LazyLock,
 };
 
 use sha2::{Digest, Sha256};
 use tonebench_engine::Preset;
 
-use super::folder;
+use super::{folder, models::captures_folder};
 
 /// Who made the files, and on what terms they are passed on.
 pub const CREDITS: &str = include_str!("../../../assets/starter/CREDITS.txt");
@@ -21,23 +23,35 @@ pub const CREDITS_NAME: &str = "CREDITS.txt";
 /// Notes that the library has been given its first presets.
 const MARK: &str = "starter-presets";
 
+/// A file that comes with the application.
+struct Included {
+    name: &'static str,
+    bytes: &'static [u8],
+    /// What to say about it.
+    about: &'static str,
+}
+
 macro_rules! starter {
-    ($($name:literal),* $(,)?) => {
-        [$(($name, include_bytes!(concat!("../../../assets/starter/files/", $name)))),*]
+    ($($name:literal: $about:literal),* $(,)?) => {
+        [$(Included {
+            name: $name,
+            bytes: include_bytes!(concat!("../../../assets/starter/files/", $name)),
+            about: $about,
+        }),*]
     };
 }
 
-static FILES: [(&str, &[u8]); 10] = starter!(
-    "1x12 Open Back.wav",
-    "2x12 Open Back.wav",
-    "4x12 Closed Back.wav",
-    "8x10 Bass.wav",
-    "Boutique Edge.nam",
-    "British Crunch.nam",
-    "Chime Crunch.nam",
-    "Modern High Gain.nam",
-    "Solid-State Clean.nam",
-    "Tube Bass.nam",
+static FILES: [Included; 10] = starter!(
+    "1x12 Open Back.wav": "One twelve-inch speaker. Airy, with a light low end.",
+    "2x12 Open Back.wav": "Two twelve-inch speakers. Wide and clear, for clean tones.",
+    "4x12 Closed Back.wav": "Four twelve-inch speakers. Full and punchy, for crunch and high gain.",
+    "8x10 Bass.wav": "Eight ten-inch speakers. A firm low end for bass guitar.",
+    "Boutique Edge.nam": "A hand-made head on the edge of breakup. Follows your touch.",
+    "British Crunch.nam": "The mid-forward crunch of a British head, for rock rhythm.",
+    "Chime Crunch.nam": "The bright, ringing crunch of a British combo.",
+    "Modern High Gain.nam": "Tight, saturated high gain for heavy rhythm and leads.",
+    "Solid-State Clean.nam": "The glassy clean of a solid-state combo. Takes pedals well.",
+    "Tube Bass.nam": "A round, warm tube head for bass guitar.",
 );
 
 /// Their paths start with `files/`.
@@ -50,9 +64,12 @@ static PRESETS: [&str; 6] = [
     include_str!("../../../assets/starter/Tube Bass.toml"),
 ];
 
-/// Whether a file with this SHA-256 came with the application.
-pub fn is_included(sha256: &str) -> bool {
-    FILES.iter().any(|(_, bytes)| hash(bytes) == sha256)
+/// What to say about the file with this SHA-256 if it came with the application.
+pub fn included(sha256: &str) -> Option<&'static str> {
+    static HASHES: LazyLock<Vec<String>> =
+        LazyLock::new(|| FILES.iter().map(|file| hash(file.bytes)).collect());
+    let index = HASHES.iter().position(|hash| hash == sha256)?;
+    Some(FILES[index].about)
 }
 
 fn hash(bytes: &[u8]) -> String {
@@ -60,27 +77,24 @@ fn hash(bytes: &[u8]) -> String {
     hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Fills the library in `root` unless that has been done before.
+/// Puts back what is missing of the files, and fills the library in `root` with
+/// the presets unless that has been done before.
 pub fn install(root: &Path) -> Result<(), String> {
     let explain = |error: io::Error| error.to_string();
-    fs::create_dir_all(root).map_err(explain)?;
-    // Taken before anything else, so that two applications do not both do it.
+    let captures = captures_folder(root);
+    fs::create_dir_all(&captures).map_err(explain)?;
+    let files = FILES.iter().map(|file| (file.name, file.bytes));
+    for (name, bytes) in files.chain([(CREDITS_NAME, CREDITS.as_bytes())]) {
+        // Something the player put there comes first.
+        if !fs::exists(captures.join(name)).map_err(explain)? {
+            write_new(&captures, name, bytes).map_err(explain)?;
+        }
+    }
+    // Taken before the presets, so that two applications do not both add them.
     match fs::File::create_new(root.join(MARK)) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
         result => result.map_err(explain)?,
     };
-    let captures = root.join("captures");
-    fs::create_dir_all(&captures).map_err(explain)?;
-    let credits = (CREDITS_NAME, CREDITS.as_bytes());
-    for (name, bytes) in FILES.into_iter().chain([credits]) {
-        // Something the player put there comes first.
-        match fs::File::create_new(captures.join(name)) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            file => file
-                .and_then(|mut file| file.write_all(bytes))
-                .map_err(explain)?,
-        }
-    }
     let mut taken = Vec::new();
     for text in PRESETS {
         let mut preset = Preset::from_toml(text).map_err(|error| error.to_string())?;
@@ -96,6 +110,16 @@ pub fn install(root: &Path) -> Result<(), String> {
         taken.push(added.preset.name);
     }
     Ok(())
+}
+
+/// Writes a file that appears once it is complete, unless there is one by then.
+fn write_new(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    match file.persist_noclobber(folder.join(name)) {
+        Err(error) if error.error.kind() != io::ErrorKind::AlreadyExists => Err(error.error),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -143,8 +167,8 @@ mod tests {
         }
         assert_eq!(used.len(), FILES.len());
         // Everything is credited by the name it has here.
-        for (name, _) in FILES {
-            let name = name.rsplit_once('.').unwrap().0;
+        for file in &FILES {
+            let name = file.name.rsplit_once('.').unwrap().0;
             assert!(CREDITS.contains(name), "{name}");
         }
     }

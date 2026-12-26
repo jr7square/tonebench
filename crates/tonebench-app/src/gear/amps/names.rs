@@ -388,6 +388,7 @@ mod tests {
             model: "Deluxe Reverb".into(),
             name: "better than my marshall".into(),
             kind: "amp_cab".into(),
+            ..About::default()
         };
         let path = Path::new("Vox.nam");
         assert_eq!(recognise(path, &about), Some(Look::Blackface));

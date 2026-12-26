@@ -120,13 +120,32 @@ It finds the period, then fits the partials of a stiff string and reports the fi
 
 ## Presets
 
-At the first start, a few presets and the captures they use are copied into the
-library. They are ordinary presets from then on.
+At the first start, a few presets are copied into the library. They are ordinary
+presets from then on. The captures and cabinets that come with them are there to
+choose from as well, so missing ones are put back at every start.
 
 Presets are TOML files in `presets`. Deleted ones move to `presets/deleted`. Edits
 that were not saved are kept in `drafts`, which is also how work survives a crash.
 A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
 it are never used as paths on disk.
+
+## Amps and cabs
+
+The drawer lists every amp and cab by itself, and none of them is ever an empty block
+that asks for a file. The list is the folder `captures` (`app/library/models.rs`): what
+comes with the application, what imported presets brought, and what the player added.
+
+- **Add model**, or dropping a file on the window, copies the file there, so that it
+  stays when the original is moved. It is tried out first; one that cannot be played is
+  refused and leaves nothing behind. The same contents are kept once, and a file with a
+  name that is taken gets a number.
+- The name on an amp or cab on the board, or the F key, opens the same list to choose
+  another. The knobs stay as they are, and the list stays open to compare.
+- Only what the player added can be removed. It is moved to `captures/deleted`, can be
+  put back, and is asked about if a preset plays it.
+- Presets go on storing a path and hash. Files elsewhere are played from where they are
+  and are not listed.
+- The folder is read on a thread of its own, which looks for changes every two seconds.
 
 ## Interface
 

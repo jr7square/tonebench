@@ -4,7 +4,10 @@
 //! saved preset always sounds as it was saved, and edits that were not saved
 //! are set aside in the library, from where they can be brought back.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use eframe::egui::{self, ViewportCommand};
 use tonebench_captures::about_nam;
@@ -13,11 +16,13 @@ use tonebench_engine::{BlockId, Error, Preset};
 use super::{
     Shell,
     audio_panel::AudioPanel,
+    chrome::Goal,
     effects,
     files::{self, Dialog, Done, Overwrite, SaveError},
     library::{
         NoticeAction, bundle,
         folder::{Draft, display_name, safe_name, stem},
+        models::{Gear, Model, Purpose},
         panel::Panel,
     },
     sentence,
@@ -122,6 +127,8 @@ pub enum Popup {
     Unsaved(Leave),
     /// A file would be replaced.
     Overwrite(Replacing),
+    /// An amp or cabinet that these presets use would be removed.
+    RemoveModel(Arc<Model>, Vec<String>),
 }
 
 impl Default for Document {
@@ -422,7 +429,10 @@ impl Shell {
                     let preset = self.session.preset(&stem(&path));
                     self.write(Some(path), preset, overwrite);
                 }
-                Done::Picked(id, path) => self.use_file(ctx, id, &path),
+                Done::Chosen(files, purpose) => {
+                    let files = files.into_iter().map(|file| (file, purpose));
+                    self.add_models(ctx, files.collect());
+                }
                 Done::OpenFrom(path) => self.files.read(path),
                 Done::Read(path, Ok((preset, text))) => {
                     let loaded = Loaded { path, text, preset };
@@ -447,20 +457,11 @@ impl Shell {
         }
     }
 
-    /// Asks for the file of a block that needs one.
-    pub(super) fn choose_file(&mut self, ctx: &egui::Context, id: BlockId) {
-        let Some(block) = self.session.block(id) else {
-            return;
-        };
-        let Some(need) = effects::file_need(block.effect) else {
-            return;
-        };
-        let folder = match &block.file {
-            Some(file) => file.path.parent().map(Path::to_owned),
-            None => (self.store.settings.files.clone()).or_else(|| self.included_files()),
-        };
-        if self.dialog_free(ctx) {
-            self.dialog = Some(Dialog::Pick { id, need, folder });
+    /// Shows the amps or cabinets that a block could be instead, if it is one.
+    pub(super) fn choose_model(&mut self, id: BlockId) {
+        let block = self.session.block(id);
+        if block.is_some_and(|block| effects::file_need(block.effect).is_some()) {
+            self.toggle_drawer(Goal::Swap(id));
         }
     }
 
@@ -476,12 +477,28 @@ impl Shell {
         }
     }
 
-    pub(super) fn use_file(&mut self, ctx: &egui::Context, id: BlockId, path: &Path) {
+    /// Puts other gear in the place of a block, in one undo step.
+    pub(super) fn swap(&mut self, ctx: &egui::Context, id: BlockId, gear: &Gear) {
         self.session.commit();
-        self.session.set_file(id, path);
+        self.session.replace(id, gear.effect);
+        self.use_file_of(id, gear);
         self.session.commit();
-        self.remember_folder(path);
         ctx.request_repaint();
+    }
+
+    /// Has a block play the file of `gear`, if that has one.
+    pub(super) fn use_file_of(&mut self, id: BlockId, gear: &Gear) {
+        let Some(file) = &gear.file else {
+            return;
+        };
+        self.session.set_file(id, file);
+        let chosen = self.session.block(id).and_then(|block| block.file.clone());
+        if let Some(chosen) = chosen
+            && gear.look.is_some()
+        {
+            // Known already, so it need not look like something else at first.
+            self.stage.set_look(chosen, gear.look);
+        }
     }
 
     /// The next file is probably near this one.
@@ -495,8 +512,8 @@ impl Shell {
         }
     }
 
-    /// Takes in files dragged from elsewhere: presets are opened, and
-    /// captures go to the pedal under the pointer or into a new one.
+    /// Takes in files dragged from elsewhere: presets are opened, and amps and
+    /// cabinets go to the block under the pointer or into a new one.
     pub(super) fn take_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         self.take_files(ctx, dropped.iter().map(|file| file.path()));
@@ -508,29 +525,25 @@ impl Shell {
         paths: impl Iterator<Item = &'a Path>,
     ) {
         let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let mut models = Vec::new();
         for path in paths {
             if files::is_preset(path) {
                 self.open(ctx, path.to_owned());
                 return;
             }
-            let Some(effect) = effects::for_file(path) else {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                self.notify(ctx, format!("{name} is not a capture, cabinet or preset"));
-                continue;
-            };
+            let effect = effects::for_file(path);
             let under_pointer = pointer.and_then(|at| {
                 let mut blocks = self.session.chain().iter();
                 let block = blocks.find(|block| {
                     let rect = self.stage.block_rect(block.id);
                     rect.is_some_and(|rect| rect.contains(at))
                 })?;
-                (block.effect.id == effect.id).then_some(block.id)
+                (block.effect.id == effect?.id).then_some(block.id)
             });
-            match under_pointer {
-                Some(id) => self.use_file(ctx, id, path),
-                None => self.add_after_selection(ctx, effect, Some(path)),
-            }
+            let purpose = under_pointer.map_or(Purpose::Board, Purpose::Block);
+            models.push((path.to_owned(), purpose));
         }
+        self.add_models(ctx, models);
     }
 
     fn finish_saving(

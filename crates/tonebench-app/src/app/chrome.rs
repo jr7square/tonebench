@@ -1,5 +1,7 @@
 //! The top bar and the gear drawer.
 
+use std::{path::PathBuf, sync::Arc};
+
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, Frame, Id, Key, Layout, Margin, Modifiers, Panel,
     Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -12,6 +14,7 @@ use super::{
     audio::State,
     effects,
     keys::{Command, shortcut},
+    library::models::{Gear, Model, Purpose, label},
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
 
@@ -27,7 +30,13 @@ pub const BAR_HEIGHT: f32 = 50.0;
 const DRAWER_WIDTH: f32 = 348.0;
 /// Least height of a row, which fits its picture.
 const ROW_HEIGHT: f32 = 88.0;
+/// Height of a row with an amp or cab. They are all alike, so that those out of
+/// sight cost nothing.
+const MODEL_HEIGHT: f32 = 74.0;
+const ADD_HEIGHT: f32 = 52.0;
 const GROUP_HEIGHT: f32 = 38.0;
+/// Where the text of a row starts, after its picture.
+const TEXT_LEFT: f32 = 102.0;
 
 /// The open gear drawer.
 #[derive(Default)]
@@ -36,6 +45,47 @@ pub struct Drawer {
     goal: Goal,
     /// Whether the search field has yet to be given the keyboard.
     grab_focus: bool,
+    /// Amps and cabs added since it was opened.
+    fresh: Vec<PathBuf>,
+    /// The one to scroll to.
+    reveal: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl Drawer {
+    /// Stands in for typing.
+    pub fn set_search(&mut self, text: &str) {
+        text.clone_into(&mut self.search);
+    }
+}
+
+/// Something the drawer lists.
+#[derive(Clone, Debug)]
+enum Item {
+    /// An effect that needs no file.
+    Effect(&'static Descriptor),
+    /// An amp or cab.
+    Model(Arc<Model>),
+    /// Adds files for this effect to the list.
+    Add(&'static Descriptor),
+}
+
+impl Item {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Effect(effect) | Self::Add(effect) => effect.kind,
+            Self::Model(model) => model.effect.kind,
+        }
+    }
+
+    /// What it puts on the board.
+    fn gear(&self) -> Option<Gear> {
+        match self {
+            Self::Effect(effect) => Some(Gear::from(*effect)),
+            Self::Model(model) => Some(Gear::from(&**model)),
+            Self::Add(_) => None,
+        }
+    }
 }
 
 /// What is chosen in the drawer.
@@ -87,11 +137,47 @@ impl Shell {
         self.drawer = match &self.drawer {
             Some(drawer) if drawer.goal.is_like(goal) => None,
             _ => Some(Drawer {
-                search: String::new(),
+                reveal: match goal {
+                    Goal::Swap(id) => self.model_of(id).map(|model| model.path.clone()),
+                    _ => None,
+                },
                 goal,
                 grab_focus: true,
+                ..Drawer::default()
             }),
         };
+    }
+
+    /// Scrolls to an amp or cab if the drawer is open, and marks a new one.
+    pub(super) fn show_in_drawer(&mut self, model: &Model, new: bool) {
+        let Some(drawer) = &mut self.drawer else {
+            return;
+        };
+        drawer.search.clear();
+        drawer.reveal = Some(model.path.clone());
+        if new {
+            drawer.fresh.push(model.path.clone());
+        }
+        if !self.open_groups.contains(&model.effect.kind) {
+            self.open_groups.push(model.effect.kind);
+        }
+    }
+
+    /// The amp or cab that a block plays, if it is in the list.
+    fn model_of(&self, id: BlockId) -> Option<Arc<Model>> {
+        let block = self.session.block(id)?;
+        let path = &block.file.as_ref()?.path;
+        let models = self.library.models.as_ref()?;
+        let mut same_path = models.iter().filter(|model| model.is_at(path));
+        // Presets from elsewhere may have the same file in another place.
+        let hash = self.session.file_hash(id);
+        let same = |model: &&Arc<Model>| {
+            model.effect.id == block.effect.id && hash == Some(model.sha256.as_str())
+        };
+        same_path
+            .next()
+            .or_else(|| models.iter().find(same))
+            .cloned()
     }
 
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
@@ -268,21 +354,30 @@ impl Shell {
     }
 
     pub(super) fn drawer(&mut self, ui: &mut Ui) {
-        let about = (self.drawer.as_ref())
-            .and_then(|drawer| drawer.goal.block())
-            .map(|id| self.session.block(id).map(|block| block.effect));
-        if matches!(about, Some(None)) {
+        let about = (self.drawer.as_ref()).and_then(|drawer| drawer.goal.block());
+        if about.is_some_and(|id| self.session.block(id).is_none()) {
             // The block it is about is gone.
             self.drawer = None;
         }
+        let current = about.and_then(|id| self.model_of(id));
+        let about = about.and_then(|id| self.session.block(id));
+        let about_name = about.map_or(String::new(), |block| match &block.file {
+            Some(file) => label(&file.path),
+            None => block.effect.name.to_owned(),
+        });
+        let about = about.map(|block| block.effect);
+        let models = self.library.models.clone();
+        let loading = models.is_none() && self.files.library().is_some();
+        let models = models.as_deref().unwrap_or_default();
+        let adding = self.library.adding > 0;
         let Some(drawer) = &mut self.drawer else {
             return;
         };
-        let (about_id, about) = about.flatten().map_or(("", ""), |e| (e.id, e.name));
         let groups = &mut self.open_groups;
         let mut close = false;
         let mut chosen = None;
         let mut picked_up = None;
+        let mut removed = None;
         let frame = Frame::new()
             .fill(style::CHROME)
             .inner_margin(Margin::symmetric(10, 12));
@@ -300,11 +395,11 @@ impl Shell {
                     match drawer.goal {
                         Goal::Swap(_) => {
                             ui.heading("Swap");
-                            ui.weak(format!("Replaces {about}"));
+                            one_line(ui, format!("Replaces {about_name}"));
                         }
                         Goal::Parallel { .. } => {
                             ui.heading("In parallel");
-                            ui.weak(format!("Plays alongside {about}"));
+                            one_line(ui, format!("Plays alongside {about_name}"));
                         }
                         Goal::Add => {
                             ui.heading("Gear");
@@ -338,14 +433,22 @@ impl Shell {
                 close = true;
             }
             ui.add_space(4.0);
-            let matches = matching(&drawer.search, |effect| match drawer.goal {
+            let mut matches = matching(&drawer.search, models, |effect| match drawer.goal {
                 Goal::Add => true,
-                Goal::Swap(_) => effect.id != about_id && effect.id != SPLIT.id,
+                Goal::Swap(_) => {
+                    about.is_none_or(|about| about.id != effect.id) && effect.id != SPLIT.id
+                }
                 Goal::Parallel { .. } => effect.id != SPLIT.id,
             });
-            let adding = drawer.goal == Goal::Add;
+            let searching = !drawer.search.trim().is_empty();
+            if let (Goal::Swap(_), Some(about), false) = (drawer.goal, about, searching) {
+                // Most swaps are for another one of the same kind.
+                matches.sort_by_key(|item| item.kind() != about.kind);
+            }
+            let to_board = drawer.goal == Goal::Add;
             if entered {
-                chosen = matches.first().copied();
+                let gear = matches.iter().find(|item| !matches!(item, Item::Add(_)));
+                chosen = gear.or(matches.first()).cloned();
             }
             if matches.is_empty() {
                 ui.add_space(24.0);
@@ -353,11 +456,12 @@ impl Shell {
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let searching = !drawer.search.trim().is_empty();
-                for group in matches.chunk_by(|a, b| a.kind == b.kind) {
-                    let kind = group[0].kind;
+                for group in matches.chunk_by(|a, b| a.kind() == b.kind()) {
+                    let kind = group[0].kind();
                     let is_open = searching || groups.contains(&kind);
-                    if group_row(ui, kind, group.len(), is_open).clicked() && !searching {
+                    let is_gear = |item: &&Item| !matches!(item, Item::Add(_));
+                    let count = group.iter().filter(is_gear).count();
+                    if group_row(ui, kind, count, is_open).clicked() && !searching {
                         if is_open {
                             groups.retain(|open| *open != kind);
                         } else {
@@ -367,14 +471,42 @@ impl Shell {
                     if !is_open {
                         continue;
                     }
-                    for effect in group {
-                        let row = gear_row(ui, effect, adding);
+                    for item in group {
+                        let row = match item {
+                            Item::Effect(effect) => gear_row(ui, effect, to_board),
+                            Item::Add(effect) => add_row(ui, effect, adding),
+                            Item::Model(model) => {
+                                let mark =
+                                    if current.as_ref().is_some_and(|now| now.path == model.path) {
+                                        Mark::Current
+                                    } else if drawer.fresh.contains(&model.path) {
+                                        Mark::New
+                                    } else {
+                                        Mark::None
+                                    };
+                                let row = model_row(ui, model, mark, to_board);
+                                if drawer.reveal.as_ref() == Some(&model.path) {
+                                    row.row.scroll_to_me(None);
+                                    drawer.reveal = None;
+                                }
+                                if row.remove {
+                                    removed = Some(model.clone());
+                                }
+                                row.row
+                            }
+                        };
                         if row.clicked() {
-                            chosen = Some(*effect);
+                            chosen = Some(item.clone());
                         }
-                        if row.drag_started() && adding {
-                            picked_up = Some(*effect);
+                        if row.drag_started() && to_board {
+                            picked_up = item.gear();
                         }
+                    }
+                    if count == 0 && !searching && !loading {
+                        let text = format!("No {} yet", kind.plural().to_lowercase());
+                        ui.add_space(8.0);
+                        ui.vertical_centered(|ui| ui.weak(text));
+                        ui.add_space(8.0);
                     }
                     ui.add_space(6.0);
                 }
@@ -388,57 +520,120 @@ impl Shell {
         if close {
             self.drawer = None;
         }
-        if let Some(effect) = picked_up {
-            self.pick_up(ui.ctx(), effect);
+        if let Some(gear) = picked_up {
+            self.pick_up(ui.ctx(), gear);
         }
-        match (chosen, goal) {
-            (Some(effect), Goal::Swap(id)) => {
-                self.session.commit();
-                self.session.replace(id, effect);
-                self.session.commit();
-                self.drawer = None;
-                self.choose_file(ui.ctx(), id);
+        if let Some(model) = removed {
+            self.remove_model(&model);
+        }
+        let Some(item) = chosen else {
+            return;
+        };
+        let Some(gear) = item.gear() else {
+            if let Item::Add(effect) = item {
+                let purpose = match goal {
+                    Goal::Swap(id) => Purpose::Block(id),
+                    Goal::Add | Goal::Parallel { .. } => Purpose::List,
+                };
+                self.ask_for_models(ui.ctx(), effect, purpose);
             }
-            (Some(effect), Goal::Parallel { with, spread }) => {
-                self.drawer = None;
-                self.add_in_parallel(ui.ctx(), with, effect, spread);
+            return;
+        };
+        match goal {
+            Goal::Swap(id) => {
+                let is_current = matches!((&item, &current),
+                    (Item::Model(model), Some(current)) if model.path == current.path);
+                let is_fine = (self.session.file_status(id)).is_none_or(|s| !s.is_problem());
+                if !(is_current && is_fine) {
+                    self.swap(ui.ctx(), id, &gear);
+                }
+                // Amps and cabs are compared by playing one after the other.
+                if about.is_none_or(|about| about.id != gear.effect.id) {
+                    self.drawer = None;
+                }
             }
-            (Some(effect), Goal::Add) => self.add_after_selection(ui.ctx(), effect, None),
-            (None, _) => {}
+            Goal::Parallel { with, spread } => {
+                self.drawer = None;
+                self.add_in_parallel(ui.ctx(), with, &gear, spread);
+            }
+            Goal::Add => self.add_after_selection(ui.ctx(), gear),
         }
     }
 }
 
-/// Effects that are `wanted` and that every word of `search` says something
-/// about, by kind. The plain one of each kind comes first, then those that follow
-/// a well-known pedal, by name. When searching, what is called or is a kind of
+/// Effects that are `wanted`, amps and cabs that every word of `search` says
+/// something about, by kind. The plain one of each kind comes first, then those that
+/// follow a well-known pedal, by name. When searching, what is called or is a kind of
 /// what was typed comes before what only mentions it.
-fn matching(search: &str, wanted: impl Fn(&Descriptor) -> bool) -> Vec<&'static Descriptor> {
+fn matching(
+    search: &str,
+    models: &[Arc<Model>],
+    wanted: impl Fn(&Descriptor) -> bool,
+) -> Vec<Item> {
+    struct Match {
+        item: Item,
+        is_close: bool,
+        /// Within its kind.
+        order: (u8, String),
+    }
     let search = search.to_lowercase();
-    let has_all = |text: String| {
-        let text = text.to_lowercase();
-        search.split_whitespace().all(|word| text.contains(word))
+    let has_all = |text: &str| search.split_whitespace().all(|word| text.contains(word));
+    // Whether it matches, and closely.
+    let judge = |title: &str, about: &str| {
+        let is_close = has_all(title);
+        let matches = is_close || has_all(&format!("{title} {}", about.to_lowercase()));
+        matches.then_some(is_close)
     };
-    let mut found: Vec<_> = effects::all()
-        .filter(|effect| wanted(effect))
-        .filter_map(|effect| {
+    let mut found = Vec::new();
+    for effect in effects::all() {
+        let (name, kind) = (effect.name, effect.kind.plural());
+        if effects::file_need(effect).is_some() {
+            // Not of use without a file, so its files are listed instead.
+            let title = format!("add {kind} model").to_lowercase();
+            if has_all(&title) {
+                found.push(Match {
+                    item: Item::Add(effect),
+                    is_close: true,
+                    order: (0, String::new()),
+                });
+            }
+        } else if wanted(effect) {
             let inspired = effect.inspired_by.unwrap_or_default();
-            let title = format!("{} {} {inspired}", effect.name, effect.kind.plural());
-            let is_close = has_all(title.clone());
-            (is_close || has_all(format!("{title} {}", effect.about))).then_some((effect, is_close))
-        })
-        .collect();
+            let title = format!("{name} {kind} {inspired}").to_lowercase();
+            found.extend(judge(&title, effect.about).map(|is_close| Match {
+                item: Item::Effect(effect),
+                is_close,
+                order: (1 + u8::from(!inspired.is_empty()), name.to_lowercase()),
+            }));
+        }
+    }
+    for (index, model) in models.iter().enumerate() {
+        found.extend(judge(&model.title, &model.about).map(|is_close| Match {
+            item: Item::Model(model.clone()),
+            is_close,
+            // They are in order already.
+            order: (1, format!("{index:08}")),
+        }));
+    }
     // A whole kind moves up with its best match, so that kinds stay together.
-    let close: Vec<Kind> = (found.iter().filter(|(_, is_close)| *is_close))
-        .map(|(effect, _)| effect.kind)
+    let close: Vec<Kind> = (found.iter().filter(|found| found.is_close))
+        .map(|found| found.item.kind())
         .collect();
-    found.sort_by_cached_key(|(effect, is_close)| {
-        let name = effect.name.to_lowercase();
-        let is_classic = effect.inspired_by.is_some();
-        let kind = effect.kind;
-        (!close.contains(&kind), kind, !is_close, is_classic, name)
+    found.sort_by_cached_key(|found| {
+        let kind = found.item.kind();
+        (
+            !close.contains(&kind),
+            kind,
+            !found.is_close,
+            found.order.clone(),
+        )
     });
-    found.into_iter().map(|(effect, _)| effect).collect()
+    found.into_iter().map(|found| found.item).collect()
+}
+
+/// Quiet text that ends in dots if there is no room for all of it.
+fn one_line(ui: &mut Ui, text: String) {
+    ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
 }
 
 fn divider(ui: &mut Ui) {
@@ -506,7 +701,6 @@ fn group_row(ui: &mut Ui, kind: Kind, count: usize, is_open: bool) -> egui::Resp
 }
 
 fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::Response {
-    const TEXT_LEFT: f32 = 102.0;
     const PADDING: f32 = 10.0;
     let width = ui.available_width();
     let lines = |text: &str, font, color| {
@@ -538,7 +732,7 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
         pos2(rect.left() + 50.0, rect.center().y),
         vec2(84.0, ROW_HEIGHT - 12.0),
     );
-    super::pictures::paint(ui.painter(), picture, effect);
+    super::pictures::paint(ui.painter(), picture, &Gear::from(effect));
     let mut at = pos2(rect.left() + TEXT_LEFT, rect.center().y - height / 2.0);
     for text in texts {
         let below = text.size().y + 3.0;
@@ -552,16 +746,172 @@ fn gear_row(ui: &mut Ui, effect: &'static Descriptor, draggable: bool) -> egui::
     }
 }
 
+/// What is special about an amp or cab in the list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    None,
+    /// The block that is about to be swapped plays it.
+    Current,
+    /// It was just added.
+    New,
+}
+
+struct ModelRow {
+    row: egui::Response,
+    /// Whether the player wants it gone.
+    remove: bool,
+}
+
+fn model_row(ui: &mut Ui, model: &Model, mark: Mark, draggable: bool) -> ModelRow {
+    const END: f32 = 38.0;
+    let size = vec2(ui.available_width(), MODEL_HEIGHT);
+    let sense = if draggable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, row) = ui.allocate_exact_size(size, sense);
+    row.widget_info(|| {
+        WidgetInfo::selected(Role::Button, true, mark == Mark::Current, &model.name)
+    });
+    if !ui.is_rect_visible(rect) {
+        return ModelRow { row, remove: false };
+    }
+    if mark == Mark::Current {
+        let tint = style::ACCENT.gamma_multiply(0.09);
+        ui.painter().rect_filled(rect, 8, tint);
+    }
+    paint_button(ui, rect, &row);
+    let picture = Rect::from_center_size(
+        pos2(rect.left() + 50.0, rect.center().y),
+        vec2(84.0, MODEL_HEIGHT - 12.0),
+    );
+    super::pictures::paint(ui.painter(), picture, &Gear::from(model));
+
+    let end = Rect::from_center_size(
+        pos2(rect.right() - 4.0 - 15.0, rect.center().y),
+        Vec2::splat(30.0),
+    );
+    // On top of the row, so that it gets the click.
+    let bin = (!model.included).then(|| {
+        let bin = ui.interact(end, row.id.with("remove"), Sense::click());
+        let label = format!("Remove {}", model.name);
+        bin.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
+        bin
+    });
+    let pointed = row.contains_pointer() || row.has_focus();
+    let shows_bin = bin
+        .as_ref()
+        .is_some_and(|bin| pointed || bin.hovered() || bin.has_focus());
+    if let Some(bin) = bin.as_ref().filter(|_| shows_bin) {
+        paint_button(ui, end, bin);
+        let is_aimed_at = bin.hovered() || bin.has_focus();
+        let color = if is_aimed_at {
+            style::DANGER
+        } else {
+            style::MUTED
+        };
+        paint_icon(ui.painter(), end, Icon::Bin, color);
+    } else if mark == Mark::Current {
+        paint_icon(ui.painter(), end, Icon::Check, style::ACCENT);
+    } else if mark == Mark::New {
+        ui.painter().circle_filled(end.center(), 3.5, style::ACCENT);
+    }
+
+    // Two lines each at most, however long the name is.
+    let keeps_end = !model.included || mark != Mark::None;
+    let room = rect.width() - TEXT_LEFT - if keeps_end { END } else { 10.0 };
+    let lines = |text: &str, rows, font, color| {
+        let mut job = egui::text::LayoutJob::single_section(
+            text.to_owned(),
+            egui::TextFormat::simple(font, color),
+        );
+        job.wrap.max_width = room;
+        job.wrap.max_rows = rows;
+        ui.painter().layout_job(job)
+    };
+    let name = lines(&model.name, 2, style::strong(13.5), style::TEXT);
+    let rows = if name.rows.len() > 1 { 1 } else { 2 };
+    let about = lines(&model.about, rows, style::regular(11.5), style::MUTED);
+    let height = name.size().y + 3.0 + about.size().y;
+    let at = pos2(rect.left() + TEXT_LEFT, rect.center().y - height / 2.0);
+    let below = at + vec2(0.0, name.size().y + 3.0);
+    ui.painter().galley(at, name, style::TEXT);
+    ui.painter().galley(below, about, style::MUTED);
+
+    let remove = bin.is_some_and(|bin| {
+        let bin = bin.on_hover_cursor(CursorIcon::PointingHand);
+        bin.on_hover_text("Remove from the list").clicked()
+    });
+    let row = if draggable {
+        row.on_hover_cursor(CursorIcon::Grab)
+    } else {
+        row
+    };
+    ModelRow { row, remove }
+}
+
+/// The way to more amps or cabs.
+fn add_row(ui: &mut Ui, effect: &Descriptor, busy: bool) -> egui::Response {
+    let need = effects::file_need(effect);
+    let (name, extension) = need.map_or(("", ""), |need| (need.name, need.extension));
+    let size = vec2(ui.available_width(), ADD_HEIGHT);
+    let sense = if busy { Sense::hover() } else { Sense::click() };
+    let (rect, response) = ui.allocate_exact_size(size, sense);
+    let label = format!("Add {name} model");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, !busy, &label));
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    paint_button(ui, rect, &response);
+    let painter = ui.painter();
+    let tile = Rect::from_center_size(
+        pos2(rect.left() + 50.0, rect.center().y),
+        vec2(84.0, ADD_HEIGHT - 12.0),
+    );
+    painter.rect(
+        tile,
+        6,
+        style::ACCENT.gamma_multiply(0.08),
+        Stroke::new(1.0, style::ACCENT.gamma_multiply(0.45)),
+        StrokeKind::Inside,
+    );
+    paint_icon(painter, tile, Icon::Plus, style::ACCENT);
+    let title = if busy { "Adding\u{2026}" } else { "Add model" };
+    let left = rect.left() + TEXT_LEFT;
+    let middle = rect.center().y;
+    painter.text(
+        pos2(left, middle),
+        Align2::LEFT_BOTTOM,
+        title,
+        style::strong(13.5),
+        style::ACCENT,
+    );
+    painter.text(
+        pos2(left, middle + 2.0),
+        Align2::LEFT_TOP,
+        format!("From your own .{extension} files"),
+        style::regular(11.5),
+        style::MUTED,
+    );
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn ids(items: &[Item]) -> Vec<&'static str> {
+        let effects = items.iter().filter_map(|item| match item {
+            Item::Effect(effect) => Some(effect.id),
+            _ => None,
+        });
+        effects.collect()
+    }
+
     #[test]
     fn search_matches_words_in_any_order() {
-        let names = |search| -> Vec<_> {
-            let found = matching(search, |_| true);
-            found.iter().map(|effect| effect.id).collect()
-        };
+        let names = |search| ids(&matching(search, &[], |_| true));
         assert!(names("eq para").contains(&"eq"));
         assert!(names("PARAMETRIC").contains(&"eq"));
         assert!(names("no such pedal").is_empty());
@@ -571,17 +921,18 @@ mod tests {
         assert!(fuzzes.contains(&"honeycomb") && fuzzes.contains(&"mammoth"));
         // Classics are found by the pedal they follow.
         assert_eq!(names("tube screamer")[0], "emerald");
-        assert_eq!(names("").len(), effects::all().count());
+        // All but the two that are listed by their files.
+        assert_eq!(names("").len(), effects::all().count() - 2);
         assert!(names("split").contains(&SPLIT.id));
-        assert!(matching("parametric", |effect| effect.id != "eq").is_empty());
+        assert!(matching("parametric", &[], |effect| effect.id != "eq").is_empty());
     }
 
     #[test]
     fn every_effect_is_described_and_each_kind_is_listed_once() {
         for search in ["", "drive", "a", "boss"] {
-            let found = matching(search, |_| true);
-            let groups = found.chunk_by(|a, b| a.kind == b.kind);
-            let mut kinds: Vec<_> = groups.map(|group| group[0].kind).collect();
+            let found = matching(search, &[], |_| true);
+            let groups = found.chunk_by(|a, b| a.kind() == b.kind());
+            let mut kinds: Vec<_> = groups.map(|group| group[0].kind()).collect();
             let count = kinds.len();
             kinds.sort_unstable();
             kinds.dedup();

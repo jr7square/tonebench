@@ -2,10 +2,11 @@
 //! edits.
 //!
 //! [`folder`] keeps it on disk, [`panel`] shows it, and [`bundle`] packs presets
-//! to be used elsewhere.
+//! to be used elsewhere. [`models`] has the amps and cabinets.
 
 pub mod bundle;
 pub mod folder;
+pub mod models;
 pub mod panel;
 pub mod starter;
 #[cfg(test)]
@@ -19,7 +20,10 @@ use std::{
 
 use eframe::egui;
 
-use self::folder::{Draft, Entry, Kept, Listing};
+use self::{
+    folder::{Draft, Entry, Kept, Listing},
+    models::Model,
+};
 use super::{
     Shell,
     document::{Leave, Loaded, Popup, Replacing},
@@ -38,6 +42,8 @@ pub enum NoticeAction {
     BringBack(u64),
     /// Puts a deleted preset back.
     PutBack(PathBuf),
+    /// Puts a deleted amp or cabinet back.
+    PutBackModel(PathBuf),
     /// Keeps edits that were dropped.
     Keep(Arc<Draft>),
 }
@@ -48,7 +54,7 @@ impl NoticeAction {
     pub fn label(&self) -> &'static str {
         match self {
             Self::BringBack(_) => "Bring back",
-            Self::PutBack(_) => "Put back",
+            Self::PutBack(_) | Self::PutBackModel(_) => "Put back",
             Self::Keep(_) => "Keep them",
         }
     }
@@ -60,6 +66,10 @@ pub struct Library {
     listing: Listing,
     /// Whether the library has been looked at yet.
     listed: bool,
+    /// Amps and cabinets by name, once they have been looked at.
+    pub(super) models: Option<Arc<[Arc<Model>]>>,
+    /// How many times models are being added right now.
+    pub(super) adding: usize,
     /// Edits set aside since the start, so that they are safe even if the disk
     /// is not.
     drafts: Vec<Arc<Kept>>,
@@ -103,7 +113,7 @@ impl Library {
     }
 
     /// Display names of all presets.
-    fn names(&self) -> Vec<String> {
+    pub(super) fn preset_names(&self) -> Vec<String> {
         let presets = self.listing.presets.iter();
         presets.map(|entry| entry.name.clone()).collect()
     }
@@ -123,12 +133,6 @@ impl Library {
 }
 
 impl Shell {
-    /// Where the captures that came with the application are.
-    pub(super) fn included_files(&self) -> Option<PathBuf> {
-        let folder = self.files.library()?.join("captures");
-        folder.is_dir().then_some(folder)
-    }
-
     /// Shows or hides the library, or asks for a file if there is none.
     pub(super) fn toggle_library(&mut self, ctx: &egui::Context) {
         if self.files.library().is_some() {
@@ -280,6 +284,19 @@ impl Shell {
                 self.library.listing = listing;
                 self.library.listed = true;
             }
+            Done::Models(models) => self.library.models = Some(models.into()),
+            Done::ModelsAdded(attempts) => self.models_added(ctx, &attempts),
+            Done::ModelRemoved(name, result) => self.model_removed(ctx, &name, result),
+            Done::ModelPutBack(Ok(path)) => {
+                let models = self.library.models.clone();
+                let mut models = models.iter().flat_map(|models| models.iter());
+                if let Some(model) = models.find(|model| model.path == path) {
+                    self.show_in_drawer(model, false);
+                }
+            }
+            Done::ModelPutBack(Err(error)) => {
+                self.notify(ctx, format!("Not put back. {}", sentence(&error)));
+            }
             Done::Recovered(id) => {
                 let untouched = self.document.path().is_none() && self.session.chain().is_empty();
                 if untouched && !self.library.opened {
@@ -298,6 +315,8 @@ impl Shell {
             Done::ImportFrom(path) => self.import(ctx, path),
             Done::Imported(Ok(added)) => {
                 self.notify(ctx, format!("Imported {}", added.preset.name));
+                // It may have brought amps and cabinets.
+                self.files.with_models(|_| Done::Nothing);
                 if matches!(self.popup, Some(Popup::Library(_))) {
                     self.popup = None;
                 }
@@ -367,7 +386,7 @@ impl Shell {
             self.notify(ctx, "There is no folder to import it to".to_owned());
             return;
         };
-        let names = self.library.names();
+        let names = self.library.preset_names();
         self.files.alongside(ctx, move || {
             Done::Imported(bundle::import(&path, &root, &names))
         });
@@ -380,6 +399,10 @@ impl Shell {
             NoticeAction::PutBack(path) => {
                 self.files
                     .with_library(move |folder| Done::PutBack(folder.put_back(&path)));
+            }
+            NoticeAction::PutBackModel(path) => {
+                self.files
+                    .with_models(move |shelf| Done::ModelPutBack(shelf.put_back(&path)));
             }
             NoticeAction::Keep(draft) => {
                 self.set_aside(Arc::unwrap_or_clone(draft), None);

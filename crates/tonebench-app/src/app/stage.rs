@@ -15,6 +15,7 @@ use tonebench_engine::{BlockId, SPLIT};
 
 use super::{
     lanes::Routed as _,
+    library::models::Gear,
     pointer::BoardEvent,
     session::{Block, ChosenFile},
     stereo,
@@ -96,7 +97,7 @@ impl Faces {
 /// New gear on its way from the drawer to the board.
 struct Carry {
     id: BlockId,
-    effect: &'static Descriptor,
+    gear: Gear,
     /// Whether the board knows about it, which is once it has been over it.
     arrived: bool,
     /// Whether it is over the board now.
@@ -307,10 +308,10 @@ impl Stage {
     }
 
     /// Starts carrying new gear.
-    pub fn pick_up(&mut self, id: BlockId, effect: &'static Descriptor) {
+    pub fn pick_up(&mut self, id: BlockId, gear: Gear) {
         self.carry = Some(Carry {
             id,
-            effect,
+            gear,
             arrived: false,
             on_board: false,
         });
@@ -318,9 +319,9 @@ impl Stage {
 
     /// What is being carried, and whether it is over the board.
     #[must_use]
-    pub fn carried(&self) -> Option<(&'static Descriptor, bool)> {
+    pub fn carried(&self) -> Option<(&Gear, bool)> {
         let carry = self.carry.as_ref()?;
-        Some((carry.effect, carry.on_board))
+        Some((&carry.gear, carry.on_board))
     }
 
     /// Moves carried gear to a window position. `on_board` is whether letting
@@ -336,8 +337,9 @@ impl Stage {
         } else if on_board {
             carry.arrived = true;
             // The block will have this face, by which the board knows it.
-            let face = self.faces.get(carry.id, carry.effect, None);
-            if carry.effect.id == SPLIT.id {
+            let Gear { effect, look, .. } = carry.gear;
+            let face = self.faces.get(carry.id, effect, look);
+            if effect.id == SPLIT.id {
                 self.board.carry_split(face, self.faces.merge(carry.id), at);
             } else {
                 self.board.carry(face, at);
@@ -356,8 +358,8 @@ impl Stage {
     }
 
     /// The gear that [`Intent::Insert`] is about.
-    pub fn take_dropped(&mut self) -> Option<(BlockId, &'static Descriptor)> {
-        self.dropped.take().map(|carry| (carry.id, carry.effect))
+    pub fn take_dropped(&mut self) -> Option<(BlockId, Gear)> {
+        self.dropped.take().map(|carry| (carry.id, carry.gear))
     }
 
     /// Abandons carried gear.

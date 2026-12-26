@@ -6,9 +6,8 @@ use eframe::egui::{
     self, Color32, ColorImage, Id, Pos2, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions,
     epaint::RectShape, vec2,
 };
-use tonebench_dsp::Descriptor;
 
-use crate::gear;
+use crate::{app::library::models::Gear, gear};
 
 macro_rules! pictures {
     ($($id:literal),* $(,)?) => {
@@ -22,6 +21,21 @@ macro_rules! pictures {
 }
 
 pictures!(
+    "amp-bass",
+    "amp-blackface",
+    "amp-block",
+    "amp-boutique",
+    "amp-chime",
+    "amp-hardwood",
+    "amp-ivory",
+    "amp-jazz",
+    "amp-lead",
+    "amp-orange",
+    "amp-plexi",
+    "amp-rectifier",
+    "amp-stage",
+    "amp-steel",
+    "amp-tweed",
     "beacon",
     "branchline",
     "breaker",
@@ -76,6 +90,14 @@ pictures!(
     "orrery",
     "overdrive",
     "parabola",
+    "pedal-black",
+    "pedal-blue",
+    "pedal-gold",
+    "pedal-green",
+    "pedal-orange",
+    "pedal-red",
+    "pedal-silver",
+    "pedal-yellow",
     "phaser",
     "ping_pong",
     "plate",
@@ -105,14 +127,17 @@ pictures!(
 );
 
 /// Shows a piece of gear as large as fits in `rect`.
-pub fn paint(painter: &egui::Painter, rect: Rect, effect: &'static Descriptor) {
-    let face = gear::face(effect);
+pub fn paint(painter: &egui::Painter, rect: Rect, gear: &Gear) {
+    let (id, face) = match gear.look {
+        Some(look) => (look.id(), gear::captured_face(gear.effect, look)),
+        None => (gear.effect.id, gear::face(gear.effect)),
+    };
     let scale = (rect.width() / face.size.x).min(rect.height() / face.size.y);
     let body = Rect::from_center_size(rect.center(), vec2(face.size.x, face.size.y) * scale);
     let corner = (face.corner * scale).max(1.0);
     let shade = Color32::from_black_alpha(120);
     painter.rect_filled(body.translate(vec2(0.0, 1.5)), corner, shade);
-    if let Some(texture) = texture(painter.ctx(), effect.id) {
+    if let Some(texture) = texture(painter.ctx(), id) {
         let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
         let shape = RectShape::filled(body, corner, Color32::WHITE);
         painter.add(shape.with_texture(texture.id(), whole));
@@ -153,18 +178,21 @@ fn decode(file: &[u8]) -> Option<ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::effects;
+    use crate::{app::effects, gear::Look};
 
     #[test]
     fn all_gear_has_a_picture_of_its_shape() {
-        for effect in effects::all() {
-            let image = decode(file(effect.id).expect(effect.id)).expect(effect.id);
-            let size = gear::face(effect).size * 1.6;
+        let nam = effects::find("nam").unwrap();
+        let captured = Look::all().map(|look| (look.id(), gear::captured_face(nam, look)));
+        let plain = effects::all().map(|effect| (effect.id, gear::face(effect)));
+        for (id, face) in plain.chain(captured) {
+            let image = decode(file(id).expect(id)).expect(id);
+            let size = face.size * 1.6;
             let off = [
                 size.x - image.resolution()[0] as f32,
                 size.y - image.resolution()[1] as f32,
             ];
-            assert!(off.iter().all(|v| v.abs() <= 0.5), "{}: {off:?}", effect.id);
+            assert!(off.iter().all(|v| v.abs() <= 0.5), "{id}: {off:?}");
         }
     }
 }

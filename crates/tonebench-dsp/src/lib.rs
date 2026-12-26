@@ -121,6 +121,7 @@ pub trait Effect: Send {
 #[allow(missing_docs)]
 pub enum Kind {
     Amp,
+    Cab,
     Boost,
     Overdrive,
     Distortion,
@@ -143,7 +144,8 @@ impl Kind {
     #[must_use]
     pub fn plural(self) -> &'static str {
         match self {
-            Self::Amp => "Amps & cabinets",
+            Self::Amp => "Amps",
+            Self::Cab => "Cabs",
             Self::Boost => "Boosts",
             Self::Overdrive => "Overdrives",
             Self::Distortion => "Distortions",

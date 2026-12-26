@@ -192,6 +192,8 @@ pub enum Icon {
     Export,
     /// Take in from elsewhere.
     Import,
+    /// The one in use.
+    Check,
 }
 
 /// Paints an icon in the middle of `rect`.
@@ -325,6 +327,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 line(&[at(back, 8.5), at(tip, 12.0), at(back, 15.5)]);
             }
         }
+        Icon::Check => line(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]),
         Icon::Close => {
             line(&[(6.0, 6.0), (18.0, 18.0)]);
             line(&[(18.0, 6.0), (6.0, 18.0)]);

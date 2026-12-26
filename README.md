@@ -18,6 +18,8 @@ See [the design and roadmap](docs/DESIGN.md).
   digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
 - A gear drawer sorted by type, with a description of every pedal and a search that
   knows the originals too
+- Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
+  captures and `.wav` impulse responses
 - Mono or stereo for every block
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
   and volume knobs
@@ -44,11 +46,12 @@ cargo build --release --locked -p tonebench-app -p tonebench-cli
 ./packaging/install.sh
 ```
 
-Add gear with **+** and press **F1** for the shortcuts. Click **No live audio** to choose
+Add gear with **+** and press **F1** for the shortcuts. Click the name on an amp or cab
+to play another one instead. Click **No live audio** to choose
 your input and output; nothing is connected until you do. The app asks PipeWire
 for a 128-sample buffer by restarting itself once with `PIPEWIRE_LATENCY` set, and
-respects a value you set yourself. Settings and presets are kept in `tonebench`
-inside your configuration directory. Input and output levels belong to the app,
+respects a value you set yourself. Settings, presets and copies of the
+amps and cabs you add are kept in `tonebench` inside your configuration directory. Input and output levels belong to the app,
 not to presets.
 
 | Key | Action |

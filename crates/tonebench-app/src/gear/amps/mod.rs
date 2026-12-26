@@ -16,7 +16,7 @@ use super::{is_switch, pedal};
 use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
 
 macro_rules! looks {
-    ($($(#[$doc:meta])* $look:ident = $name:literal),* $(,)?) => {
+    ($($(#[$doc:meta])* $look:ident = $name:literal, $about:literal);* $(;)?) => {
         /// What the gear of a capture looks like.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Look {
@@ -37,6 +37,14 @@ macro_rules! looks {
                 match self {
                     $(Self::$look => concat!("amp-", $name),)*
                     Self::Pedal(paint) => paint.id(),
+                }
+            }
+
+            /// Says what sort of gear it is.
+            pub fn about(self) -> &'static str {
+                match self {
+                    $(Self::$look => $about,)*
+                    Self::Pedal(_) => "Pedal capture",
                 }
             }
 
@@ -61,35 +69,35 @@ macro_rules! looks {
 
 looks!(
     /// American combos of the sixties: black, with silver cloth.
-    Blackface = "blackface",
+    Blackface = "blackface", "American combo of the sixties";
     /// American combos of the fifties, in lacquered tweed.
-    Tweed = "tweed",
+    Tweed = "tweed", "American combo of the fifties";
     /// British heads: black with gold piping and a gold panel.
-    Plexi = "plexi",
+    Plexi = "plexi", "British head";
     /// British combos with diamonds in their cloth.
-    Chime = "chime",
+    Chime = "chime", "British combo";
     /// Heads behind a sheet of tread plate.
-    Rectifier = "rectifier",
+    Rectifier = "rectifier", "Californian high-gain head";
     /// Small Californian combos in hardwood and wicker.
-    Hardwood = "hardwood",
+    Hardwood = "hardwood", "Californian combo";
     /// Black heads with a steel mesh and a silver panel.
-    Block = "block",
+    Block = "block", "American high-gain head";
     /// Ivory heads with a black mesh.
-    Ivory = "ivory",
+    Ivory = "ivory", "Modern high-gain head";
     /// Bright orange heads.
-    Orange = "orange",
+    Orange = "orange", "British head in orange";
     /// Black British heads with white piping.
-    Stage = "stage",
+    Stage = "stage", "Loud and clean British head";
     /// Grey solid-state combos.
-    Jazz = "jazz",
+    Jazz = "jazz", "Solid-state combo";
     /// Bass heads with blue and silver cloth.
-    Bass = "bass",
+    Bass = "bass", "Bass head";
     /// Hand-made heads in suede.
-    Boutique = "boutique",
+    Boutique = "boutique", "Hand-made head";
     /// Hot-rodded heads in purple.
-    Lead = "lead",
+    Lead = "lead", "Hot-rodded lead head";
     /// German heads in steel, lit from inside.
-    Steel = "steel",
+    Steel = "steel", "German high-gain head";
 );
 
 /// The colour of a stompbox.

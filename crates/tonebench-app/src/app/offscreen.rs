@@ -439,9 +439,7 @@ pub fn bench(size: [u32; 2], scale: f32, preset: Option<PathBuf>) -> Result<()> 
         Some(preset) => harness.shell.open(&harness.ctx, preset),
         None => {
             for effect in tonebench_dsp::effects().take(8) {
-                harness
-                    .shell
-                    .add_after_selection(&harness.ctx, effect, None);
+                harness.shell.add_after_selection(&harness.ctx, effect);
             }
         }
     }

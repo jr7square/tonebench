@@ -24,6 +24,7 @@ use super::{
     },
     NoticeAction,
     folder::{self, Entry, Kept, display_name, free_name},
+    models::Gear,
 };
 
 const WIDTH: f32 = 500.0;
@@ -138,7 +139,7 @@ impl Shell {
         let text = if is_new {
             String::new()
         } else {
-            free_name(&self.document.name, &self.library.names())
+            free_name(&self.document.name, &self.library.preset_names())
         };
         Panel {
             naming: Some(Naming::new(None, text)),
@@ -1037,7 +1038,7 @@ fn pictures(
     for effect in effects[..shown].iter().rev() {
         let center = right_middle - vec2(width + STEP / 2.0, 0.0);
         let place = Rect::from_center_size(center, vec2(STEP - 4.0, 27.0));
-        super::super::pictures::paint(painter, place, effect);
+        super::super::pictures::paint(painter, place, &Gear::from(*effect));
         width += STEP;
     }
     width

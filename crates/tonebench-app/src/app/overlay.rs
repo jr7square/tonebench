@@ -2,6 +2,8 @@
 //! pedal, dialogs and messages. Also the invisible widgets that make the gear
 //! reachable for the keyboard and screen readers.
 
+use std::borrow::Cow;
+
 use eframe::egui::{
     self, Align2, Area, Color32, CursorIcon, EventFilter, Frame, Id, Key, Margin, Modal, Order,
     Rect, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo,
@@ -21,6 +23,7 @@ use super::{
     keys::{self, Command, HELP, Shortcut},
     knob_widget,
     lanes::{self, Routed as _},
+    library::models::{Gear, shorten},
     notes::{self, Note},
     sentence,
     session::Block,
@@ -238,11 +241,11 @@ impl Shell {
 
     pub(super) fn overlays(&mut self, ui: &Ui, clear: Rect) {
         let ctx = ui.ctx().clone();
-        if let Some((effect, on_board)) = self.stage.carried() {
+        if let Some((gear, on_board)) = self.stage.carried() {
             if on_board {
                 self.landing_marks(ui, clear);
             } else {
-                carried_picture(&ctx, effect);
+                carried_picture(&ctx, gear);
             }
             return;
         }
@@ -597,7 +600,8 @@ impl Shell {
                         "Otherwise they are kept with your presets, under Unsaved edits."
                     } else {
                         "They will be lost otherwise."
-                    },
+                    }
+                    .into(),
                     yes: "Save",
                     no: Some("Don't save"),
                 };
@@ -611,7 +615,7 @@ impl Shell {
             Some(Popup::Overwrite(replacing)) => {
                 let question = Question {
                     title: format!("Replace {}?", replacing.file_name()),
-                    text: "A different file with this name is already there.",
+                    text: "A different file with this name is already there.".into(),
                     yes: "Replace",
                     no: None,
                 };
@@ -619,6 +623,19 @@ impl Shell {
                     None => self.popup = Some(Popup::Overwrite(replacing)),
                     Some(Answer::Yes) => self.overwrite(ctx, replacing),
                     Some(Answer::No | Answer::Cancel) => self.stay(),
+                }
+            }
+            Some(Popup::RemoveModel(model, users)) => {
+                let question = Question {
+                    title: format!("Remove {}?", shorten(&model.name)),
+                    text: used_by(&users).into(),
+                    yes: "Remove anyway",
+                    no: None,
+                };
+                match question.ask(ctx) {
+                    None => self.popup = Some(Popup::RemoveModel(model, users)),
+                    Some(Answer::Yes) => self.remove_model_anyway(model),
+                    Some(Answer::No | Answer::Cancel) => {}
                 }
             }
         }
@@ -842,19 +859,35 @@ fn value_field(ui: &mut Ui, spec: &ParamSpec, editing: &mut Editing) -> Option<O
 }
 
 /// Follows the pointer while gear has not reached the board.
-fn carried_picture(ctx: &egui::Context, effect: &'static tonebench_dsp::Descriptor) {
+fn carried_picture(ctx: &egui::Context, gear: &Gear) {
     let Some(position) = ctx.input(|i| i.pointer.latest_pos()) else {
         return;
     };
     let layer = egui::LayerId::new(Order::Tooltip, Id::unique("carried"));
     let painter = ctx.layer_painter(layer);
     let rect = Rect::from_center_size(position, vec2(84.0, 110.0));
-    super::pictures::paint(&painter, rect, effect);
+    super::pictures::paint(&painter, rect, gear);
+}
+
+/// Says which presets would lose an amp or cabinet.
+fn used_by(presets: &[String]) -> String {
+    let names: Vec<_> = presets.iter().take(3).map(|name| shorten(name)).collect();
+    let more = match presets.len() - names.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let (play, they) = if presets.len() == 1 {
+        ("plays", "It")
+    } else {
+        ("play", "They")
+    };
+    let names = names.join(", ");
+    format!("{names}{more} {play} it. {they} will miss it until you choose another.")
 }
 
 struct Question {
     title: String,
-    text: &'static str,
+    text: Cow<'static, str>,
     yes: &'static str,
     no: Option<&'static str>,
 }
@@ -871,7 +904,7 @@ impl Question {
         let response = modal.show(ctx, |ui| {
             ui.set_width(340.0);
             ui.label(RichText::new(&self.title).font(style::strong(16.0)));
-            ui.label(RichText::new(self.text).color(style::MUTED));
+            ui.label(RichText::new(&*self.text).color(style::MUTED));
             ui.add_space(16.0);
             let mut answer = None;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

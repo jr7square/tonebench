@@ -5,6 +5,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     sync::{
+        Arc,
         atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError},
     },
@@ -14,14 +15,16 @@ use std::{
 
 use eframe::egui;
 use tempfile::TempPath;
-use tonebench_engine::{BlockId, Preset, PresetError};
+use tonebench_engine::{Preset, PresetError};
 
 use super::{
     effects::FileNeed,
     library::{
         bundle,
         folder::{Folder, Listing},
+        models::{Attempt, Model, Purpose, Shelf},
     },
+    sentence,
     session::ChosenFile,
 };
 use crate::gear::Look;
@@ -261,14 +264,14 @@ pub enum Dialog {
         /// Suggested name, without extension.
         name: String,
     },
-    /// Choose the file of a block.
-    Pick {
-        /// The block.
-        id: BlockId,
-        /// What it needs.
+    /// Choose amps or cabinets to add.
+    Models {
+        /// Which of them.
         need: FileNeed,
         /// Where to start looking.
         folder: Option<PathBuf>,
+        /// What they are for.
+        purpose: Purpose,
     },
 }
 
@@ -298,8 +301,16 @@ pub enum Done {
     ImportFrom(PathBuf),
     /// The player chose where to export to.
     ExportTo(PathBuf),
-    /// The player chose a file for a block.
-    Picked(BlockId, PathBuf),
+    /// The player chose amps or cabinets to add.
+    Chosen(Vec<PathBuf>, Purpose),
+    /// The amps and cabinets are different from before.
+    Models(Vec<Arc<Model>>),
+    /// Amps and cabinets were added, or not.
+    ModelsAdded(Vec<Attempt>),
+    /// An amp or cabinet with this name was moved to the deleted ones.
+    ModelRemoved(String, io::Result<PathBuf>),
+    /// A deleted amp or cabinet is back.
+    ModelPutBack(io::Result<PathBuf>),
     /// A preset was read.
     Read(PathBuf, Result<(Preset, String), String>),
     /// A preset was written. Has the ticket it was given, and where it is with
@@ -343,17 +354,40 @@ enum Message {
     News(Done),
 }
 
-type Job = Box<dyn FnOnce(&mut Option<Folder>) -> Done + Send>;
+type Job<T> = Box<dyn FnOnce(&mut Option<T>) -> Done + Send>;
+
+/// A thread that looks after a folder, if there is one.
+struct Worker<T> {
+    jobs: Option<mpsc::Sender<Job<T>>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<T: 'static> Worker<T> {
+    fn start(work: impl FnOnce(&mpsc::Receiver<Job<T>>) + Send + 'static) -> Self {
+        let (jobs, queue) = mpsc::channel();
+        Self {
+            jobs: Some(jobs),
+            thread: Some(std::thread::spawn(move || work(&queue))),
+        }
+    }
+
+    /// Returns whether there will be an answer.
+    fn send(&self, job: Job<T>) -> bool {
+        self.jobs
+            .as_ref()
+            .is_some_and(|jobs| jobs.send(job).is_ok())
+    }
+}
 
 /// Does everything that touches the disk, away from the interface.
 ///
-/// Work on presets happens in the order it was asked for. Dialogs and moving
-/// captures about can take long and do not hold it up.
+/// Work on presets happens in the order it was asked for, and so does work on
+/// amps and cabinets. Neither holds up the other, nor do dialogs.
 pub struct Files {
     sender: mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
-    jobs: Option<mpsc::Sender<Job>>,
-    worker: Option<JoinHandle<()>>,
+    presets: Worker<Folder>,
+    models: Worker<Shelf>,
     /// Long work that must be finished before the application ends.
     helpers: Vec<JoinHandle<()>>,
     waiting: usize,
@@ -366,20 +400,23 @@ impl Files {
     #[must_use]
     pub fn start(ctx: &egui::Context, folder: Option<PathBuf>) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let (jobs, queue) = mpsc::channel::<Job>();
         let library = folder.clone();
-        let worker = {
-            let (sender, ctx) = (sender.clone(), ctx.clone());
-            std::thread::spawn(move || work(&queue, folder, &sender, &ctx))
+        let presets = {
+            let (tell, folder) = (teller(&sender, ctx), folder.clone());
+            Worker::start(move |queue| work_on_presets(queue, folder, &tell))
+        };
+        let models = {
+            let tell = teller(&sender, ctx);
+            Worker::start(move |queue| work_on_models(queue, folder, &tell))
         };
         Self {
             sender,
             receiver,
-            jobs: Some(jobs),
-            worker: Some(worker),
+            presets,
+            models,
             helpers: Vec::new(),
-            // The first look at the library.
-            waiting: 1,
+            // The first looks at the library.
+            waiting: 2,
             asking: false,
             library,
         }
@@ -414,7 +451,7 @@ impl Files {
                     | Done::OpenFrom(_)
                     | Done::ImportFrom(_)
                     | Done::ExportTo(_)
-                    | Done::Picked(..) => self.asking = false,
+                    | Done::Chosen(..) => self.asking = false,
                     _ => self.waiting = self.waiting.saturating_sub(1),
                 }
                 Some(done)
@@ -451,12 +488,15 @@ impl Files {
         }));
     }
 
-    fn send(&mut self, job: Job) {
-        if let Some(jobs) = &self.jobs
-            && jobs.send(job).is_ok()
-        {
-            self.waiting += 1;
-        }
+    /// Does something with the amps and cabinets. Nothing happens if there is no
+    /// folder for them.
+    pub fn with_models(&mut self, work: impl FnOnce(&mut Shelf) -> Done + Send + 'static) {
+        let job = Box::new(|shelf: &mut Option<Shelf>| shelf.as_mut().map_or(Done::Nothing, work));
+        self.waiting += usize::from(self.models.send(job));
+    }
+
+    fn send(&mut self, job: Job<Folder>) {
+        self.waiting += usize::from(self.presets.send(job));
     }
 
     /// Does something that may take long, next to everything else.
@@ -473,14 +513,31 @@ impl Files {
         let mut picker = rfd::AsyncFileDialog::new().set_parent(window);
         let preset: &[&str] = &[EXTENSION];
         let (opens, answer): (bool, Box<dyn FnOnce(PathBuf) -> Done + Send>) = match dialog {
-            Dialog::Pick { id, need, folder } => {
+            Dialog::Models {
+                need,
+                folder,
+                purpose,
+            } => {
+                // Some systems tell upper from lower case here.
+                let upper = need.extension.to_uppercase();
                 picker = picker
-                    .set_title(format!("Choose {} {}", article(need.name), need.name))
-                    .add_filter(need.name, &[need.extension]);
+                    .set_title(format!("Add {} models", need.name))
+                    .add_filter(
+                        format!("{} models", sentence(&need.name)),
+                        &[need.extension, &upper],
+                    );
                 if let Some(folder) = folder {
                     picker = picker.set_directory(folder);
                 }
-                (true, Box::new(move |path| Done::Picked(id, path)))
+                self.asking = true;
+                let picked = picker.pick_files();
+                run(&self.sender, ctx, move || {
+                    pollster::block_on(picked).map_or(Done::Cancelled, |files| {
+                        let files = files.iter().map(|file| file.path().to_owned());
+                        Done::Chosen(files.collect(), purpose)
+                    })
+                });
+                return;
             }
             Dialog::Open => {
                 picker = picker
@@ -549,8 +606,10 @@ impl Files {
 impl Drop for Files {
     fn drop(&mut self) {
         // Finish everything that was asked for before the process ends.
-        self.jobs = None;
-        for thread in self.worker.take().into_iter().chain(self.helpers.drain(..)) {
+        self.presets.jobs = None;
+        self.models.jobs = None;
+        let workers = [self.presets.thread.take(), self.models.thread.take()];
+        for thread in workers.into_iter().flatten().chain(self.helpers.drain(..)) {
             let _ = thread.join();
         }
     }
@@ -569,43 +628,71 @@ fn run(
     })
 }
 
-/// Works through the queue, and looks for changes in the library after each
-/// job and now and then in between.
-fn work(
-    queue: &mpsc::Receiver<Job>,
-    folder: Option<PathBuf>,
-    sender: &mpsc::Sender<Message>,
-    ctx: &egui::Context,
-) {
-    let tell = |message| {
+/// Passes messages on to the interface.
+fn teller(sender: &mpsc::Sender<Message>, ctx: &egui::Context) -> impl Fn(Message) + use<> {
+    let (sender, ctx) = (sender.clone(), ctx.clone());
+    move |message| {
+        // Nobody listens any more if the application is closing.
         let _ = sender.send(message);
         ctx.request_repaint();
-    };
-    let look = |folder: &mut Option<Folder>| {
-        if let Some(listing) = folder.as_mut().and_then(Folder::look) {
-            tell(Message::News(Done::Listed(listing)));
-        }
-    };
+    }
+}
+
+fn work_on_presets(
+    queue: &mpsc::Receiver<Job<Folder>>,
+    folder: Option<PathBuf>,
+    tell: &impl Fn(Message),
+) {
     let mut folder = folder.map(Folder::open);
+    let look = |folder: &mut Folder| folder.look().map(Done::Listed);
     let recovered = folder.as_mut().and_then(Folder::recover);
-    look(&mut folder);
+    if let Some(news) = folder.as_mut().and_then(look) {
+        tell(Message::News(news));
+    }
     tell(Message::Finished(
         recovered.map_or(Done::Nothing, Done::Recovered),
     ));
+    work(queue, folder, look, tell);
+}
+
+fn work_on_models(
+    queue: &mpsc::Receiver<Job<Shelf>>,
+    folder: Option<PathBuf>,
+    tell: &impl Fn(Message),
+) {
+    let mut shelf = folder.map(Shelf::open);
+    let look = |shelf: &mut Shelf| shelf.look().map(Done::Models);
+    if let Some(news) = shelf.as_mut().and_then(look) {
+        tell(Message::News(news));
+    }
+    tell(Message::Finished(Done::Nothing));
+    work(queue, shelf, look, tell);
+}
+
+/// Works through the queue, and looks for changes in the folder after each job
+/// and now and then in between.
+fn work<T>(
+    queue: &mpsc::Receiver<Job<T>>,
+    mut folder: Option<T>,
+    look: impl Fn(&mut T) -> Option<Done>,
+    tell: &impl Fn(Message),
+) {
     loop {
         let job = if folder.is_some() {
             queue.recv_timeout(LOOK)
         } else {
             queue.recv().map_err(|_| RecvTimeoutError::Disconnected)
         };
-        match job {
-            Ok(job) => {
-                let done = job(&mut folder);
-                look(&mut folder);
-                tell(Message::Finished(done));
-            }
-            Err(RecvTimeoutError::Timeout) => look(&mut folder),
+        let done = match job {
+            Ok(job) => Some(job(&mut folder)),
+            Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if let Some(news) = folder.as_mut().and_then(&look) {
+            tell(Message::News(news));
+        }
+        if let Some(done) = done {
+            tell(Message::Finished(done));
         }
     }
 }

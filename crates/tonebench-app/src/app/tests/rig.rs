@@ -169,13 +169,12 @@ fn rig(harness: &Harness) -> String {
 
 #[test]
 fn two_amps_in_stereo_take_one_step() {
-    let mut harness = harness(&["gain", "nam", "reverb"]);
-    let _ = harness.shell.take_dialog();
+    let root = tempfile::tempdir().unwrap();
+    let mut harness = super::models::start(root.path(), &["gain", "nam", "reverb"]);
     let amp = id(&harness, 1);
     harness.shell.selected = Some(amp);
     key(&mut harness, Key::L);
-    click_gear(&mut harness, "NAM Capture");
-    let _ = harness.shell.take_dialog();
+    click_gear(&mut harness, "Chime Crunch");
     assert_eq!(rig(&harness), "gain [nam|nam] reverb");
     let split = id(&harness, 1);
     assert!(harness.shell.session.is_spread(split));
@@ -184,8 +183,7 @@ fn two_amps_in_stereo_take_one_step() {
     // A third goes in the middle unless told otherwise.
     harness.shell.selected = Some(split);
     key(&mut harness, Key::L);
-    click_gear(&mut harness, "NAM Capture");
-    let _ = harness.shell.take_dialog();
+    click_gear(&mut harness, "Tube Bass");
     assert_eq!(rig(&harness), "gain [[nam|nam]|nam] reverb");
     assert!(!harness.shell.session.is_spread(id(&harness, 1)));
     assert!(harness.shell.session.is_spread(split));

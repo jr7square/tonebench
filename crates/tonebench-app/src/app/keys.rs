@@ -48,7 +48,7 @@ pub enum Command {
     Stereo,
     /// Choose a replacement for the selected block.
     Swap,
-    /// Choose the file of the selected block.
+    /// Choose another model for the selected amp or cab.
     File,
     /// Remove the selected block.
     Remove,
@@ -211,7 +211,7 @@ pub const HELP: [(&str, &[Shortcut]); 6] = [
             (&["G"], "Add gear"),
             (&["S"], "Swap"),
             (&["D"], "Duplicate"),
-            (&["F"], "Choose its file"),
+            (&["F"], "Choose an amp or cab model"),
             (&["Del"], "Remove"),
         ],
     ),

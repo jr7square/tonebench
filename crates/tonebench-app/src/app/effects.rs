@@ -54,8 +54,8 @@ pub fn find(id: &str) -> Option<&'static Descriptor> {
 #[must_use]
 pub fn file_need(effect: &Descriptor) -> Option<FileNeed> {
     let (name, extension) = match effect.id {
-        "nam" => ("capture", "nam"),
-        "cab" => ("impulse response", "wav"),
+        "nam" => ("amp", "nam"),
+        "cab" => ("cab", "wav"),
         _ => return None,
     };
     Some(FileNeed { name, extension })

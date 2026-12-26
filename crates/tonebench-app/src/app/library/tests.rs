@@ -454,7 +454,7 @@ fn name(harness: &Harness) -> &str {
 fn add(harness: &mut Harness, effect: &str) {
     let ctx = harness.ctx.clone();
     let effect = effects::find(effect).unwrap();
-    harness.shell.add_after_selection(&ctx, effect, None);
+    harness.shell.add_after_selection(&ctx, effect);
     harness.settle().unwrap();
 }
 

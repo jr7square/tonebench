@@ -59,7 +59,7 @@ const PARAMS: [ParamSpec; 4] = [
 pub(crate) const DESCRIPTOR: Descriptor = Descriptor {
     id: "cab",
     name: "Cabinet IR",
-    kind: Kind::Amp,
+    kind: Kind::Cab,
     about: "Plays the sound of a speaker cabinet and microphone from a .wav impulse response. Goes after an amp.",
     inspired_by: None,
     params: &PARAMS,
