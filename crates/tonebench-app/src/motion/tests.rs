@@ -70,6 +70,7 @@ fn block(id: BlockId, face: &'static Face) -> BlockView {
         face,
         knobs: vec![0.5, 0.25],
         defaults: vec![0.5, 0.5],
+        notches: Vec::new(),
         bypassed: false,
         lane: Lane::Main,
         merge: None,

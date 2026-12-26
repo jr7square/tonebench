@@ -121,27 +121,39 @@ fn a_busy_engine_is_told_to_be_heard_later() {
 }
 
 #[test]
-fn strings_are_tuned_one_after_the_other() {
+fn the_note_and_its_distance_can_be_heard() {
     let mut harness = tuner();
     play(&mut harness, 80.5, 0.5);
-    find(&harness, "E 2, tune up");
+    find(&harness, "E, too low, tune up");
     let meter = node(&harness, "Distance from the note");
     let flat = meter.numeric_value().unwrap();
     assert!((flat + 40.6).abs() < 0.2, "{flat}");
     play(&mut harness, 82.41, 1.2);
-    find(&harness, "E 2, in tune");
-    find(&harness, "String 6, E 2, in tune");
-    play(&mut harness, 110.0, 1.2);
-    find(&harness, "A 2, in tune");
-    find(&harness, "String 5, A 2, in tune");
-    find(&harness, "String 6, E 2, in tune");
-    find(&harness, "String 4, D 3");
+    find(&harness, "E, in tune");
+    play(&mut harness, 117.5, 1.2);
+    find(&harness, "A sharp, too high, tune down");
+}
 
-    // Another tuning needs other strings.
-    harness.press(Modifiers::NONE, Key::ArrowRight);
-    harness.frame();
-    find(&harness, "String 5, A flat 2");
-    assert!(!shows(&harness, "String 5, A 2, in tune"));
+/// From the low B of a seven-string to the highest E, a little off to either
+/// side.
+#[test]
+fn every_note_of_a_guitar_has_the_right_letter() {
+    const NAMES: [&str; 12] = [
+        "C", "C sharp", "D", "D sharp", "E", "F", "F sharp", "G", "G sharp", "A", "A sharp", "B",
+    ];
+    let mut harness = tuner();
+    for note in 23..=88_u8 {
+        let off = [0.0, -0.3, 0.3][usize::from(note) % 3];
+        let frequency = 440.0 * 2.0_f64.powf((f64::from(note) - 69.0 + off) / 12.0);
+        play(&mut harness, frequency, 0.7);
+        let name = NAMES[usize::from(note) % 12];
+        let advice = match off {
+            0.0 => "in tune",
+            _ if off < 0.0 => "too low, tune up",
+            _ => "too high, tune down",
+        };
+        find(&harness, &format!("{name}, {advice}"));
+    }
 }
 
 #[test]
@@ -151,7 +163,7 @@ fn says_what_is_wrong_when_there_is_no_note() {
     harness.shell.audio.state = State::Failed("The audio server stopped".to_owned());
     harness.settle().unwrap();
     find(&harness, "Audio is off. The audio server stopped");
-    click(&mut harness, "Choose input");
+    click(&mut harness, "Choose your input");
     assert!(matches!(harness.shell.popup, Some(Popup::Audio(_))));
     key(&mut harness, Key::Escape);
     assert!(harness.shell.tuner.is_some(), "still open behind it");
@@ -161,61 +173,29 @@ fn says_what_is_wrong_when_there_is_no_note() {
     play(&mut harness, 0.0, 2.0);
     find(&harness, "No signal");
     play(&mut harness, 194.0, 0.3);
-    find(&harness, "G 3, tune up");
+    find(&harness, "G, too low, tune up");
     play(&mut harness, 0.0, 1.0);
     find(&harness, "Play a string");
 }
 
 #[test]
-fn knobs_strings_and_keys_do_the_same() {
+fn everything_can_be_reached_with_tab() {
     let mut harness = tuner();
-    let settings = |harness: &Harness| harness.shell.store.settings.tuner.clone();
-    key(&mut harness, Key::ArrowUp);
-    assert_eq!(settings(&harness).reference, 441.0);
-    harness.press(Modifiers::SHIFT, Key::ArrowDown);
-    assert_eq!(settings(&harness).reference, 440.9);
-
-    let knob = find(&harness, "Reference pitch");
-    press(&mut harness, knob);
-    drag(&mut harness, knob, knob - vec2(0.0, 300.0));
-    release(&mut harness, knob);
-    assert_eq!(settings(&harness).reference, 450.0);
-    assert_eq!(node(&harness, "Reference pitch").value(), Some("450.0 Hz"));
-    key(&mut harness, Key::R);
-    assert_eq!(settings(&harness).reference, 440.0);
-
-    let knob = find(&harness, "Tuning");
-    press(&mut harness, knob);
-    drag(&mut harness, knob, knob - vec2(0.0, 40.0));
-    release(&mut harness, knob);
-    assert_eq!(settings(&harness).tuning, "drop-d");
-    click(&mut harness, "Tuning, Drop D");
-    click(&mut harness, "DADGAD D A D G A D");
-    assert_eq!(settings(&harness).tuning, "dadgad");
-
-    let pinned = |harness: &Harness| harness.shell.tuner.as_ref().unwrap().pinned;
-    click(&mut harness, "String 6, D 2");
-    assert_eq!(pinned(&harness), Some(0));
-    key(&mut harness, Key::Num1);
-    assert_eq!(pinned(&harness), Some(5));
-    key(&mut harness, Key::Num1);
-    assert_eq!(pinned(&harness), None);
-    key(&mut harness, Key::Num9);
-    assert_eq!(pinned(&harness), None);
-
-    // Every control can be reached with Tab.
     let mut reached = Vec::new();
     for _ in 0..40 {
         key(&mut harness, Key::Tab);
         let focused = harness.ctx.memory(|memory| memory.focused());
         reached.extend(focused);
     }
-    let widgets = [
-        super::knob_widget(0),
-        super::knob_widget(1),
-        super::mute_widget(),
-    ];
-    assert!(widgets.iter().all(|widget| reached.contains(widget)));
+    for label in ["Mute while tuning", "Choose your input", "Close tuner"] {
+        let mut nodes = harness.nodes.iter();
+        let id = nodes.find(|(_, node)| node.label() == Some(label));
+        let id = id.unwrap_or_else(|| panic!("no {label:?}")).0;
+        assert!(
+            reached.iter().any(|widget| widget.accesskit_id() == id),
+            "{label}"
+        );
+    }
 }
 
 #[test]
@@ -369,9 +349,9 @@ fn the_engine_is_heard_by_the_tuner_and_not_by_the_player() {
 fn the_tempo_can_be_typed_while_tuning() {
     let mut harness = tuner();
     click(&mut harness, "Tempo");
-    harness.event(Event::Text("6".to_owned()));
-    key(&mut harness, Key::Num6);
-    assert_eq!(harness.shell.tuner.as_ref().unwrap().pinned, None);
+    let muted = harness.shell.store.settings.tuner.mute;
+    key(&mut harness, Key::M);
+    assert_eq!(harness.shell.store.settings.tuner.mute, muted);
 }
 
 #[test]

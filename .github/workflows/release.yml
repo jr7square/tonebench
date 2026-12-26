@@ -81,7 +81,12 @@ jobs:
         run: |
           stage="tonebench-${VERSION}-${TARGET}"
           mkdir -p "$stage"
-          cp target/release/tonebench-app target/release/tonebench LICENSE README.md "$stage/"
+          cp target/release/tonebench LICENSE README.md "$stage/"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            packaging/macos-app.sh target/release/tonebench-app "$stage/Tonebench.app"
+          else
+            cp target/release/tonebench-app "$stage/"
+          fi
           cp crates/tonebench-app/assets/starter/CREDITS.txt "$stage/"
           mkdir "$stage/font-licenses"
           cp crates/tonebench-app/assets/fonts/*-OFL.txt "$stage/font-licenses/"
@@ -125,7 +130,9 @@ jobs:
         run: |
           mkdir packed
           tar -xzf "$archive" -C packed --strip-components=1
-          packed/tonebench-app --version
+          codesign --verify --strict packed/Tonebench.app
+          plutil -lint packed/Tonebench.app/Contents/Info.plist
+          packed/Tonebench.app/Contents/MacOS/tonebench-app --version
           packed/tonebench list > /dev/null
 
       - name: Start what was packed (Windows)

@@ -1,38 +1,42 @@
 //! What lights up behind the tuner's glass. Lengths are millimetres from the
 //! middle of the display, as on the unit itself.
 
+use std::f32::consts::{FRAC_PI_2, TAU};
+
 use eframe::egui::{
-    Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2,
-    epaint::CubicBezierShape, pos2, vec2,
+    Align, Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
 
-use super::needle::{Advice, Heard, Needle};
+use super::needle::{Needle, name};
 use crate::{
-    app::{
-        style,
-        tuning::{Accidental, NoteName, Tuning},
-    },
+    app::style,
     gear::tuner::{DISPLAY_CORNER, DISPLAY_SIZE},
 };
 
-/// In tune.
-const RIGHT: Color32 = Color32::from_rgb(104, 245, 150);
-/// Not in tune.
-const OFF: Color32 = Color32::from_rgb(255, 170, 66);
-/// Captions.
-const DIM: Color32 = Color32::from_rgb(150, 148, 142);
+/// The light behind a note that is right.
+const RIGHT: Color32 = Color32::from_rgb(22, 178, 84);
+/// The middle lamp.
+const MIDDLE: Color32 = Color32::from_rgb(104, 245, 150);
+/// The other lamps.
+const OFF: Color32 = Color32::from_rgb(255, 150, 40);
+/// The note, and words in place of it.
+const INK: Color32 = Color32::from_rgb(250, 246, 238);
+const DIM: Color32 = Color32::from_rgb(176, 173, 166);
 /// Lamps that are off.
-const UNLIT: Color32 = Color32::from_rgb(23, 25, 27);
+const UNLIT: Color32 = Color32::from_rgb(38, 40, 43);
 /// Height of capitals relative to the font size.
 const CAPITAL: f32 = 0.727;
-/// Half the width of the meter and the strobe.
-const REACH: f32 = 101.0;
 /// Lamps on each side of the middle one, for 50 cents.
-const LAMPS: i32 = 25;
-const METER_Y: f32 = 13.5;
-const STROBE_Y: f32 = 23.5;
-const NOTE_Y: f32 = -19.0;
-const SIDE_X: f32 = 86.0;
+const LAMPS: i32 = 5;
+const LAMP_PITCH: f32 = 5.7;
+/// Height of the middle lamp, and how far the outermost ones are below it.
+const LAMPS_Y: f32 = -21.5;
+const LAMPS_DROP: f32 = 5.0;
+/// Middle and height of the letter.
+const NOTE_Y: f32 = 6.0;
+const NOTE_HEIGHT: f32 = 32.0;
 
 /// The display on screen.
 #[derive(Clone, Copy)]
@@ -40,12 +44,6 @@ pub struct Glass {
     pub center: Pos2,
     /// Points per millimetre.
     pub scale: f32,
-}
-
-/// What to say when there is no note.
-pub struct Message<'a> {
-    pub title: &'a str,
-    pub text: &'a str,
 }
 
 impl Glass {
@@ -57,16 +55,21 @@ impl Glass {
         Rect::from_center_size(self.at(x, y), vec2(width, height) * self.scale)
     }
 
+    /// The whole display.
+    pub fn whole(self) -> Rect {
+        self.rect(0.0, 0.0, DISPLAY_SIZE.x, DISPLAY_SIZE.y)
+    }
+
+    /// Where the lamps are.
+    pub fn lamps(self) -> Rect {
+        let width = (2 * LAMPS + 1) as f32 * LAMP_PITCH;
+        let height = LAMPS_DROP + LAMP_PITCH;
+        self.rect(0.0, LAMPS_Y + LAMPS_DROP / 2.0, width, height)
+    }
+
     /// Font whose capitals have this height.
     pub fn font(self, capital: f32) -> FontId {
         style::strong(capital * self.scale / CAPITAL)
-    }
-
-    /// Where a string's name is.
-    pub fn string(self, index: usize, count: usize) -> Rect {
-        let pitch = (2.0 * REACH / count as f32).min(34.0);
-        let x = (index as f32 - (count - 1) as f32 / 2.0) * pitch;
-        self.rect(x, 37.5, pitch - 4.0, 13.0)
     }
 }
 
@@ -75,306 +78,179 @@ fn mix(from: Color32, to: Color32, share: f32) -> Color32 {
     from.lerp_to_gamma(to, share.clamp(0.0, 1.0))
 }
 
-/// Paints the meter, and the note if there is one. `strobe` is off if the player
-/// wants little movement.
-pub fn paint(painter: &Painter, glass: Glass, needle: &Needle, tuning: &Tuning, strobe: bool) {
-    // Darkens the paint of the recess into glass.
-    let rect = glass.rect(0.0, 0.0, DISPLAY_SIZE.x, DISPLAY_SIZE.y);
-    let shade = Color32::from_black_alpha(205);
-    painter.rect_filled(rect, DISPLAY_CORNER * glass.scale, shade);
-    let advice = needle.advice();
-    let right = advice == Some(Advice::InTune);
-    let color = if right { RIGHT } else { OFF };
-    if right {
-        wash(painter, glass, needle.glow);
-    }
-    meter(painter, glass, needle, color);
-    if strobe {
-        paint_strobe(painter, glass, needle, color);
-    }
-    if let (Some(heard), Some(advice)) = (needle.heard, advice) {
-        note(painter, glass, needle, &heard, advice, tuning, color);
-    }
-}
-
-/// Fills the display with light when the note is right, to be seen from the
-/// other end of the room.
-fn wash(painter: &Painter, glass: Glass, glow: f32) {
-    let rect = glass.rect(0.0, 0.0, DISPLAY_SIZE.x, DISPLAY_SIZE.y);
+/// Paints the lamps, and the note if there is one.
+pub fn paint(painter: &Painter, glass: Glass, needle: &Needle) {
     let corner = DISPLAY_CORNER * glass.scale;
-    painter.rect_filled(rect, corner, RIGHT.gamma_multiply(0.13 * glow));
-    // Rings that get weaker towards the middle.
-    const RINGS: i32 = 16;
-    let width = 0.5 * glass.scale;
-    for ring in 0..RINGS {
-        let inset = ring as f32 * width;
-        let strength = (1.0 - ring as f32 / RINGS as f32).powi(3);
-        let line = Stroke::new(width, RIGHT.gamma_multiply(0.75 * strength * glow));
-        let corner = (corner - inset).max(0.0);
-        painter.rect_stroke(rect.shrink(inset), corner, line, StrokeKind::Inside);
+    // Darkens the paint of the recess into glass.
+    painter.rect_filled(glass.whole(), corner, Color32::from_black_alpha(205));
+    // The whole display is green when the note is right, to be seen from the
+    // other end of the room.
+    let green = needle.green * needle.glow;
+    if green > 0.0 {
+        backlight(painter, glass, green);
+    }
+    lamps(painter, glass, needle);
+    if let Some(note) = needle.note {
+        let ink = mix(INK, Color32::WHITE, needle.green).gamma_multiply(needle.glow);
+        big_name(painter, glass, name(note), ink);
     }
 }
 
-fn meter(painter: &Painter, glass: Glass, needle: &Needle, color: Color32) {
-    let pitch = REACH / LAMPS as f32;
-    // Far from the string's note, the needle rests at the end.
-    let cents = needle.distance().clamp(-50.0, 50.0) as f32;
-    let position = cents / 50.0 * LAMPS as f32;
-    for lamp in -LAMPS..=LAMPS {
-        let distance = (position - lamp as f32).abs();
-        let lit = (1.6 - distance).clamp(0.0, 1.0) * needle.glow;
-        let height = match lamp {
-            0 => 11.0,
-            _ if lamp % 5 == 0 => 7.5,
-            _ => 5.0,
-        };
-        let rect = glass.rect(lamp as f32 * pitch, METER_Y, pitch * 0.62, height);
-        let unlit = if lamp == 0 {
-            mix(UNLIT, RIGHT, 0.25)
-        } else {
-            mix(
-                UNLIT,
-                Color32::WHITE,
-                if lamp % 5 == 0 { 0.12 } else { 0.04 },
-            )
-        };
-        if lit > 0.0 {
-            let halo = rect.expand(1.3 * glass.scale);
-            painter.rect_filled(halo, 2.0 * glass.scale, color.gamma_multiply(0.2 * lit));
-        }
-        painter.rect_filled(rect, 0.6 * glass.scale, mix(unlit, color, lit));
-    }
-}
-
-/// Bars that drift towards the side the note is off to, the faster the further.
-fn paint_strobe(painter: &Painter, glass: Glass, needle: &Needle, color: Color32) {
-    const PERIOD: f32 = 14.0;
-    const HEIGHT: f32 = 6.0;
-    /// Brightness over one period.
-    const BAR: [(f32, f32); 4] = [(0.0, 0.0), (0.18, 1.0), (0.5, 1.0), (0.68, 0.0)];
-    let color = mix(mix(UNLIT, Color32::WHITE, 0.08), color, needle.glow);
-    let count = (REACH / PERIOD) as i32 + 1;
+/// Fills the display with light that is weaker towards its edges.
+fn backlight(painter: &Painter, glass: Glass, strength: f32) {
+    const STEPS: u32 = 8;
+    let rect = glass.whole();
+    let corner = DISPLAY_CORNER * glass.scale;
+    painter.rect_filled(rect, corner, RIGHT.gamma_multiply(strength));
+    let shade = Color32::from_black_alpha(120).gamma_multiply(strength);
     let mut mesh = Mesh::default();
-    for period in -count..=count {
-        for (offset, light) in BAR {
-            let x = (period as f32 + offset - 0.34 + needle.strobe as f32) * PERIOD;
-            let edge = ((REACH - x.abs()) / 24.0).clamp(0.0, 1.0);
-            let color = color.gamma_multiply(light * edge);
-            let x = x.clamp(-REACH, REACH);
-            for side in [-0.5, 0.5] {
-                mesh.colored_vertex(glass.at(x, STROBE_Y + side * HEIGHT), color);
+    for (quarter, (x, y)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let middle = rect.center() + vec2(x, y) * (rect.size() / 2.0 - Vec2::splat(corner));
+        for step in 0..=STEPS {
+            let angle = (quarter as f32 + step as f32 / STEPS as f32) * FRAC_PI_2;
+            let edge = middle + vec2(angle.cos(), angle.sin()) * corner;
+            for (reach, light) in [(1.0, 1.0), (0.9, 0.4), (0.72, 0.0)] {
+                let at = rect.center() + (edge - rect.center()) * reach;
+                mesh.colored_vertex(at, shade.gamma_multiply(light));
             }
         }
     }
-    for i in (0..mesh.vertices.len() as u32 - 2).step_by(2) {
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i + 1, i + 2, i + 3);
+    let count = mesh.vertices.len() as u32;
+    for outer in (0..count).step_by(3) {
+        for band in [outer, outer + 1] {
+            let next = (band + 3) % count;
+            mesh.add_triangle(band, next, band + 1);
+            mesh.add_triangle(next, next + 1, band + 1);
+        }
     }
     painter.add(Shape::mesh(mesh));
 }
 
-fn note(
-    painter: &Painter,
-    glass: Glass,
-    needle: &Needle,
-    heard: &Heard,
-    advice: Advice,
-    tuning: &Tuning,
-    color: Color32,
-) {
-    let glow = needle.glow;
-    let ink = if advice == Advice::InTune {
-        RIGHT
-    } else {
-        Color32::from_rgb(250, 246, 238)
-    };
-    let name = heard.name(tuning);
-    big_name(painter, glass, name, ink.gamma_multiply(glow), glow);
+/// Place of a distance in cents among the lamps. Those near the middle stand for
+/// less, where it matters more.
+fn place(cents: f64) -> f32 {
+    /// How quickly the lamps begin to stand for more, in cents.
+    const BEND: f32 = 4.0;
+    let cents = cents.clamp(-50.0, 50.0) as f32;
+    let share = (cents.abs() / BEND).ln_1p() / (50.0 / BEND).ln_1p();
+    share.copysign(cents) * LAMPS as f32
+}
 
-    for (side, wanted) in [(-1.0, Advice::Up), (1.0, Advice::Down)] {
-        let lit = advice == wanted || advice == Advice::InTune;
-        let tip = glass.at(side * 38.0, NOTE_Y);
-        let base = vec2(side * 13.0, 0.0) * glass.scale;
-        let half = vec2(0.0, 8.5) * glass.scale;
-        let points = vec![tip, tip + base + half, tip + base - half];
-        let color = if lit {
-            mix(UNLIT, color, glow)
+fn lamps(painter: &Painter, glass: Glass, needle: &Needle) {
+    // In tune, only the middle one is lit.
+    let position = place(needle.cents) * (1.0 - needle.green);
+    let green = needle.green * needle.glow;
+    for lamp in -LAMPS..=LAMPS {
+        let side = lamp as f32 / LAMPS as f32;
+        let center = glass.at(lamp as f32 * LAMP_PITCH, LAMPS_Y + LAMPS_DROP * side * side);
+        let light = (1.0 - (position - lamp as f32).abs()).clamp(0.0, 1.0);
+        let light = light * light * (3.0 - 2.0 * light) * needle.glow;
+        let (color, radius) = if lamp == 0 { (MIDDLE, 2.8) } else { (OFF, 2.3) };
+        let radius = radius * glass.scale;
+        let unlit = if lamp == 0 {
+            mix(UNLIT, MIDDLE, 0.22)
         } else {
-            mix(UNLIT, Color32::WHITE, 0.03)
+            UNLIT
         };
-        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
-    }
-
-    let words = match (advice, heard.wanted(tuning)) {
-        (Advice::InTune, _) => "IN TUNE".to_owned(),
-        (Advice::Up, None) => "TUNE UP".to_owned(),
-        (Advice::Down, None) => "TUNE DOWN".to_owned(),
-        (Advice::Up, Some(name)) => format!("TUNE UP TO {name}"),
-        (Advice::Down, Some(name)) => format!("TUNE DOWN TO {name}"),
-    };
-    let center = Align2::CENTER_CENTER;
-    let color = color.gamma_multiply(glow);
-    painter.text(glass.at(0.0, 2.5), center, words, glass.font(4.6), color);
-
-    let ink = Color32::from_rgb(250, 246, 238).gamma_multiply(glow);
-    let dim = DIM.gamma_multiply(glow);
-    let (distance, unit) = if heard.away == 0 {
-        (needle.cents, "cents")
-    } else {
-        (needle.distance() / 100.0, "semitones")
-    };
-    // Rounded first, so that there is no minus zero.
-    let distance = (distance * 10.0).round() / 10.0 + 0.0;
-    let distance = format!("{distance:+.1}").replace('-', "\u{2212}");
-    let frequency = format!("{:.1}", heard.frequency);
-    for (x, value, unit) in [(-SIDE_X, frequency, "Hz"), (SIDE_X, distance, unit)] {
-        let (above, below) = (glass.at(x, NOTE_Y - 2.0), glass.at(x, NOTE_Y + 8.0));
-        painter.text(above, center, value, glass.font(7.0), ink);
-        painter.text(below, center, unit, glass.font(3.0), dim);
+        let unlit = mix(unlit, mix(RIGHT, Color32::BLACK, 0.35), green);
+        if light > 0.0 {
+            shine(
+                painter,
+                center,
+                radius * 2.6,
+                color.gamma_multiply(0.5 * light),
+            );
+        }
+        painter.circle_filled(center, radius, mix(unlit, color, light));
+        // A lens with a bright core.
+        let core = mix(color, Color32::WHITE, 0.75).gamma_multiply(light);
+        shine(painter, center, radius, core);
+        let glint = center - vec2(0.35, 0.4) * radius;
+        shine(painter, glint, radius * 0.5, Color32::from_white_alpha(46));
     }
 }
 
-/// The letter in the middle, with its accidental and octave beside it.
-fn big_name(painter: &Painter, glass: Glass, name: NoteName, ink: Color32, glow: f32) {
+/// Paints light that gets weaker away from its middle.
+fn shine(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+    const CORNERS: u32 = 32;
+    let mut mesh = Mesh::default();
+    mesh.colored_vertex(center, color);
+    for (reach, strength) in [(0.5, 0.35), (1.0, 0.0)] {
+        for corner in 0..CORNERS {
+            let angle = corner as f32 / CORNERS as f32 * TAU;
+            let at = center + vec2(angle.cos(), angle.sin()) * radius * reach;
+            mesh.colored_vertex(at, color.gamma_multiply(strength));
+        }
+    }
+    for corner in 0..CORNERS {
+        let next = (corner + 1) % CORNERS;
+        let (inner, inner_next) = (1 + corner, 1 + next);
+        let (outer, outer_next) = (inner + CORNERS, inner_next + CORNERS);
+        mesh.add_triangle(0, inner, inner_next);
+        mesh.add_triangle(inner, outer, inner_next);
+        mesh.add_triangle(inner_next, outer, outer_next);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The letter in the middle, which stays there if a sharp is added.
+fn big_name(painter: &Painter, glass: Glass, (letter, sharp): (char, bool), ink: Color32) {
     let middle = glass.at(0.0, NOTE_Y);
-    let letter = name.letter.to_string();
-    let letter = painter.text(middle, Align2::CENTER_CENTER, letter, glass.font(29.0), ink);
-    let right = letter.right() + 0.5 * glass.scale;
-    let below = pos2(right, glass.at(0.0, NOTE_Y + 11.0).y);
-    let side = Align2::LEFT_CENTER;
-    let sign = pos2(right + 1.5 * glass.scale, glass.at(0.0, NOTE_Y - 8.0).y);
-    paint_accidental(painter, sign, 13.0 * glass.scale, name.accidental, ink);
-    let dim = DIM.gamma_multiply(glow);
-    painter.text(below, side, name.octave.to_string(), glass.font(7.0), dim);
+    let font = glass.font(NOTE_HEIGHT);
+    let letter = painter.text(middle, Align2::CENTER_CENTER, letter, font, ink);
+    if sharp {
+        let left = letter.right() + 0.5 * glass.scale;
+        let height = 13.0;
+        let y = glass.at(0.0, NOTE_Y - (NOTE_HEIGHT - height) / 2.0).y;
+        paint_sharp(painter, pos2(left, y), height * glass.scale, ink);
+    }
 }
 
-/// Paints a sharp or flat of the given height, with its left edge in the middle
-/// at `left`.
-fn paint_accidental(
-    painter: &Painter,
-    left: Pos2,
-    height: f32,
-    accidental: Accidental,
-    color: Color32,
-) {
+/// Paints a sharp of the given height, with its left edge in the middle at
+/// `left`, because the interface's font has no musical signs.
+fn paint_sharp(painter: &Painter, left: Pos2, height: f32, color: Color32) {
     let at = |x: f32, y: f32| left + vec2(x, y) * height;
     let line = |points: Vec<Pos2>, width: f32| {
         painter.line(points, Stroke::new(width * height, color));
     };
-    match accidental {
-        Accidental::Natural => {}
-        Accidental::Sharp => {
-            line(vec![at(0.17, -0.42), at(0.17, 0.5)], 0.075);
-            line(vec![at(0.43, -0.5), at(0.43, 0.42)], 0.075);
-            line(vec![at(0.0, -0.1), at(0.6, -0.24)], 0.13);
-            line(vec![at(0.0, 0.24), at(0.6, 0.1)], 0.13);
-        }
-        Accidental::Flat => {
-            line(vec![at(0.05, -0.5), at(0.05, 0.47)], 0.085);
-            let bowl = CubicBezierShape::from_points_stroke(
-                [
-                    at(0.05, 0.02),
-                    at(0.36, -0.2),
-                    at(0.62, 0.12),
-                    at(0.05, 0.44),
-                ],
-                false,
-                Color32::TRANSPARENT,
-                Stroke::new(0.12 * height, color),
-            );
-            painter.add(bowl);
-        }
-    }
+    line(vec![at(0.17, -0.42), at(0.17, 0.5)], 0.09);
+    line(vec![at(0.45, -0.5), at(0.45, 0.42)], 0.09);
+    line(vec![at(0.0, -0.1), at(0.62, -0.24)], 0.14);
+    line(vec![at(0.0, 0.24), at(0.62, 0.1)], 0.14);
 }
 
-/// Paints a string's name. `number` is what guitarists call it.
-pub fn string(
-    painter: &Painter,
-    glass: Glass,
-    rect: Rect,
-    (name, number): (NoteName, usize),
-    state: StringState,
-) {
-    let corner = 2.4 * glass.scale;
-    let StringState {
-        lit,
-        tuned,
-        pinned,
-        pointed,
-    } = state;
-    let base = if tuned { RIGHT } else { DIM };
-    let fill = if tuned {
-        RIGHT.gamma_multiply(0.16)
-    } else {
-        mix(UNLIT, Color32::WHITE, if pointed { 0.1 } else { 0.0 })
+/// Paints words in place of a note. `y` is where they begin.
+pub fn message(painter: &Painter, glass: Glass, y: f32, title: &str, text: &str) {
+    let lines = |y: f32, text: &str, capital: f32, color: Color32| {
+        let mut job = LayoutJob::simple(
+            text.to_owned(),
+            glass.font(capital),
+            color,
+            (DISPLAY_SIZE.x - 8.0) * glass.scale,
+        );
+        job.halign = Align::Center;
+        job.wrap = TextWrapping {
+            max_rows: 3,
+            ..job.wrap
+        };
+        let galley = painter.layout_job(job);
+        painter.galley(glass.at(0.0, y), galley, color);
     };
-    painter.rect_filled(rect, corner, fill);
-    let line = if pinned { Color32::WHITE } else { base };
-    let strength = (0.22 + lit).min(1.0).max(if pinned { 0.8 } else { 0.0 });
-    let line = Stroke::new(
-        (0.35 + 0.5 * lit) * glass.scale,
-        line.gamma_multiply(strength),
-    );
-    painter.rect_stroke(rect, corner, line, StrokeKind::Inside);
-    let ink = mix(base, if tuned { RIGHT } else { Color32::WHITE }, lit);
-    let letter = name.letter.to_string();
-    let center = Align2::CENTER_CENTER;
-    let letter = painter.text(rect.center(), center, letter, glass.font(5.4), ink);
-    let sign = pos2(
-        letter.right() + 0.5 * glass.scale,
-        rect.center().y - 1.0 * glass.scale,
-    );
-    paint_accidental(painter, sign, 4.4 * glass.scale, name.accidental, ink);
-    let inset = vec2(1.8, 2.0) * glass.scale;
-    let corner = rect.left_top() + inset;
-    let small = glass.font(2.0);
-    let dim = base.gamma_multiply(0.8);
-    painter.text(corner, Align2::LEFT_TOP, number.to_string(), small, dim);
-    if tuned {
-        let at = rect.right_top() + vec2(-4.0, 3.6) * glass.scale;
-        let point = |x: f32, y: f32| at + Vec2::new(x, y) * glass.scale;
-        let check = vec![point(-1.4, 0.0), point(-0.4, 1.0), point(1.5, -1.2)];
-        painter.line(check, Stroke::new(0.55 * glass.scale, RIGHT));
-    }
-}
-
-/// How a string's name looks.
-#[derive(Clone, Copy)]
-pub struct StringState {
-    /// How brightly it is lit as the string being played.
-    pub lit: f32,
-    pub tuned: bool,
-    /// Whether the player has chosen it.
-    pub pinned: bool,
-    /// Whether the pointer or the keyboard is on it.
-    pub pointed: bool,
-}
-
-/// Paints words in place of a note.
-pub fn message(painter: &Painter, glass: Glass, message: &Message<'_>, strength: f32) {
-    let center = Align2::CENTER_CENTER;
-    let ink = Color32::from_rgb(250, 246, 238).gamma_multiply(0.92 * strength);
-    let at = glass.at(0.0, -23.0);
-    painter.text(at, center, message.title, glass.font(9.0), ink);
-    let dim = DIM.gamma_multiply(strength);
-    let at = glass.at(0.0, -9.5);
-    painter.text(at, center, message.text, glass.font(3.4), dim);
-}
-
-/// Paints a caption at the top of the display.
-pub fn caption(painter: &Painter, glass: Glass, x: f32, side: Align2, text: &str, bright: bool) {
-    let color = if bright { Color32::WHITE } else { DIM };
-    painter.text(glass.at(x, -41.0), side, text, glass.font(3.4), color);
+    lines(y, title, 5.0, INK);
+    lines(y + 10.0, text, 2.8, DIM);
 }
 
 /// Paints the light that the glass reflects.
 pub fn reflection(painter: &Painter, glass: Glass) {
     let half = DISPLAY_SIZE / 2.0;
     let corners = [
-        (-half.x + 2.0, -half.y),
-        (-30.0, -half.y),
-        (-78.0, half.y),
-        (-half.x + 2.0, half.y),
+        (-half.x + 1.0, -half.y),
+        (8.0, -half.y),
+        (-16.0, half.y),
+        (-half.x + 1.0, half.y),
     ];
     let mut mesh = Mesh::default();
     for ((x, y), light) in corners.into_iter().zip([5, 9, 0, 0]) {
@@ -383,4 +259,18 @@ pub fn reflection(painter: &Painter, glass: Glass) {
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(0, 2, 3);
     painter.add(Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lamps_tell_small_distances_apart() {
+        assert_eq!(place(0.0), 0.0);
+        assert_eq!(place(-50.0), -5.0);
+        assert_eq!(place(80.0), 5.0);
+        // As soon as a note is no longer in tune, the next lamp is lit.
+        assert!((place(3.0) - 1.0).abs() < 0.1);
+    }
 }
