@@ -16,8 +16,8 @@ See [the design and roadmap](docs/DESIGN.md).
   checked against a circuit simulator; the names and looks are ours
 - Ambience for worship and post-rock: room, hall, plate, shimmer and cloud reverbs,
   digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
-- A gear drawer sorted by type, with a description of every pedal and a search that
-  knows the originals too
+- A gear drawer sorted by type: pick a section and its gear opens right beside the list,
+  with a description of every pedal and a search that knows the originals too
 - Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
   captures and `.wav` impulse responses
 - Mono or stereo for every block
