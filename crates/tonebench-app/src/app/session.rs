@@ -16,8 +16,8 @@ use std::{
 use serde::de::Error as _;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{
-    BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, MAX_DEPTH, Place, Preset,
-    PresetBlock, PresetError, PresetFile, SPLIT, Side,
+    BlockFile, BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, MAX_DEPTH, Place,
+    Preset, PresetBlock, PresetError, PresetFile, SPLIT, Side,
 };
 
 use super::{
@@ -602,6 +602,13 @@ impl Session {
         }
     }
 
+    /// SHA-256 that a block's file is expected to have, once that is known.
+    #[must_use]
+    pub fn file_hash(&self, id: BlockId) -> Option<&str> {
+        let file = self.block(id)?.file.as_ref()?;
+        self.hashes.get(&file.choice).map(String::as_str)
+    }
+
     /// How a block's file is doing, if it has one.
     #[must_use]
     pub fn file_status(&self, id: BlockId) -> Option<FileStatus> {
@@ -880,15 +887,17 @@ impl Session {
     /// Learns the contents of files chosen for the first time, and compares
     /// the others with what is expected of them.
     fn check_contents(&mut self) {
-        let engine = self.controller.preset("");
-        for (block, source) in self.controller.blocks().iter().zip(engine.blocks) {
-            let Some(hash) = source.file.and_then(|file| file.sha256) else {
+        for block in self.controller.blocks() {
+            let Some(hash) = block.file().and_then(BlockFile::sha256) else {
                 continue;
             };
             let ours = (self.links.iter()).find(|(_, engine)| **engine == block.id());
             if let Some(choice) = ours.and_then(|(ours, _)| self.loaded.get(ours)) {
-                let expected = self.hashes.entry(*choice).or_insert_with(|| hash.clone());
-                if !expected.eq_ignore_ascii_case(&hash) {
+                let expected = self
+                    .hashes
+                    .entry(*choice)
+                    .or_insert_with(|| hash.to_owned());
+                if !expected.eq_ignore_ascii_case(hash) {
                     self.changed.insert(*choice);
                 }
             }

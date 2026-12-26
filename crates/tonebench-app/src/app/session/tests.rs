@@ -401,6 +401,30 @@ fn a_file_that_changed_is_noticed_even_after_removal_and_undo() {
 }
 
 #[test]
+fn files_in_and_after_the_lanes_of_a_split_are_told_apart() {
+    let (mut session, mut processor) = session();
+    let amp = add(&mut session, "nam");
+    session.set_file(amp, &capture("lstm.nam"));
+    let other = session
+        .insert_beside(amp, effects::find("nam").unwrap(), false)
+        .unwrap();
+    session.set_file(other, &capture("wavenet.nam"));
+    let last = add(&mut session, "nam");
+    session.set_file(last, &capture("convnet.nam"));
+    finish_loading(&mut session, &mut processor);
+    let blocks = [amp, other, last];
+    let hashes = blocks.map(|id| session.file_hash(id).unwrap().to_owned());
+    assert!(hashes[0] != hashes[1] && hashes[1] != hashes[2] && hashes[0] != hashes[2]);
+
+    let saved = session.preset("x");
+    session.load(&saved).unwrap();
+    finish_loading(&mut session, &mut processor);
+    for block in session.chain().iter().filter(|block| block.file.is_some()) {
+        assert_eq!(session.file_status(block.id), Some(FileStatus::Ready));
+    }
+}
+
+#[test]
 fn a_bad_preset_leaves_the_chain_alone() {
     let (mut session, _processor) = session();
     add(&mut session, "gain");

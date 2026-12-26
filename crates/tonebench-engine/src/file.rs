@@ -51,6 +51,13 @@ impl BlockFile {
         &self.saved.path
     }
 
+    /// SHA-256 that its contents are expected to have, in hexadecimal. Known once
+    /// it has been loaded, or from a preset.
+    #[must_use]
+    pub fn sha256(&self) -> Option<&str> {
+        self.saved.sha256.as_deref()
+    }
+
     /// Whether it can be heard.
     #[must_use]
     pub fn status(&self) -> &FileStatus {
