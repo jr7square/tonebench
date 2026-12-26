@@ -2,7 +2,7 @@ The captures and cabinets that come with Tonebench were made by others, who
 allow everyone to use and share them. Please keep this file with them.
 
 Captures (.nam): Solid-State Clean, Boutique Edge, Chime Crunch, British Crunch,
-Modern High Gain, Tube Bass
+Deluxe Reverb, Modern High Gain, Tube Bass
   From the open source library of TONE3000, unchanged except for file names.
   https://github.com/tone-3000/neural-amp-modeler-wasm
   Modern High Gain was captured by @pippress.
@@ -12,6 +12,18 @@ Cabinets (.wav): 1x12 Open Back, 2x12 Open Back, 4x12 Closed Back, 8x10 Bass
   IR: Darwin's Cat, darwinscat.com, unchanged except for file names.
   Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
   These are not covered by Tonebench's own licence.
+
+Cabinets (.wav): Ampeg Bass, Celestion, Eminence, Mesa 4x12
+  From the open source library of TONE3000, unchanged except for file names.
+  https://github.com/tone-3000/neural-amp-modeler-wasm
+  MIT License, reproduced below.
+
+Cabinets (.wav): Brutal V30, Brutal Rockdriver
+  From "Jester's Brutal Pack" 1.0 by Bastian Karschewski,
+  Jester Dyne Productions, https://jester-dyne-productions.com
+  Released into the public domain under CC0 1.0,
+  https://creativecommons.org/publicdomain/zero/1.0/
+  Sourced via https://github.com/jbrisbin/mpc-guitar
 
 ----------------------------------------------------------------------------
 MIT License

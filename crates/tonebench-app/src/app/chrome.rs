@@ -74,7 +74,7 @@ impl Item {
     fn kind(&self) -> Kind {
         match self {
             Self::Effect(effect) | Self::Add(effect) => effect.kind,
-            Self::Model(model) => model.effect.kind,
+            Self::Model(model) => model.kind,
         }
     }
 
@@ -129,10 +129,14 @@ impl Shell {
         }
         if let Goal::Swap(id) = goal
             && let Some(block) = self.session.block(id)
-            && !self.open_groups.contains(&block.effect.kind)
         {
-            // Most swaps are for another one of the same kind.
-            self.open_groups.push(block.effect.kind);
+            let kind = self
+                .model_of(id)
+                .map_or(block.effect.kind, |model| model.kind);
+            if !self.open_groups.contains(&kind) {
+                // Most swaps are for another one of the same kind.
+                self.open_groups.push(kind);
+            }
         }
         self.drawer = match &self.drawer {
             Some(drawer) if drawer.goal.is_like(goal) => None,
@@ -158,8 +162,8 @@ impl Shell {
         if new {
             drawer.fresh.push(model.path.clone());
         }
-        if !self.open_groups.contains(&model.effect.kind) {
-            self.open_groups.push(model.effect.kind);
+        if !self.open_groups.contains(&model.kind) {
+            self.open_groups.push(model.kind);
         }
     }
 
@@ -443,7 +447,8 @@ impl Shell {
             let searching = !drawer.search.trim().is_empty();
             if let (Goal::Swap(_), Some(about), false) = (drawer.goal, about, searching) {
                 // Most swaps are for another one of the same kind.
-                matches.sort_by_key(|item| item.kind() != about.kind);
+                let wanted = current.as_ref().map_or(about.kind, |now| now.kind);
+                matches.sort_by_key(|item| item.kind() != wanted);
             }
             let to_board = drawer.goal == Goal::Add;
             if entered {

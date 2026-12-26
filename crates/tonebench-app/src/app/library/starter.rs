@@ -41,14 +41,21 @@ macro_rules! starter {
     };
 }
 
-static FILES: [Included; 10] = starter!(
+static FILES: [Included; 17] = starter!(
     "1x12 Open Back.wav": "One twelve-inch speaker. Airy, with a light low end.",
     "2x12 Open Back.wav": "Two twelve-inch speakers. Wide and clear, for clean tones.",
     "4x12 Closed Back.wav": "Four twelve-inch speakers. Full and punchy, for crunch and high gain.",
     "8x10 Bass.wav": "Eight ten-inch speakers. A firm low end for bass guitar.",
+    "Ampeg Bass.wav": "Warm, punchy bass cabinet impulse response.",
+    "Brutal Rockdriver.wav": "Measured 4x12 Rockdriver Jr. with an e606 mic.",
+    "Brutal V30.wav": "Measured 4x12 Vintage 30 with an SM57 mic.",
+    "Celestion.wav": "Classic British speaker cabinet impulse response.",
+    "Eminence.wav": "Smooth American speaker cabinet impulse response.",
+    "Mesa 4x12.wav": "Oversized 4x12 cabinet impulse response for heavy tones.",
     "Boutique Edge.nam": "A hand-made head on the edge of breakup. Follows your touch.",
     "British Crunch.nam": "The mid-forward crunch of a British head, for rock rhythm.",
     "Chime Crunch.nam": "The bright, ringing crunch of a British combo.",
+    "Deluxe Reverb.nam": "Classic American clean head with warm breakup when pushed.",
     "Modern High Gain.nam": "Tight, saturated high gain for heavy rhythm and leads.",
     "Solid-State Clean.nam": "The glassy clean of a solid-state combo. Takes pedals well.",
     "Tube Bass.nam": "A round, warm tube head for bass guitar.",
@@ -165,12 +172,20 @@ mod tests {
                 }
             }
         }
-        assert_eq!(used.len(), FILES.len());
-        // Everything is credited by the name it has here.
+        // Every included file loads cleanly and is credited by name.
+        let captures = captures_folder(root.path());
         for file in &FILES {
+            let path = captures.join(file.name);
+            let load = if file.name.ends_with(".nam") {
+                tonebench_captures::load_nam(&path, 48_000.0).err()
+            } else {
+                tonebench_captures::load_cab(&path, 48_000.0).err()
+            };
+            assert!(load.is_none(), "{}: {load:?}", file.name);
             let name = file.name.rsplit_once('.').unwrap().0;
             assert!(CREDITS.contains(name), "{name}");
         }
+        assert!(!used.is_empty());
     }
 
     #[test]

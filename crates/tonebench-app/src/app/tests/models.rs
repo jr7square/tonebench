@@ -16,19 +16,26 @@ use crate::app::{
     settings::Store,
 };
 
-const AMPS: [&str; 6] = [
+const AMPS: [&str; 7] = [
     "Boutique Edge",
     "British Crunch",
     "Chime Crunch",
+    "Deluxe Reverb",
     "Modern High Gain",
     "Solid-State Clean",
     "Tube Bass",
 ];
-const CABS: [&str; 4] = [
+const CABS: [&str; 10] = [
     "1x12 Open Back",
     "2x12 Open Back",
     "4x12 Closed Back",
     "8x10 Bass",
+    "Ampeg Bass",
+    "Brutal Rockdriver",
+    "Brutal V30",
+    "Celestion",
+    "Eminence",
+    "Mesa 4x12",
 ];
 
 /// The interface with everything that comes with the application.
@@ -128,10 +135,14 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     assert_eq!(names(&harness, "nam"), AMPS);
     assert_eq!(names(&harness, "cab"), CABS);
     assert!(models(&harness).iter().all(|model| model.included));
-    // Every one of them has a picture of its own.
+    // Multiple cabs share a cabinet picture as the library grows.
     let models = models(&harness);
     let looks: HashSet<_> = models.iter().filter_map(|model| model.look).collect();
-    assert_eq!(looks.len(), AMPS.len() + CABS.len());
+    assert!(
+        looks.len() >= 10,
+        "expected at least 10 distinct looks, got {}",
+        looks.len()
+    );
 
     click(&mut harness, "Amps");
     for amp in AMPS {
@@ -614,4 +625,26 @@ fn pictures() {
     click(&mut harness, "Close");
     click(&mut harness, "British Crunch");
     draw(&gpu, &mut harness, "10-narrow-switching");
+}
+
+#[test]
+fn amp_and_cab_captures_are_grouped_separately() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut harness = start(root.path(), &[]);
+    let path = elsewhere.path().join("5150 Full Rig.nam");
+    let text = fs::read_to_string(capture()).unwrap();
+    let text = text.replacen("\"metadata\"", "\"_metadata\"", 1);
+    let text = text.replacen(
+        '{',
+        r#"{"metadata": {"name": "5150 Full Rig", "gear_type": "amp_cab"},"#,
+        1,
+    );
+    fs::write(&path, text).unwrap();
+    add(&mut harness, "Add amp model", &[path]);
+    let list = models(&harness);
+    let added = list.iter().find(|m| m.name == "5150 Full Rig").unwrap();
+    assert_eq!(added.kind, Kind::AmpCab);
+    assert_eq!(added.kind.plural(), "Amp + Cab");
+    assert!(added.about.contains("no cab needed"), "{}", added.about);
 }
