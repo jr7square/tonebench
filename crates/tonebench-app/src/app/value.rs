@@ -23,6 +23,8 @@ pub const FINE: f32 = 0.01;
 enum Scale {
     /// From 0 to 10.
     Dial,
+    /// How much of the effect there is next to the dry sound.
+    Percent,
     /// Off or on.
     Switch,
     /// A choice with a number or a name.
@@ -40,6 +42,7 @@ impl Scale {
         match (spec.id, spec.unit) {
             _ if is_switch(spec) => Self::Switch,
             ("mode", _) => Self::Mode,
+            ("mix" | "mixer" | "blend", _) => Self::Percent,
             ("pan_a" | "pan_b", _) => Self::Pan,
             ("time" | "time_right" | "pre_delay", "ms") => Self::Milliseconds,
             ("decay", "s") => Self::Seconds,
@@ -51,7 +54,7 @@ impl Scale {
     fn places(self) -> [f32; 2] {
         match self {
             Self::Dial | Self::Seconds => [10.0, 10.0],
-            Self::Switch | Self::Mode => [1.0, 1.0],
+            Self::Percent | Self::Switch | Self::Mode => [1.0, 1.0],
             Self::Pan => [0.2, 1.0],
             Self::Milliseconds => [0.1, 1.0],
         }
@@ -81,6 +84,7 @@ fn round(number: f32, places: f32) -> f32 {
 fn exact_number(spec: &ParamSpec, value: f32) -> f32 {
     match Scale::of(spec) {
         Scale::Dial => DIAL * spec.to_travel(value),
+        Scale::Percent => 100.0 * spec.to_travel(value),
         _ => spec.clamp(value),
     }
 }
@@ -97,6 +101,7 @@ pub fn number(spec: &ParamSpec, value: f32) -> f32 {
 pub fn from_number(spec: &ParamSpec, number: f32) -> f32 {
     match Scale::of(spec) {
         Scale::Dial if number.is_finite() => spec.from_travel(number / DIAL),
+        Scale::Percent if number.is_finite() => spec.from_travel(number / 100.0),
         _ => spec.clamp(number),
     }
 }
@@ -107,6 +112,7 @@ pub fn format(spec: &ParamSpec, value: f32) -> String {
     let number = number(spec, value);
     match Scale::of(spec) {
         Scale::Dial => format!("{number:.1}"),
+        Scale::Percent => format!("{number:.0} %"),
         Scale::Switch => if value < 0.5 { "Off" } else { "On" }.to_owned(),
         Scale::Mode => {
             let mut names = mode_names(spec).iter();
@@ -185,7 +191,7 @@ pub fn parse_entry(spec: &ParamSpec, text: &str) -> Option<Entry> {
 
 /// Reads what a player types: a number as it is shown, such as `7.5`, or a real
 /// value with its unit, such as `3.5k`, `-6 dB` or `1,2 s`. The result is within the
-/// parameter's range. On a dial, a number without a unit has to be on it, because
+/// parameter's range. On a dial or a percentage, a number without a unit has to be on it, because
 /// someone who types 440 there does not mean all the way up.
 #[must_use]
 pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
@@ -215,9 +221,14 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
     let unit = spec.unit.to_lowercase();
     let factor = match (suffix.trim(), unit.as_str()) {
         ("", _) => {
-            let is_on_it = scale != Scale::Dial || (0.0..=DIAL).contains(&number);
+            let is_on_it = match scale {
+                Scale::Dial => (0.0..=DIAL).contains(&number),
+                Scale::Percent => (0.0..=100.0).contains(&number),
+                _ => true,
+            };
             return is_on_it.then(|| from_number(spec, number));
         }
+        ("%", _) if scale == Scale::Percent => return Some(from_number(spec, number)),
         (suffix, unit) if suffix == unit => 1.0,
         ("k" | "khz", "hz") => 1000.0,
         ("s" | "sec", "ms") => 1000.0,
@@ -306,6 +317,9 @@ mod tests {
                         number.parse::<u16>().is_ok()
                     }
                     ("decay", Some((number, "s"))) => one_decimal(number),
+                    ("mix" | "mixer" | "blend", Some((number, "%"))) => {
+                        number.parse::<u8>().is_ok_and(|number| number <= 100)
+                    }
                     ("pan_a" | "pan_b", None) => text == "Center",
                     ("pan_a" | "pan_b", Some((number, "L" | "R"))) => number.parse::<u8>().is_ok(),
                     ("mode", None) if effect == "toucan" => {
@@ -318,10 +332,13 @@ mod tests {
                 };
                 assert!(is_good, "{effect} {}: {value} reads {text}", spec.id);
             }
-            if Scale::of(spec) == Scale::Dial {
-                let ends = [spec.min, spec.max].map(|value| format(spec, value));
-                assert_eq!(ends, ["0.0", "10.0"], "{effect} {}", spec.id);
-            }
+            let expected = match Scale::of(spec) {
+                Scale::Dial => ["0.0", "10.0"],
+                Scale::Percent => ["0 %", "100 %"],
+                _ => continue,
+            };
+            let ends = [spec.min, spec.max].map(|value| format(spec, value));
+            assert_eq!(ends, expected, "{effect} {}", spec.id);
         }
     }
 
@@ -378,6 +395,20 @@ mod tests {
         assert_eq!(parse(&time, "250"), Some(250.0));
         assert_eq!(parse(&time, "1.2 s"), Some(1200.0));
         assert_eq!(parse(&time, "5000"), Some(2000.0));
+    }
+
+    #[test]
+    fn a_blend_is_a_percentage_whatever_its_range() {
+        for blend in [spec("mix", "%", 0.0, 100.0), spec("blend", "", 0.0, 10.0)] {
+            let half = blend.max / 2.0;
+            assert_eq!(format(&blend, half), "50 %");
+            for text in ["50", "50%", "50 %"] {
+                assert_eq!(parse(&blend, text), Some(half), "{text}");
+            }
+            assert_eq!(parse(&blend, "150"), None);
+            let next = |fine| format(&blend, step(&blend, half, true, fine));
+            assert_eq!([next(false), next(true)], ["55 %", "51 %"]);
+        }
     }
 
     #[test]

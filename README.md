@@ -21,7 +21,8 @@ See [the design and roadmap](docs/DESIGN.md).
   captures and `.wav` impulse responses
 - The whole chain in view: the board zooms out as it grows, or to any size you like.
   When knobs get too small to turn, those of the selected pedal appear in large
-- Knobs that read from 0 to 10, like on an amp; delay times stay in milliseconds
+- Knobs that read from 0 to 10, like on an amp; mix and blend are a percentage, and delay
+  times stay in milliseconds
 - Mono or stereo for every block
 - Cabinets look like the ones they were made of, with the right number of speakers
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
