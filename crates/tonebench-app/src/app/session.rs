@@ -26,6 +26,7 @@ use super::{
     notes::{self, Note, Synced},
     value,
 };
+use crate::motion::Notch;
 
 /// Most undo steps kept.
 const HISTORY: usize = 256;
@@ -86,6 +87,19 @@ impl Block {
     pub fn travels(&self) -> Vec<f32> {
         let params = self.effect.params.iter().zip(&self.values);
         params.map(|(spec, value)| spec.to_travel(*value)).collect()
+    }
+
+    /// How far a wheel notch turns its knobs. For one that follows the tempo, that is
+    /// to the next note length.
+    pub fn notches(&self, tempo: f32) -> Vec<Notch> {
+        let params = self.effect.params.iter().zip(&self.values);
+        params
+            .zip(&self.notes)
+            .map(|((spec, value), note)| match note {
+                Some(note) => notes::notch(spec, *note, tempo),
+                None => value::notch(spec, *value),
+            })
+            .collect()
     }
 
     /// Where its knobs point on new gear.
@@ -668,6 +682,11 @@ impl Session {
             self.set_value(id, param, travel.round());
             return;
         }
+        let travel = if value::has_detents(spec) {
+            spec.to_travel(spec.from_travel(travel).round())
+        } else {
+            travel
+        };
         let before = (self.committed.chain.iter())
             .find(|block| block.id == id && block.effect.params.len() > param)
             .map(|block| block.values[param]);
@@ -679,8 +698,9 @@ impl Session {
         self.set_value(id, param, value);
     }
 
-    /// Turns a control by some travel, or to the next note length or position
-    /// if it has steps.
+    /// Turns a control one step up or down: a normal one, or a fine one if `by` is
+    /// less than [`value::COARSE`]. One that follows the tempo goes to the next note
+    /// length.
     pub fn turn(&mut self, id: BlockId, param: usize, by: f32) {
         let Some(block) = self.block(id) else {
             return;
@@ -694,8 +714,9 @@ impl Session {
         } else if value::is_switch(spec) {
             self.set_value(id, param, f32::from(up));
         } else {
-            let travel = spec.to_travel(block.values[param]) + by;
-            self.set_travel(id, param, travel.clamp(0.0, 1.0));
+            let fine = by.abs() < value::COARSE;
+            let value = value::step(spec, block.values[param], up, fine);
+            self.set_value(id, param, value);
         }
     }
 

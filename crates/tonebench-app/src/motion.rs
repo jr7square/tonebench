@@ -36,7 +36,7 @@ const TURN_SLOP: f32 = 0.5;
 const TURN_RANGE: f32 = 60.0;
 /// Contribution of sideways movement to turning.
 const SIDEWAYS: f32 = 0.5;
-/// Knob travel per wheel notch.
+/// Knob travel per wheel notch, unless the block says otherwise.
 const NOTCH: f32 = 0.025;
 /// Reduction in fine mode.
 const FINE: f32 = 0.1;
@@ -77,6 +77,8 @@ pub struct BlockView {
     pub knobs: Vec<f32>,
     /// Default knob travel by parameter index.
     pub defaults: Vec<f32>,
+    /// What a wheel notch does by parameter index.
+    pub notches: Vec<Notch>,
     /// Whether the block is switched off.
     pub bypassed: bool,
     /// The path it is in. Views are ordered like the engine's blocks.
@@ -86,6 +88,29 @@ pub struct BlockView {
     pub merge: Option<&'static Face>,
     /// Whether left and right differ where the signal enters and leaves it.
     pub stereo: [bool; 2],
+}
+
+/// How far one wheel notch turns a knob from where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Notch {
+    /// Travel upwards, normal and in fine mode.
+    pub up: [f32; 2],
+    /// Travel downwards.
+    pub down: [f32; 2],
+    /// Whether there is nothing between two positions, so that part of a notch
+    /// has to wait for the rest.
+    pub whole: bool,
+}
+
+impl Default for Notch {
+    fn default() -> Self {
+        let travel = [NOTCH, NOTCH * FINE];
+        Self {
+            up: travel,
+            down: travel,
+            whole: false,
+        }
+    }
 }
 
 /// Input, with positions in board millimetres.
@@ -226,7 +251,12 @@ enum Gesture {
         turning: bool,
     },
     /// Turning a knob with the wheel, until it pauses.
-    Wheel { knob: Knob, idle: f32 },
+    Wheel {
+        knob: Knob,
+        /// Part of a notch that is waiting for the rest.
+        rest: f32,
+        idle: f32,
+    },
     /// Standing on a footswitch.
     Stomp {
         key: Key,
@@ -846,24 +876,42 @@ impl Board {
         let Some(mut knob) = hit.and_then(|(index, part)| self.knob(index, part)) else {
             return;
         };
+        let mut notches = notches;
         match self.gesture {
             None => {}
-            Some(Gesture::Wheel { knob: current, .. })
-                if (current.key, current.param) == (knob.key, knob.param) =>
-            {
+            Some(Gesture::Wheel {
+                knob: current,
+                rest,
+                ..
+            }) if (current.key, current.param) == (knob.key, knob.param) => {
                 knob.origin = current.origin;
+                notches += rest;
             }
             Some(Gesture::Wheel { .. }) => self.finish(),
             Some(_) => return,
         }
-        let notch = if self.fine { NOTCH * FINE } else { NOTCH };
+        let notch = self.index(knob.key).and_then(|index| {
+            let notches = &self.pedals[index].view.notches;
+            notches.get(knob.param).copied()
+        });
+        let notch = notch.unwrap_or_default();
+        let mut rest = 0.0;
+        if notch.whole {
+            rest = notches.fract();
+            notches = notches.trunc();
+        }
+        let sizes = if notches < 0.0 { notch.down } else { notch.up };
         let travel = match knob.is_toggle {
             true if notches == 0.0 => return,
             true => f32::from(notches > 0.0),
-            false => self.travel(knob) + notches * notch,
+            false => self.travel(knob) + notches * sizes[usize::from(self.fine)],
         };
         self.set_knob(knob, sane_travel(travel));
-        self.gesture = Some(Gesture::Wheel { knob, idle: 0.0 });
+        self.gesture = Some(Gesture::Wheel {
+            knob,
+            rest,
+            idle: 0.0,
+        });
     }
 
     fn follow_pointer(&mut self) {

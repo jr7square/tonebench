@@ -115,7 +115,14 @@ Presets store a tempo and the note length of every control that follows it. A
 note outside a control's range moves by octaves until it fits. The beat light runs
 only while something follows the tempo, so an idle app still draws nothing.
 
+New delays start on free time, so adding one sounds the same whatever the tempo is.
+Tapping on a pedal that follows nothing sets it to a usual note, together with the
+tempo in one undo step. Tapping in the top bar only changes what follows already, and
+offers to make the delays follow if none does.
+
 The tuner hears the instrument before any effect and mutes the output by default.
+It has no settings but the mute: it names the nearest note at A = 440 Hz, whatever
+the tuning, and turns green within 2 cents.
 It finds the period, then fits the partials of a stiff string and reports the first.
 
 ## Presets
@@ -268,9 +275,18 @@ animation to finish. Animation is time-based, not frame-based.
 
 ### Usable as well as beautiful
 
-Every control works from the keyboard, shows its exact value, accepts typed
-values, and resets on double-click. Fine adjustment is always available. Edits
-can be undone. Labels meet WCAG AA contrast. Reduced motion is respected.
+Every control works from the keyboard, shows its value, accepts typed values, and
+resets on double-click. Fine adjustment is always available. Edits can be undone. Labels meet WCAG AA contrast. Reduced motion is respected.
+
+### Numbers for players
+
+Knobs read from 0.0 to 10.0, like the dial of an amp. The number is where the knob
+points, so 5.0 is the middle, and on an EQ that is neither more nor less. Only what
+says something to a player reads otherwise: delay times and pre-delay in whole
+milliseconds, reverb decay in seconds, pan as left or right, and modes and switches by
+name. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
+typed with its unit, such as `3.5k` or `-6 dB`. Presets, the command line and the effects
+use the real values, which are never rounded for being shown.
 
 ### Technology
 

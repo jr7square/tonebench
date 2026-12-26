@@ -1,4 +1,4 @@
-//! The tuner: a floor unit that takes the place of the board while it is open.
+//! The tuner: a pedal that takes the place of the board while it is open.
 //!
 //! It listens to the instrument before any effect, on the interface's thread;
 //! see [`tonebench_dsp::PitchDetector`].
@@ -11,31 +11,27 @@ mod tests;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{
-    self, Align2, Button, CursorIcon, EventFilter, Id, Key, Modifiers, Popup, Rect, Role, Sense,
-    Stroke, Ui, WidgetInfo,
-    accesskit::{Action, ActionData, Live, Toggled},
+    self, Button, CursorIcon, Id, Key, Popup, Rect, Role, Sense, Stroke, Ui, WidgetInfo,
+    accesskit::{Action, Live, Toggled},
     layers::ShapeIdx,
-    pos2, vec2,
+    vec2,
 };
 use glam::{Vec2, Vec3};
 use tonebench_dsp::PitchDetector;
 
 use self::{
-    display::{Glass, Message, StringState},
+    display::Glass,
     needle::{Advice, Needle},
 };
 use super::{
     FIRST_STEP, LONGEST_STEP, Shell,
     audio::State,
     keys::{self, Command},
-    sentence,
-    settings::REFERENCES,
-    stage,
+    sentence, stage,
     style::{self, Icon, icon_button},
-    tuning::{NoteName, TUNINGS, Tuning, index_of},
 };
 use crate::{
-    gear::tuner::{self as gear, DISPLAY_CENTER, REFERENCE, TUNING},
+    gear::tuner::{self as gear, DISPLAY_CENTER},
     scene::{Cable, Controls, Face, Item, PartKind, Pose, Scene},
 };
 
@@ -51,10 +47,8 @@ const UNCLEAR_SECONDS: f64 = 0.8;
 const DROP: f32 = 36.0;
 /// Time constant of the unit's own movements in seconds.
 const MOVE_SECONDS: f32 = 0.045;
-/// Pointer travel that turns a knob all the way, in points.
-const TURN: f32 = 200.0;
 /// Free space around the unit in millimetres.
-const MARGIN: Vec2 = Vec2::new(34.0, 22.0);
+const MARGIN: Vec2 = Vec2::new(30.0, 11.0);
 
 /// An open tuner.
 pub struct Tuner {
@@ -62,8 +56,6 @@ pub struct Tuner {
     detector: Option<(f32, PitchDetector)>,
     samples: Vec<f32>,
     needle: Needle,
-    /// The string the player has chosen, instead of the nearest.
-    pinned: Option<usize>,
     /// Last time there was any sound, and last time it was a note or quiet.
     sound_at: f64,
     clear_at: f64,
@@ -76,8 +68,6 @@ pub struct Tuner {
     power: f32,
     controls: Controls,
     highlighted: Option<usize>,
-    /// Travel of a knob while it is dragged, before it snaps.
-    drag: Option<f32>,
     last_frame: Option<f64>,
 }
 
@@ -93,14 +83,11 @@ enum Status {
 }
 
 impl Tuner {
-    fn new(now: f64, strings: usize) -> Self {
-        let mut needle = Needle::default();
-        needle.reset(strings);
+    fn new(now: f64) -> Self {
         Self {
             detector: None,
             samples: Vec::new(),
-            needle,
-            pinned: None,
+            needle: Needle::default(),
             sound_at: now,
             clear_at: now,
             simulated: false,
@@ -109,7 +96,6 @@ impl Tuner {
             power: 0.0,
             controls: Controls::default(),
             highlighted: None,
-            drag: None,
             last_frame: None,
         }
     }
@@ -166,12 +152,6 @@ impl Tuner {
             }
         };
         follow(&mut self.lift, 0.0);
-        if self.controls.knobs.len() != target.knobs.len() {
-            self.controls = target.clone();
-        }
-        for (knob, target) in self.controls.knobs.iter_mut().zip(&target.knobs) {
-            follow(knob, *target);
-        }
         follow(&mut self.controls.pressed, target.pressed);
         follow(&mut self.controls.led, target.led);
         // The display comes on once the unit stands.
@@ -239,17 +219,13 @@ impl Shell {
     pub(super) fn toggle_tuner(&mut self, ctx: &egui::Context) {
         if self.tuner.take().is_none() {
             let now = ctx.input(|i| i.time);
-            let mut tuner = Tuner::new(now, self.tuning().strings.len());
+            let mut tuner = Tuner::new(now);
             // What was played before does not count.
             self.session.read_input(&mut tuner.samples);
             self.tuner = Some(tuner);
             self.editing = None;
         }
         ctx.request_repaint();
-    }
-
-    fn tuning(&self) -> &'static Tuning {
-        &TUNINGS[index_of(&self.store.settings.tuner.tuning)]
     }
 
     /// Lets the tuner hear made-up sound, without live audio.
@@ -262,7 +238,6 @@ impl Shell {
 
     /// Follows what is being played while the tuner is open.
     pub(super) fn listen(&mut self, ctx: &egui::Context, now: f64) {
-        let tuning = self.tuning();
         let settings = &self.store.settings;
         let Some(tuner) = &mut self.tuner else {
             return;
@@ -284,22 +259,15 @@ impl Shell {
         tuner.last_frame = Some(now);
         let elapsed = elapsed as f32;
         let pitch = (tuner.detector.as_ref()).and_then(|(_, detector)| detector.pitch());
-        let reference = settings.tuner.reference;
-        (tuner.needle).update(pitch, reference, tuning, tuner.pinned, elapsed);
+        tuner.needle.update(pitch, elapsed);
 
-        let index = index_of(&settings.tuner.tuning);
-        let range = REFERENCES.end() - REFERENCES.start();
         let mute = f32::from(u8::from(settings.tuner.mute));
         let pressed = ctx.read_response(mute_widget());
         let pressed = pressed.is_some_and(|response| response.is_pointer_button_down_on());
         let target = Controls {
-            knobs: vec![
-                (reference - REFERENCES.start()) / range,
-                index as f32 / (TUNINGS.len() - 1) as f32,
-            ],
             pressed: f32::from(u8::from(pressed)),
             led: mute,
-            tapped: 0.0,
+            ..Controls::default()
         };
         let moving = tuner.step(elapsed, &target, settings.reduced_motion);
         if moving || tuner.needle.is_lit() {
@@ -316,7 +284,6 @@ impl Shell {
         }
         // Such as the tempo.
         let typing = ctx.text_edit_focused();
-        let focused = ctx.memory(|memory| memory.focused());
         let events = ctx.input(|i| i.events.clone());
         for event in events {
             let egui::Event::Key {
@@ -346,109 +313,19 @@ impl Shell {
                     | Command::Tap),
                 ) => self.run(ctx, command),
                 Some(command) if command.is_global() => self.run(ctx, command),
-                _ => self.tuner_key(ctx, key, modifiers, focused),
-            }
-        }
-    }
-
-    fn tuner_key(
-        &mut self,
-        ctx: &egui::Context,
-        key: Key,
-        modifiers: Modifiers,
-        focused: Option<Id>,
-    ) {
-        if modifiers.command || modifiers.ctrl || modifiers.alt {
-            return;
-        }
-        let digit = |key: Key| key.name().parse::<usize>().ok();
-        // Arrows move between other widgets.
-        let free = focused.is_none();
-        let pitch = focused == Some(knob_widget(REFERENCE));
-        let tuning = focused == Some(knob_widget(TUNING));
-        match key {
-            Key::M => self.set_tuner_mute(!self.store.settings.tuner.mute),
-            Key::R => self.set_reference(440.0),
-            Key::ArrowUp if free || pitch => self.turn(REFERENCE, 1.0, modifiers.shift),
-            Key::ArrowDown if free || pitch => self.turn(REFERENCE, -1.0, modifiers.shift),
-            Key::ArrowRight if pitch => self.turn(REFERENCE, 1.0, modifiers.shift),
-            Key::ArrowLeft if pitch => self.turn(REFERENCE, -1.0, modifiers.shift),
-            Key::ArrowRight if free || tuning => self.turn(TUNING, 1.0, false),
-            Key::ArrowLeft if free || tuning => self.turn(TUNING, -1.0, false),
-            Key::ArrowUp if tuning => self.turn(TUNING, 1.0, false),
-            Key::ArrowDown if tuning => self.turn(TUNING, -1.0, false),
-            _ => {
-                // Guitarists count from the thinnest string.
-                if let Some(number) = digit(key) {
-                    let count = self.tuning().strings.len();
-                    self.pin(count.checked_sub(number).filter(|index| *index < count));
+                // On the board, this key does something else.
+                _ if key == Key::M && modifiers.is_none() && !repeat => {
+                    self.set_tuner_mute(!self.store.settings.tuner.mute);
+                    ctx.request_repaint();
                 }
+                _ => {}
             }
-        }
-        ctx.request_repaint();
-    }
-
-    /// Chooses a string, or none. Choosing it again lets it go.
-    fn pin(&mut self, string: Option<usize>) {
-        if let Some(tuner) = &mut self.tuner {
-            tuner.pinned = string.filter(|_| tuner.pinned != string);
         }
     }
 
     fn set_tuner_mute(&mut self, mute: bool) {
         self.store.settings.tuner.mute = mute;
         self.store.save();
-    }
-
-    fn set_reference(&mut self, reference: f32) {
-        // A float cannot be stepped exactly.
-        let reference = (reference * 10.0).round() / 10.0;
-        let reference = reference.clamp(*REFERENCES.start(), *REFERENCES.end());
-        if self.store.settings.tuner.reference != reference {
-            self.store.settings.tuner.reference = reference;
-            self.start_over();
-        }
-    }
-
-    fn set_tuning(&mut self, index: usize) {
-        let id = TUNINGS[index.min(TUNINGS.len() - 1)].id;
-        if self.store.settings.tuner.tuning != id {
-            id.clone_into(&mut self.store.settings.tuner.tuning);
-            self.start_over();
-        }
-    }
-
-    /// Forgets which strings are in tune, because they no longer are.
-    fn start_over(&mut self) {
-        self.store.save();
-        let strings = self.tuning().strings.len();
-        if let Some(tuner) = &mut self.tuner {
-            tuner.needle.reset(strings);
-            tuner.pinned = None;
-        }
-    }
-
-    /// Turns a knob by one step up or down.
-    fn turn(&mut self, knob: usize, by: f32, fine: bool) {
-        let settings = &self.store.settings.tuner;
-        if knob == REFERENCE {
-            let step = if fine { 0.1 } else { 1.0 };
-            self.set_reference(settings.reference + by * step);
-        } else {
-            let index = index_of(&settings.tuning);
-            self.set_tuning(index.saturating_add_signed(by as isize));
-        }
-    }
-
-    /// Turns a knob to a travel from 0 to 1.
-    fn turn_to(&mut self, knob: usize, travel: f32, fine: bool) {
-        if knob == REFERENCE {
-            let value = egui::lerp(REFERENCES, travel);
-            let step = if fine { 10.0 } else { 2.0 };
-            self.set_reference((value * step).round() / step);
-        } else {
-            self.set_tuning((travel * (TUNINGS.len() - 1) as f32).round() as usize);
-        }
     }
 
     /// Draws the tuner and handles the pointer. `area` is the window and `clear`
@@ -481,7 +358,7 @@ impl Shell {
             });
         }
         self.tuner_controls(ui, clear.center(), scale);
-        describe(ui, glass, &status, self.tuner.as_ref(), self.tuning());
+        describe(ui, glass, &status, self.tuner.as_ref());
 
         let corner = clear.right_top() + vec2(-46.0, 12.0);
         let close = Rect::from_min_size(corner, egui::Vec2::splat(34.0));
@@ -494,65 +371,39 @@ impl Shell {
     }
 
     fn tuner_display(&mut self, ui: &mut Ui, glass: Glass, status: &Status) {
-        let tuning = self.tuning();
         let Some(tuner) = &self.tuner else {
             return;
         };
-        let moving = !self.store.settings.reduced_motion;
-        display::paint(ui.painter(), glass, &tuner.needle, tuning, moving);
-        let strings = if tuning.strings.is_empty() {
-            "Any note"
-        } else {
-            "Play a string"
+        display::paint(ui.painter(), glass, &tuner.needle);
+        let failed = match status {
+            Status::Failed(reason) => sentence(reason),
+            _ => String::new(),
         };
-        let failed;
         let message = match status {
             Status::Note => None,
-            Status::Waiting => Some((strings, "One at a time, and let it ring")),
-            Status::Unclear => Some(("One string at a time", "Mute the others with your hand")),
+            Status::Waiting => Some(("Play a string", "")),
+            Status::Unclear => Some(("One string at a time", "")),
             Status::NoSignal => Some((
                 "No signal",
-                "Check the cable, and the volume on your instrument",
+                "Check the cable and your guitar\u{2019}s volume",
             )),
-            Status::Connecting => Some(("Connecting\u{2026}", "Waiting for the audio server")),
-            Status::Off => Some((
-                "No live audio",
-                "Choose where your instrument is plugged in",
-            )),
-            Status::Failed(reason) => {
-                failed = sentence(reason);
-                Some(("Audio is off", failed.as_str()))
-            }
+            Status::Connecting => Some(("Connecting\u{2026}", "")),
+            Status::Off => Some(("No live audio", "")),
+            Status::Failed(_) => Some(("Audio is off", failed.as_str())),
         };
         if let Some((title, text)) = message {
-            display::message(ui.painter(), glass, &Message { title, text }, 1.0);
+            let y = match status {
+                Status::Failed(_) => -12.0,
+                Status::Off | Status::NoSignal => -6.0,
+                _ => 0.0,
+            };
+            display::message(ui.painter(), glass, y, title, text);
         }
         display::reflection(ui.painter(), glass);
-
-        let reference = format!("A = {:.1} Hz", self.store.settings.tuner.reference);
-        display::caption(
-            ui.painter(),
-            glass,
-            104.0,
-            Align2::RIGHT_CENTER,
-            &reference,
-            false,
-        );
-        if self.store.settings.tuner.mute {
-            display::caption(
-                ui.painter(),
-                glass,
-                0.0,
-                Align2::CENTER_CENTER,
-                "Muted",
-                false,
-            );
-        }
-        self.tuning_menu(ui, glass, tuning);
-        self.string_names(ui, glass, tuning);
         if matches!(status, Status::Off | Status::Failed(_)) {
-            let button = glass.rect(0.0, 1.0, 60.0, 9.0);
-            let text = egui::RichText::new("Choose input").font(glass.font(3.2));
+            let y = if failed.is_empty() { 12.0 } else { 19.5 };
+            let button = glass.rect(0.0, y, 50.0, 9.0);
+            let text = egui::RichText::new("Choose your input").font(glass.font(3.0));
             let text = text.color(egui::Color32::from_rgb(30, 20, 6));
             let button = ui.put(button, Button::new(text).fill(style::ACCENT));
             if button.clicked() {
@@ -561,116 +412,24 @@ impl Shell {
         }
     }
 
-    /// The name of the tuning, which opens a list of all.
-    fn tuning_menu(&mut self, ui: &mut Ui, glass: Glass, tuning: &Tuning) {
-        let font = glass.font(3.4);
-        let galley = (ui.painter()).layout_no_wrap(tuning.name.to_owned(), font, style::TEXT);
-        let width = galley.size().x / glass.scale + 14.0;
-        let rect = glass.rect(-107.0 + width / 2.0, -41.0, width, 8.5);
-        let response = ui.interact(rect, Id::unique("tuning menu"), Sense::click());
-        let label = format!("Tuning, {}", tuning.name);
-        response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &label));
-        style::paint_button(ui, rect, &response);
-        let at = pos2(
-            rect.left() + 3.0 * glass.scale,
-            rect.center().y - galley.size().y / 2.0,
-        );
-        ui.painter().galley(at, galley, style::TEXT);
-        let tip = rect.right_center() + vec2(-4.5, 0.6) * glass.scale;
-        let arm = vec2(1.4, 1.4) * glass.scale;
-        let chevron = vec![tip - arm, tip, tip + vec2(arm.x, -arm.y)];
-        let line = Stroke::new(0.5 * glass.scale, style::MUTED);
-        ui.painter().line(chevron, line);
-        let mut chosen = None;
-        Popup::menu(&response).show(|ui| {
-            ui.set_min_width(210.0);
-            for (index, other) in TUNINGS.iter().enumerate() {
-                let button = Button::selectable(other.id == tuning.id, other.name);
-                let notes = egui::RichText::new(notes(other))
-                    .color(style::MUTED)
-                    .size(11.5);
-                if ui.add(button.right_text(notes)).clicked() {
-                    chosen = Some(index);
-                }
-            }
+    /// The footswitch, which the board's renderer draws.
+    fn tuner_controls(&mut self, ui: &Ui, center: egui::Pos2, scale: f32) {
+        let parts = gear::face().parts.iter().enumerate();
+        let mut switches = parts.filter_map(|(index, part)| match part.kind {
+            PartKind::Footswitch { radius } => Some((index, part.center, radius)),
+            _ => None,
         });
-        response.on_hover_ui(|ui| style::hint(ui, "Tuning", "\u{2190} \u{2192}"));
-        if let Some(index) = chosen {
-            self.set_tuning(index);
-        }
-    }
-
-    fn string_names(&mut self, ui: &Ui, glass: Glass, tuning: &Tuning) {
-        let Some(tuner) = &self.tuner else {
+        let Some((index, at, radius)) = switches.next() else {
             return;
         };
-        let count = tuning.strings.len();
-        let heard = tuner.needle.heard.and_then(|heard| heard.string);
-        let mut chosen = None;
-        for (index, note) in tuning.strings.iter().enumerate() {
-            let rect = glass.string(index, count);
-            let id = Id::unique(("tuner string", index));
-            let response = ui.interact(rect, id, Sense::click());
-            let name = NoteName::new(i32::from(*note), tuning.flats);
-            let number = count - index;
-            let pinned = tuner.pinned == Some(index);
-            let tuned = tuner.needle.tuned.get(index) == Some(&true);
-            let state = StringState {
-                lit: if heard == Some(index) {
-                    tuner.needle.glow
-                } else {
-                    0.0
-                },
-                tuned,
-                pinned,
-                pointed: response.hovered() || response.has_focus(),
-            };
-            display::string(ui.painter(), glass, rect, (name, number), state);
-            if response.has_focus() {
-                let ring = Stroke::new(1.5, style::ACCENT);
-                let corner = 3.0 * glass.scale;
-                let rect = rect.expand(2.0);
-                (ui.painter()).rect_stroke(rect, corner, ring, egui::StrokeKind::Outside);
-            }
-            let tuned = if tuned { ", in tune" } else { "" };
-            let label = format!("String {number}, {}{tuned}", name.spoken());
-            response.widget_info(|| WidgetInfo::selected(Role::Button, true, pinned, &label));
-            let hint = if pinned {
-                "Go back to the nearest string"
-            } else {
-                "Tune only this string"
-            };
-            let response = response.on_hover_ui(|ui| style::hint(ui, hint, &number.to_string()));
-            if response.clicked() {
-                chosen = Some(index);
-            }
+        let at = center + vec2(at.x, at.y) * scale;
+        let size = egui::Vec2::splat(2.0 * 1.35 * radius * scale);
+        let response = self.mute_switch(ui, Rect::from_center_size(at, size));
+        if response.has_focus() {
+            let ring = Stroke::new(2.0, style::ACCENT);
+            ui.painter().circle_stroke(at, size.x / 2.0 + 5.0, ring);
         }
-        if chosen.is_some() {
-            self.pin(chosen);
-        }
-    }
-
-    /// Knobs and footswitch, which the board's renderer draws.
-    fn tuner_controls(&mut self, ui: &Ui, center: egui::Pos2, scale: f32) {
-        let mut highlighted = None;
-        for (index, part) in gear::face().parts.iter().enumerate() {
-            let at = center + vec2(part.center.x, part.center.y) * scale;
-            let rect =
-                |radius: f32| Rect::from_center_size(at, egui::Vec2::splat(2.0 * radius * scale));
-            let response = match part.kind {
-                PartKind::Knob { param, radius, .. } => self.tuner_knob(ui, param, rect(radius)),
-                PartKind::Footswitch { radius } => self.mute_switch(ui, rect(radius * 1.35)),
-                _ => continue,
-            };
-            if response.hovered() || response.has_focus() || response.dragged() {
-                highlighted = Some(index);
-            }
-            if response.has_focus() {
-                let ring = Stroke::new(2.0, style::ACCENT);
-                let radius = response.rect.width() / 2.0 + 5.0;
-                ui.painter().circle_stroke(at, radius, ring);
-            }
-        }
+        let highlighted = (response.hovered() || response.has_focus()).then_some(index);
         if let Some(tuner) = &mut self.tuner
             && tuner.highlighted != highlighted
         {
@@ -697,172 +456,53 @@ impl Shell {
         }
         response
     }
-
-    fn tuner_knob(&mut self, ui: &Ui, knob: usize, rect: Rect) -> egui::Response {
-        let ctx = ui.ctx();
-        let id = knob_widget(knob);
-        let response = ui.interact(rect, id, Sense::click_and_drag());
-        let settings = &self.store.settings.tuner;
-        let (reference, tuning) = (settings.reference, index_of(&settings.tuning));
-        let is_pitch = knob == REFERENCE;
-        ctx.accesskit_node_builder(id, |node| {
-            node.set_role(Role::Slider);
-            node.add_action(Action::Increment);
-            node.add_action(Action::Decrement);
-            if is_pitch {
-                node.set_label("Reference pitch");
-                node.set_value(format!("{reference:.1} Hz"));
-                node.set_numeric_value(f64::from(reference));
-                node.set_min_numeric_value(f64::from(*REFERENCES.start()));
-                node.set_max_numeric_value(f64::from(*REFERENCES.end()));
-                node.add_action(Action::SetValue);
-            } else {
-                node.set_label("Tuning");
-                node.set_value(TUNINGS[tuning].name);
-            }
-        });
-        let mut requests = Vec::new();
-        ctx.input_mut(|i| {
-            i.consume_accesskit_action_requests(id, |request| {
-                let wanted = match (&request.action, &request.data) {
-                    (Action::Increment, _) => (Some(1.0), None),
-                    (Action::Decrement, _) => (Some(-1.0), None),
-                    (Action::SetValue, Some(ActionData::NumericValue(value))) => {
-                        (None, Some(*value as f32))
-                    }
-                    _ => return false,
-                };
-                requests.push(wanted);
-                true
-            });
-        });
-        for (step, value) in requests {
-            if let Some(step) = step {
-                self.turn(knob, step, false);
-            }
-            if let Some(value) = value.filter(|value| is_pitch && value.is_finite()) {
-                self.set_reference(value);
-            }
-            ctx.request_repaint();
-        }
-
-        let (fine, scrolled) = ctx.input(|i| (i.modifiers.shift, i.smooth_scroll_delta().y));
-        if response.drag_started()
-            && let Some(tuner) = &mut self.tuner
-        {
-            tuner.drag = tuner.controls.knobs.get(knob).copied();
-        }
-        let mut moved = -response.drag_delta().y;
-        if response.hovered() && !response.dragged() && scrolled != 0.0 {
-            moved = scrolled * 0.5;
-        }
-        if moved != 0.0 {
-            let speed = if fine { 0.2 } else { 1.0 };
-            let travel = self.tuner.as_mut().map(|tuner| {
-                let start = tuner.controls.knobs.get(knob).copied().unwrap_or_default();
-                let travel = tuner.drag.unwrap_or(start) + moved * speed / TURN;
-                let travel = travel.clamp(0.0, 1.0);
-                tuner.drag = Some(travel);
-                travel
-            });
-            if let Some(travel) = travel {
-                self.turn_to(knob, travel, fine);
-            }
-            ctx.request_repaint();
-        } else if !response.dragged()
-            && response.hovered()
-            && let Some(tuner) = &mut self.tuner
-        {
-            // The next turn starts from where the knob is.
-            tuner.drag = None;
-        }
-        if response.double_clicked() && is_pitch {
-            self.set_reference(440.0);
-            ctx.request_repaint();
-        }
-        if response.has_focus() {
-            let filter = EventFilter {
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                ..EventFilter::default()
-            };
-            ctx.memory_mut(|memory| memory.set_focus_lock_filter(id, filter));
-        }
-        let (label, keys) = if is_pitch {
-            ("Pitch of A. Double-click for 440 Hz", "\u{2191} \u{2193}")
-        } else {
-            ("Tuning", "\u{2190} \u{2192}")
-        };
-        (response.on_hover_cursor(CursorIcon::ResizeVertical))
-            .on_hover_ui(|ui| style::hint(ui, label, keys))
-    }
-}
-
-fn knob_widget(knob: usize) -> Id {
-    Id::unique(("tuner knob", knob))
 }
 
 fn mute_widget() -> Id {
     Id::unique("tuner mute")
 }
 
-fn notes(tuning: &Tuning) -> String {
-    let names = tuning.strings.iter();
-    let names = names.map(|note| NoteName::new(i32::from(*note), tuning.flats).to_string());
-    names.collect::<Vec<_>>().join(" ")
-}
-
 /// Tells a screen reader what the display shows.
-fn describe(ui: &Ui, glass: Glass, status: &Status, tuner: Option<&Tuner>, tuning: &Tuning) {
+fn describe(ui: &Ui, glass: Glass, status: &Status, tuner: Option<&Tuner>) {
     let heard = tuner.and_then(|tuner| {
         let needle = &tuner.needle;
-        Some((needle.heard?, needle.advice()?, needle.cents))
+        Some((needle.note?, needle.advice()?, needle.cents))
     });
     // Spoken whenever it changes, so without numbers that always do.
-    let (short, long) = match (status, heard) {
-        (Status::Note, Some((heard, advice, cents))) => {
-            let name = heard.name(tuning).spoken();
+    let short = match (status, heard) {
+        (Status::Note, Some((note, advice, _))) => {
+            let (letter, sharp) = needle::name(note);
+            let sharp = if sharp { " sharp" } else { "" };
             let advice = match advice {
-                Advice::Up => "tune up",
+                Advice::Up => "too low, tune up",
                 Advice::InTune => "in tune",
-                Advice::Down => "tune down",
+                Advice::Down => "too high, tune down",
             };
-            let wanted = heard.wanted(tuning);
-            let wanted = wanted.map_or(String::new(), |name| format!(" to {}", name.spoken()));
-            let side = if cents < 0.0 { "flat" } else { "sharp" };
-            (
-                format!("{name}, {advice}{wanted}"),
-                format!("{:.0} cents {side}", cents.abs()),
-            )
+            format!("{letter}{sharp}, {advice}")
         }
-        (Status::NoSignal, _) => ("No signal".to_owned(), String::new()),
-        (Status::Unclear, _) => ("One string at a time".to_owned(), String::new()),
-        (Status::Off, _) => ("No live audio".to_owned(), String::new()),
-        (Status::Connecting, _) => ("Connecting".to_owned(), String::new()),
-        (Status::Failed(reason), _) => (format!("Audio is off. {reason}"), String::new()),
-        (Status::Waiting | Status::Note, _) => ("Play a string".to_owned(), String::new()),
+        (Status::NoSignal, _) => "No signal".to_owned(),
+        (Status::Unclear, _) => "One string at a time".to_owned(),
+        (Status::Off, _) => "No live audio".to_owned(),
+        (Status::Connecting, _) => "Connecting".to_owned(),
+        (Status::Failed(reason), _) => format!("Audio is off. {reason}"),
+        (Status::Waiting | Status::Note, _) => "Play a string".to_owned(),
     };
-    let status = ui.interact(
-        glass.rect(0.0, -19.0, 120.0, 40.0),
-        Id::unique("tuner status"),
-        Sense::hover(),
-    );
+    let id = Id::unique("tuner status");
+    let status = ui.interact(glass.whole(), id, Sense::hover());
     status.widget_info(|| WidgetInfo::labeled(Role::Label, true, &short));
     ui.ctx().accesskit_node_builder(status.id, |node| {
         // A label's text is otherwise its value.
         node.set_label(short);
         node.set_live(Live::Polite);
     });
-    let meter = ui.interact(
-        glass.rect(0.0, 13.5, 202.0, 11.0),
-        Id::unique("tuner meter"),
-        Sense::hover(),
-    );
+    let id = Id::unique("tuner meter");
+    let meter = ui.interact(glass.lamps(), id, Sense::hover());
     let label = "Distance from the note";
     meter.widget_info(|| WidgetInfo::labeled(Role::Meter, true, label));
     ui.ctx().accesskit_node_builder(meter.id, |node| {
-        node.set_value(long);
-        if let Some((_, _, cents)) = heard.filter(|(heard, ..)| heard.away == 0) {
+        if let Some((_, _, cents)) = heard {
+            let side = if cents < 0.0 { "flat" } else { "sharp" };
+            node.set_value(format!("{:.0} cents {side}", cents.abs()));
             node.set_numeric_value(cents);
         }
         node.set_min_numeric_value(-50.0);

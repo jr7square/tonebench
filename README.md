@@ -21,6 +21,7 @@ See [the design and roadmap](docs/DESIGN.md).
   captures and `.wav` impulse responses
 - The whole chain in view: the board zooms out as it grows, or to any size you like.
   When knobs get too small to turn, those of the selected pedal appear in large
+- Knobs that read from 0 to 10, like on an amp; delay times stay in milliseconds
 - Mono or stereo for every block
 - Cabinets look like the ones they were made of, with the right number of speakers
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
@@ -29,9 +30,13 @@ See [the design and roadmap](docs/DESIGN.md).
 - Six ready-made rigs to start from, with seven amp captures and ten cabinets
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
-- Tap tempo, with delay times and modulation rates that can follow it
+- Tap tempo and note lengths: every delay has a TAP button and a display under it.
+  Click the display for 1/4, 1/4 dotted, 1/8, 1/8 dotted and more, or keep a free time
+  in milliseconds. Tapping on a pedal makes it follow the tempo. Tremolos have the same,
+  and all modulation can follow from the knobs below the board
 - Input and output level knobs that stay put when presets change
-- A tuner, for guitar and bass
+- A tuner as simple as the one on your floor: play a string, turn the peg until the
+  display is green. It knows every note, so any tuning works
 - Live audio through JACK or PipeWire
 
 ## Try it
@@ -68,8 +73,8 @@ not to presets.
 |---|---|
 | G | Add gear |
 | P, Page Up / Page Down | Presets, previous / next |
-| T | Tuner |
-| B | Tap the tempo |
+| T | Tuner; M turns its mute off and on |
+| B | Tap the tempo for every pedal that is set to a note |
 | Y / L | Split here / add in parallel |
 | Space | Bypass; a bypassed split plays lane A alone |
 | Ctrl + / Ctrl − | Zoom in / out; Ctrl and the wheel zoom to the pointer |

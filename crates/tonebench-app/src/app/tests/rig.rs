@@ -17,18 +17,17 @@ fn delay_time(harness: &Harness) -> f32 {
 }
 
 #[test]
-fn a_dotted_eighth_takes_two_clicks() {
+fn a_dotted_eighth_is_one_click_from_the_knob() {
     let mut harness = harness(&["delay"]);
     let knob = harness.shell.stage.knob_rect(id(&harness, 0), 0).unwrap();
     press(&mut harness, knob.center());
     release(&mut harness, knob.center());
-    click(&mut harness, "Follow the tempo");
+    click(&mut harness, "1/8 dotted");
     assert_eq!(delay_time(&harness), 375.0);
     find(&harness, "1/8 dotted, 375 ms");
 
     // Another note is one more click, and turning goes from note to note.
     click(&mut harness, "1/4");
-    click(&mut harness, "Straight");
     assert_eq!(delay_time(&harness), 500.0);
     key(&mut harness, Key::ArrowDown);
     assert_eq!(delay_time(&harness), 375.0);
@@ -42,7 +41,7 @@ fn a_dotted_eighth_takes_two_clicks() {
     harness.settle().unwrap();
     assert!(*harness.shell.session.snapshot() == before);
 
-    for _ in 0..5 {
+    for _ in 0..4 {
         command(&mut harness, Key::Z);
     }
     assert_eq!(delay_time(&harness), 420.0);
@@ -60,8 +59,8 @@ fn a_note_that_does_not_fit_says_what_is_played() {
     }
     key(&mut harness, Key::Enter);
     assert_eq!(delay_time(&harness), 2000.0);
-    find(&harness, "1/1, 2.00 s, played as 1/2");
-    find(&harness, "Out of range, plays 1/2: 2.00 s");
+    find(&harness, "1/1, 2000 ms, played as 1/2");
+    find(&harness, "Out of range, plays 1/2: 2000 ms");
 }
 
 #[test]

@@ -104,7 +104,6 @@ impl Shell {
 
     fn tag(&self, ui: &Ui, (top, height, room): (Pos2, f32, f32), block: &Block) -> Tag {
         const EDGE: f32 = 3.0;
-        const ARROW: f32 = 14.0;
         let painter = ui.painter();
         let size = (height * 0.46).clamp(11.0, 14.0);
         let is_following = tapped(block).iter().any(|p| block.notes[*p].is_some());
@@ -113,18 +112,20 @@ impl Shell {
             (true, false) => style::ACCENT,
             (false, false) => Color32::from_rgb(255, 226, 178),
         };
-        let tap_width = height * 1.0 + 24.0;
+        let is_tight = room < 95.0;
+        let arrow_width = if is_tight { 0.0 } else { 14.0 };
+        let padding = if is_tight { 9.0 } else { 16.0 };
+        let tap_width = height + if is_tight { 18.0 } else { 24.0 };
         let texts = self.time_texts(ui, block);
         let set = |text: &String| painter.layout_no_wrap(text.clone(), style::strong(size), ink);
-        let width = |text: &egui::Galley| text.size().x + ARROW + 16.0 + tap_width + 3.0 * EDGE;
+        let around = arrow_width + padding + tap_width + 3.0 * EDGE;
+        let width = |text: &egui::Galley| text.size().x + around;
         let mut text = set(&texts[0]);
         if width(&text) > room - 6.0 {
             text = set(&texts[1]);
         }
-        let size = vec2(
-            width(&text).max(height * 4.4).min(room.max(width(&text))),
-            height,
-        );
+        let least = if is_tight { 0.0 } else { height * 4.4 };
+        let size = vec2(width(&text).max(least), height);
         let rect = Rect::from_min_size(top - vec2(size.x / 2.0, 0.0), size);
 
         let shadow = egui::Shadow {
@@ -166,16 +167,18 @@ impl Shell {
             Stroke::new(1.0, Color32::from_rgb(34, 35, 38))
         };
         painter.rect_stroke(display, 3, edge, StrokeKind::Inside);
-        let middle = display.center() - vec2(ARROW / 2.0, 0.0);
+        let middle = display.center() - vec2(arrow_width / 2.0, 0.0);
         painter.galley(middle - text.size() / 2.0, text, ink);
-        let arrow = pos2(display.right() - ARROW / 2.0 - 3.0, display.center().y);
-        let tip = [vec2(-3.5, -1.8), vec2(3.5, -1.8), vec2(0.0, 2.6)].map(|by| arrow + by);
-        let faint = ink.gamma_multiply(0.7);
-        painter.add(egui::Shape::convex_polygon(
-            tip.to_vec(),
-            faint,
-            Stroke::NONE,
-        ));
+        if !is_tight {
+            let arrow = pos2(display.right() - 10.0, display.center().y);
+            let tip = [vec2(-3.5, -1.8), vec2(3.5, -1.8), vec2(0.0, 2.6)].map(|by| arrow + by);
+            let faint = ink.gamma_multiply(0.7);
+            painter.add(egui::Shape::convex_polygon(
+                tip.to_vec(),
+                faint,
+                Stroke::NONE,
+            ));
+        }
         let choose = shown.clicked();
         shown.on_hover_ui(|ui| style::hint(ui, "Choose a note length or free time", ""));
 
@@ -240,7 +243,8 @@ impl Shell {
         }
         let spec = &block.effect.params[param];
         let room = ctx.content_rect();
-        let is_above = chooser.anchor.center().y > room.center().y;
+        // Below, so that the gear stays in view, unless there is no room.
+        let is_above = chooser.anchor.bottom() + note_panel::HEIGHT + 100.0 > room.bottom();
         let (at, pivot) = if is_above {
             (
                 chooser.anchor.center_top() - vec2(0.0, GAP),
@@ -277,19 +281,23 @@ impl Shell {
                     };
                     ui.label(RichText::new(text).font(style::strong(16.0)));
                     match note {
-                        Some((note, synced)) => sounding(ui, spec, note, synced),
+                        Some((note, synced)) => {
+                            sounding(ui, spec, note, synced);
+                        }
                         None => {
                             let text = format!("{} does not follow the tempo", spec.name);
                             ui.label(
                                 RichText::new(text)
                                     .font(style::regular(11.5))
                                     .color(style::MUTED),
-                            )
+                            );
                         }
                     };
                 });
                 ui.add_space(5.0);
-                pick = note_panel::panel(ui, note.map(|(note, _)| note), self.tempo.light);
+                let note = note.map(|(note, _)| note);
+                let focus = chooser.fresh && self.by_keyboard;
+                pick = note_panel::panel(ui, note, self.tempo.light, focus);
             });
         });
         if let Some(param) = other {
@@ -381,7 +389,8 @@ impl Shell {
         let place = place(2.0, 1.0);
         let more = note_panel::word_button(ui, place, "More notes", &word, other.is_some());
         if more.clicked() {
-            self.toggle_chooser(block.id, param, place);
+            // Not in the way of the other buttons.
+            self.toggle_chooser(block.id, param, rect.expand(6.0));
         }
     }
 

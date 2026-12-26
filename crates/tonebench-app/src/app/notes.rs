@@ -4,6 +4,8 @@ use std::{fmt, str::FromStr};
 
 use tonebench_dsp::{Descriptor, ParamSpec};
 
+use crate::motion::Notch;
+
 /// Lengths offered, as fractions of a whole note.
 pub const DIVISIONS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 
@@ -199,6 +201,18 @@ pub fn next(spec: &ParamSpec, note: Note, tempo: f32, up: bool) -> Note {
         distance(a).total_cmp(&distance(b))
     });
     closest.unwrap_or(note)
+}
+
+/// How far a wheel notch turns a knob that follows the tempo: to the next note.
+#[must_use]
+pub fn notch(spec: &ParamSpec, note: Note, tempo: f32) -> Notch {
+    let travel = |note| spec.to_travel(sync(spec, note, tempo).value);
+    let to_next = |up| (travel(next(spec, note, tempo, up)) - travel(note)).abs();
+    Notch {
+        up: [to_next(true); 2],
+        down: [to_next(false); 2],
+        whole: true,
+    }
 }
 
 fn fitting(spec: &ParamSpec, tempo: f32) -> impl Iterator<Item = Note> {

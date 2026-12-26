@@ -37,7 +37,7 @@ pub enum Pick {
 }
 
 /// Width of a [`panel`].
-pub const WIDTH: f32 = 252.0;
+pub const WIDTH: f32 = 276.0;
 /// Height of a [`panel`].
 pub const HEIGHT: f32 = LARGE + 2.0 * SMALL + LAST + 3.0 * SPACE;
 const LARGE: f32 = 50.0;
@@ -50,8 +50,8 @@ const COLUMNS: usize = 7;
 const INK: Color32 = Color32::from_rgb(38, 22, 6);
 
 /// All note lengths, free time and a button to tap with. `light` is how bright the
-/// beat is.
-pub fn panel(ui: &mut Ui, current: Option<Note>, light: f32) -> Option<Pick> {
+/// beat is. With `focus`, the keyboard goes to what is chosen.
+pub fn panel(ui: &mut Ui, current: Option<Note>, light: f32, focus: bool) -> Option<Pick> {
     let mut pick = None;
     let (rect, _) = ui.allocate_exact_size(vec2(WIDTH, HEIGHT), Sense::hover());
     let mut top = rect.top();
@@ -66,7 +66,12 @@ pub fn panel(ui: &mut Ui, current: Option<Note>, light: f32) -> Option<Pick> {
     };
     let place = row(LARGE, USUAL.len());
     for (column, note) in USUAL.into_iter().enumerate() {
-        if note_button(ui, place(column), note, current == Some(note)).clicked() {
+        let chosen = current == Some(note);
+        let button = note_button(ui, place(column), note, chosen);
+        if chosen && focus {
+            button.request_focus();
+        }
+        if button.clicked() {
             pick = Some(Pick::Note(note));
         }
     }
@@ -83,13 +88,20 @@ pub fn panel(ui: &mut Ui, current: Option<Note>, light: f32) -> Option<Pick> {
                 11.0,
                 ink(&button, chosen),
             );
+            if chosen && focus {
+                button.request_focus();
+            }
             if button.on_hover_text(name(*note)).clicked() {
                 pick = Some(Pick::Note(*note));
             }
         }
     }
     let place = row(LAST, 2);
-    if free_button(ui, place(0), current.is_none()).clicked() {
+    let free = free_button(ui, place(0), current.is_none());
+    if current.is_none() && focus {
+        free.request_focus();
+    }
+    if free.clicked() {
         pick = Some(Pick::Free);
     }
     let tap = push_button(ui, place(1), "Tap tempo here", None);
@@ -133,7 +145,7 @@ pub fn note_button(ui: &Ui, rect: Rect, note: Note, chosen: bool) -> Response {
     let button = push_button(ui, rect, &name(note), Some(chosen));
     let color = ink(&button, chosen);
     let size = (rect.height() * 0.23).clamp(9.5, 12.0);
-    let label = if rect.width() >= 52.0 {
+    let label = if rect.width() > 60.0 {
         name(note)
     } else {
         note.to_string()

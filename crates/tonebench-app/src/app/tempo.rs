@@ -424,26 +424,36 @@ pub fn name(note: Note) -> String {
 /// What a parameter that follows the tempo does, in full.
 #[must_use]
 pub fn describe(spec: &ParamSpec, note: Note, synced: Synced) -> String {
-    let value = value::format(spec, synced.value);
-    if synced.octaves == 0 {
-        format!("{}, {value}", name(note))
-    } else {
-        let heard = name(notes::heard(note, synced.octaves));
-        format!("{}, {value}, played as {heard}", name(note))
+    let mut text = name(note);
+    if let Some(value) = length(spec, synced) {
+        text += &format!(", {value}");
     }
+    if synced.octaves != 0 {
+        let heard = name(notes::heard(note, synced.octaves));
+        text += &format!(", played as {heard}");
+    }
+    text
+}
+
+/// What a note comes to, for times. Where the knob of a speed would point says
+/// nothing about a note.
+fn length(spec: &ParamSpec, synced: Synced) -> Option<String> {
+    (spec.unit == "ms").then(|| value::format(spec, synced.value))
 }
 
 /// Second line of the readout of a parameter that follows the tempo: what the
-/// note comes to, and whether it had to be moved to fit.
-pub fn sounding(ui: &mut Ui, spec: &ParamSpec, note: Note, synced: Synced) -> Response {
-    let value = value::format(spec, synced.value);
+/// note comes to, and whether it had to be moved to fit. Nothing if there is nothing
+/// to say.
+pub fn sounding(ui: &mut Ui, spec: &ParamSpec, note: Note, synced: Synced) -> Option<Response> {
+    let value = length(spec, synced);
     let text = if synced.octaves == 0 {
-        RichText::new(value).color(style::MUTED)
+        RichText::new(value?).color(style::MUTED)
     } else {
         let heard = notes::heard(note, synced.octaves);
-        RichText::new(format!("Out of range, plays {heard}: {value}")).color(style::ACCENT)
+        let value = value.map_or(String::new(), |value| format!(": {value}"));
+        RichText::new(format!("Out of range, plays {heard}{value}")).color(style::ACCENT)
     };
-    ui.label(text.font(style::regular(11.5)))
+    Some(ui.label(text.font(style::regular(11.5))))
 }
 
 #[cfg(test)]

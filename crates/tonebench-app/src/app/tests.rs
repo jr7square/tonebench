@@ -173,10 +173,10 @@ fn the_level_knobs_work_without_live_audio_and_do_not_edit_the_preset() {
         let turned = gains(&harness)[index];
         assert!(turned > first[index] + 3.0, "{name}: {turned}");
         key(&mut harness, Key::ArrowDown);
-        assert!(
-            (gains(&harness)[index] - turned + 0.5).abs() < 1e-3,
-            "{name}"
-        );
+        // Half a number on the dial, from the number shown.
+        let whole = [48.0, 72.0][index];
+        let step = (turned - gains(&harness)[index]) / whole;
+        assert!((step - 0.05).abs() < 0.006, "{name}: {step}");
         // Far beyond the end.
         press(&mut harness, at);
         drag(&mut harness, at, at - vec2(0.0, 2000.0));
@@ -185,6 +185,25 @@ fn the_level_knobs_work_without_live_audio_and_do_not_edit_the_preset() {
     }
     assert!(harness.shell.session.is_synced());
     assert_eq!(harness.shell.session.can_undo(), can_undo);
+}
+
+#[test]
+fn levels_are_typed_as_numbers_on_the_dial() {
+    let mut harness = harness(&["gain"]);
+    let name = "Input level, from 0 to 10";
+    let exact = 1.234;
+    harness.shell.store.settings.input_gain = exact;
+    click(&mut harness, name);
+    key(&mut harness, Key::Enter);
+    assert_eq!(harness.shell.store.settings.input_gain, exact);
+    for (text, gain) in [("7.5", 12.0), ("-6 dB", -6.0), ("5", 0.0)] {
+        click(&mut harness, name);
+        command(&mut harness, Key::A);
+        harness.event(Event::Text(text.to_owned()));
+        key(&mut harness, Key::Enter);
+        let now = harness.shell.store.settings.input_gain;
+        assert!((now - gain).abs() < 1e-4, "{text}: {now}");
+    }
 }
 
 #[test]
@@ -284,7 +303,7 @@ fn everything_can_be_done_from_the_keyboard() {
 
     harness.event(Event::Text("-".to_owned()));
     harness.frame();
-    harness.event(Event::Text("7.5".to_owned()));
+    harness.event(Event::Text("7.5 dB".to_owned()));
     key(&mut harness, Key::Enter);
     assert_eq!(value(&harness, 0, 0), -7.5);
 

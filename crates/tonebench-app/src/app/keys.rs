@@ -3,6 +3,8 @@
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 use tonebench_engine::Side;
 
+use super::value;
+
 /// Something the player can do from the keyboard.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
@@ -76,10 +78,6 @@ pub enum Command {
     Tap,
 }
 
-/// Travel per press.
-const COARSE: f32 = 0.05;
-const FINE: f32 = 0.005;
-
 const NONE: Modifiers = Modifiers::NONE;
 const ALT: Modifiers = Modifiers::ALT;
 const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -119,10 +117,10 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (SHIFT, Key::F1, Command::Help),
     (NONE, Key::ArrowLeft, Command::Previous),
     (NONE, Key::ArrowRight, Command::Next),
-    (NONE, Key::ArrowUp, Command::Turn(COARSE)),
-    (NONE, Key::ArrowDown, Command::Turn(-COARSE)),
-    (SHIFT, Key::ArrowUp, Command::Turn(FINE)),
-    (SHIFT, Key::ArrowDown, Command::Turn(-FINE)),
+    (NONE, Key::ArrowUp, Command::Turn(value::COARSE)),
+    (NONE, Key::ArrowDown, Command::Turn(-value::COARSE)),
+    (SHIFT, Key::ArrowUp, Command::Turn(value::FINE)),
+    (SHIFT, Key::ArrowDown, Command::Turn(-value::FINE)),
     (NONE, Key::Home, Command::TurnTo(0.0)),
     (NONE, Key::End, Command::TurnTo(1.0)),
     (NONE, Key::R, Command::Reset),
@@ -259,11 +257,17 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
         "Adjust",
         &[
             (
-                &[Of(Command::Turn(COARSE)), Of(Command::Turn(-COARSE))],
+                &[
+                    Of(Command::Turn(value::COARSE)),
+                    Of(Command::Turn(-value::COARSE)),
+                ],
                 "Turn up or down",
             ),
             (
-                &[Of(Command::Turn(FINE)), Of(Command::Turn(-FINE))],
+                &[
+                    Of(Command::Turn(value::FINE)),
+                    Of(Command::Turn(-value::FINE)),
+                ],
                 "Turn finely",
             ),
             (&[Text("0\u{2013}9"), Of(Command::Type)], "Type a value"),
@@ -322,13 +326,20 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
             ),
             (&[Of(Command::Audio)], "Audio settings"),
             (&[Of(Command::Tuner)], "Tuner"),
+            (&[Text("M")], "Mute the tuner"),
         ],
     ),
     (
         "Tempo",
         &[
-            (&[Of(Command::Tap)], "Tap the tempo"),
-            (&[Of(Command::Follow)], "Control follows the tempo"),
+            (
+                &[Of(Command::Tap)],
+                "Tap the tempo. Every pedal set to a note follows",
+            ),
+            (
+                &[Of(Command::Follow)],
+                "Set the chosen knob to a note, or free it",
+            ),
         ],
     ),
     (

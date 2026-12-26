@@ -36,7 +36,6 @@ mod tempo_tag;
 #[cfg(test)]
 mod tests;
 mod tuner;
-pub mod tuning;
 pub mod value;
 pub mod view;
 mod zoom;
@@ -246,7 +245,7 @@ impl Shell {
         self.handle_carry(&ctx, board);
         self.apply_intents(&ctx);
         self.recognise_captures(&ctx);
-        self.stage.show(self.session.chain());
+        self.stage.show(self.session.chain(), self.session.tempo());
         self.update_dashboard(&ctx);
         self.apply_gains();
         self.sync_engine(&ctx, now);
@@ -344,7 +343,7 @@ impl Shell {
         };
         let block = wanted.and_then(|id| self.session.block(id));
         let block = block.map(|block| (block, self.stage.boxes(block.id)));
-        self.dashboard.show(block);
+        self.dashboard.show(block, self.session.tempo());
         let now = self.dashboard.block();
         if now != before {
             self.reveal = self.reveal.or(now);

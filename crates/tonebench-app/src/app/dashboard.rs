@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Ui, pos2, vec2};
 use glam::Vec2;
-use tonebench_dsp::ParamSpec;
 use tonebench_engine::{BlockId, Lane};
 
 use super::{
@@ -52,11 +51,21 @@ pub struct Dashboard {
     /// Points per millimetre.
     scale: f32,
     /// Whether it should be open, and how far it is.
+    tempo: f32,
     wanted: bool,
     open: f32,
     /// How far the switch to tap with is down, and whether it still goes there.
     tapped: f32,
     tapping: bool,
+}
+
+/// The first word of a name, for where the rest has no room. The whole name if
+/// that would be the same for another parameter.
+fn short_name(spec: &tonebench_dsp::ParamSpec, all: &[tonebench_dsp::ParamSpec]) -> &'static str {
+    let first = |name: &'static str| name.split(' ').next().unwrap_or(name);
+    let word = first(spec.name);
+    let count = all.iter().filter(|other| first(other.name) == word).count();
+    if count > 1 { spec.name } else { word }
 }
 
 /// Where the controls for the tempo are in the window.
@@ -87,6 +96,7 @@ impl Default for Dashboard {
             shown: None,
             place: Rect::ZERO,
             scale: 1.0,
+            tempo: 120.0,
             wanted: false,
             open: 0.0,
             tapped: 0.0,
@@ -110,7 +120,8 @@ impl Dashboard {
     }
 
     /// Opens it for a block that looks like `boxes`, or closes it.
-    pub fn show(&mut self, block: Option<(&Block, Vec<&'static Face>)>) {
+    pub fn show(&mut self, block: Option<(&Block, Vec<&'static Face>)>, tempo: f32) {
+        self.tempo = tempo;
         self.wanted = block.is_some();
         let Some((block, boxes)) = block else {
             return;
@@ -156,6 +167,7 @@ impl Dashboard {
             face: console.face,
             knobs: block.travels(),
             defaults: block.default_travels(),
+            notches: block.notches(self.tempo),
             bypassed: block.bypassed,
             lane: Lane::Main,
             merge: None,
@@ -367,8 +379,16 @@ impl Dashboard {
         for (param, (spec, cell)) in block.effect.params.iter().zip(&console.cells).enumerate() {
             let at = self.on_slab(cell.label, Vec2::ZERO).center();
             let color = Color32::from_rgb(222, 217, 206);
-            painter.text(at, Align2::CENTER_CENTER, spec.name, names.clone(), color);
-            let Some(window) = self.value_rect(param).filter(|_| edited != Some(param)) else {
+            let Some(window) = self.value_rect(param) else {
+                continue;
+            };
+            let set = |text: &str| painter.layout_no_wrap(text.to_owned(), names.clone(), color);
+            let mut name = set(spec.name);
+            if name.size().x > window.width() + 8.0 {
+                name = set(short_name(spec, block.effect.params));
+            }
+            painter.galley(at - name.size() / 2.0, name, color);
+            let Some(window) = Some(window).filter(|_| edited != Some(param)) else {
                 continue;
             };
             let note = note(param);
@@ -377,11 +397,17 @@ impl Dashboard {
                 (false, Some(_)) => style::ACCENT,
                 (false, None) => Color32::from_rgb(255, 226, 178),
             };
+            let Some(note) = note else {
+                let text = value::format(spec, block.values[param]);
+                let font = style::strong(self.value_size());
+                style::figures(painter, window.center(), &text, &font, color);
+                continue;
+            };
             let layout = |text: String| {
                 painter.layout_no_wrap(text, style::strong(self.value_size()), color)
             };
-            let mut galley = layout(value_text(spec, block.values[param], note));
-            if let Some(note) = note.filter(|_| galley.size().x > window.width() - 6.0) {
+            let mut galley = layout(tempo::name(note));
+            if galley.size().x > window.width() - 6.0 {
                 galley = layout(note.to_string());
             }
             let place = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), window);
@@ -438,10 +464,6 @@ fn knob_of(part: &PartKind) -> Option<usize> {
         PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => Some(*param),
         _ => None,
     }
-}
-
-fn value_text(spec: &ParamSpec, value: f32, note: Option<Note>) -> String {
-    note.map_or_else(|| value::format(spec, value), tempo::name)
 }
 
 #[cfg(test)]
