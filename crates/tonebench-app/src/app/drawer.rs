@@ -6,7 +6,7 @@
 //! far for each section. In a narrow window the list shrinks to its icons while
 //! the second panel is open.
 
-mod catalog;
+pub(super) mod catalog;
 mod icons;
 mod rows;
 
@@ -148,6 +148,8 @@ impl Goal {
 
 /// What there is to choose from, and what it is for.
 struct Stock {
+    /// The sections, whether or not the search finds anything in them.
+    sections: Vec<Kind>,
     /// Everything that matches the search and suits the goal, by section.
     items: Vec<Item>,
     /// Name of the block the goal is about.
@@ -190,8 +192,10 @@ impl Shell {
             && let Some(block) = self.session.block(id)
         {
             // Most swaps are for another one of the same kind.
-            self.open_section = Some(block.effect.kind);
-            reveal = self.model_of(id).map(|model| model.path.clone());
+            let model = self.model_of(id);
+            let kind = (model.as_ref()).map_or(block.effect.kind, |model| model.kind);
+            self.open_section = Some(kind);
+            reveal = model.map(|model| model.path.clone());
         }
         self.drawer = Some(Drawer {
             goal,
@@ -213,7 +217,7 @@ impl Shell {
         if new {
             drawer.fresh.push(model.path.clone());
         }
-        self.open_section = Some(model.effect.kind);
+        self.open_section = Some(model.kind);
     }
 
     /// The amp or cab that a block plays, if it is in the list.
@@ -243,6 +247,10 @@ impl Shell {
             return;
         }
         let stock = self.stock(&drawer);
+        if (self.open_section).is_some_and(|kind| !stock.sections.contains(&kind)) {
+            // The last amp and cab in one has been removed.
+            self.open_section = None;
+        }
         let time = if self.stage.reduced_motion() {
             0.0
         } else {
@@ -302,6 +310,7 @@ impl Shell {
             Goal::Parallel { .. } => effect.id != SPLIT.id,
         };
         Stock {
+            sections: sections(models.unwrap_or_default()),
             items: matching(&drawer.search, models.unwrap_or_default(), wanted),
             about: block.map_or(String::new(), |block| match &block.file {
                 Some(file) => label(&file.path),
@@ -350,8 +359,8 @@ impl Shell {
 
 impl Drawer {
     /// The height at which its list still shows every section.
-    pub fn least_height() -> f32 {
-        EDGE + TITLE + SEARCH + sections().len() as f32 * SECTION.start()
+    pub fn least_height(models: &[Arc<Model>]) -> f32 {
+        EDGE + TITLE + SEARCH + sections(models).len() as f32 * SECTION.start()
     }
 
     fn is_searching(&self) -> bool {
@@ -441,7 +450,7 @@ impl Drawer {
             self.controls(&mut ui, controls.shrink2(vec2(EDGE, 0.0)), stock, asked);
         }
 
-        let kinds = sections();
+        let kinds = &stock.sections;
         let height = (ui.available_height() / kinds.len() as f32)
             .floor()
             .clamp(*SECTION.start(), *SECTION.end());
@@ -450,7 +459,7 @@ impl Drawer {
             .id_salt("sections")
             .auto_shrink(false);
         area.show(&mut ui, |ui| {
-            for kind in kinds {
+            for &kind in kinds {
                 let is_gear = |item: &&Item| item.kind() == kind && !matches!(item, Item::Add(_));
                 let is_open = !searching && open == Some(kind);
                 let row = SectionRow {

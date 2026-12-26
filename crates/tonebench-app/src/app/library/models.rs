@@ -16,7 +16,7 @@ use std::{
 use eframe::egui;
 use tempfile::NamedTempFile;
 use tonebench_captures::{About, about_nam, load_cab, load_nam};
-use tonebench_dsp::Descriptor;
+use tonebench_dsp::{Descriptor, Kind};
 use tonebench_engine::{BlockId, PresetBlock};
 
 use super::{
@@ -56,6 +56,8 @@ pub struct Model {
     real: PathBuf,
     /// The effect that plays it.
     pub effect: &'static Descriptor,
+    /// Where it sits in the gear drawer (`Amps`, `Amp + Cab`, or `Cabs`).
+    pub kind: Kind,
     /// Display name.
     pub name: String,
     /// What it is, on a line or two.
@@ -84,10 +86,22 @@ impl Model {
         let look = gear::recognise(path, &about);
         let included = starter::included(&sha256);
         let name = label(path);
+        let is_amp_cab = effect.id == "nam" && is_full_rig(&about.kind);
+        let kind = if is_amp_cab {
+            Kind::AmpCab
+        } else {
+            effect.kind
+        };
+        let extra = if is_amp_cab {
+            "full rig amp + cab no cab"
+        } else {
+            ""
+        };
         let title = [
             &name,
-            effect.kind.plural(),
+            kind.plural(),
             effect.name,
+            extra,
             &about.name,
             &about.make,
             &about.model,
@@ -100,6 +114,7 @@ impl Model {
             real: fs::canonicalize(path).unwrap_or_else(|_| path.to_owned()),
             path: path.to_owned(),
             effect,
+            kind,
             name,
             look,
             sha256,
@@ -121,6 +136,14 @@ pub fn label(path: &Path) -> String {
     words.join(" ")
 }
 
+/// Whether a `.nam` capture's `gear_type` represents a full amp + cabinet rig.
+fn is_full_rig(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "amp_cab" | "amp+cab" | "full_rig" | "full rig"
+    )
+}
+
 /// Puts what a file says about itself on one line.
 fn describe(effect: &Descriptor, about: &About, look: Option<Look>) -> String {
     if effect.id != "nam" {
@@ -128,16 +151,20 @@ fn describe(effect: &Descriptor, about: &About, look: Option<Look>) -> String {
             .map_or("Cabinet impulse response", Look::about)
             .to_owned();
     }
+    let full_rig = is_full_rig(&about.kind);
     let model = format!("{} {}", about.make, about.model);
-    let gear = match (model.trim(), look) {
-        ("", Some(look)) => look.about(),
-        ("", None) => "Amp capture",
-        (model, _) => model,
+    let gear = match (model.trim(), look, full_rig) {
+        ("", Some(look), true) => format!("{} (no cab needed)", look.about()),
+        ("", Some(look), false) => look.about().to_owned(),
+        ("", None, true) => "Amp + Cab capture (no cab needed)".to_owned(),
+        ("", None, false) => "Amp capture".to_owned(),
+        (model, _, true) => format!("{model} (amp + cab)"),
+        (model, _, false) => model.to_owned(),
     };
     let tone = about.tone.replace('_', " ");
     let author = Some(&about.author).filter(|author| !author.is_empty());
     let author = author.map(|author| format!("captured by {author}"));
-    let parts = [Some(gear.to_owned()), Some(tone), author];
+    let parts = [Some(gear), Some(tone), author];
     let parts: Vec<_> = (parts.into_iter().flatten())
         .filter(|part| !part.is_empty())
         .collect();

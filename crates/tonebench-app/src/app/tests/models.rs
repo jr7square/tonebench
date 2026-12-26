@@ -8,6 +8,7 @@ use tonebench_engine::{Preset, PresetBlock, PresetFile};
 use super::*;
 use crate::app::{
     document::Popup,
+    drawer::catalog::sections,
     library::{
         folder::presets_folder,
         models::{Model, Shelf, captures_folder},
@@ -16,7 +17,8 @@ use crate::app::{
     settings::Store,
 };
 
-const AMPS: [&str; 6] = [
+const AMPS: [&str; 7] = [
+    "American Clean",
     "Boutique Edge",
     "British Crunch",
     "Chime Crunch",
@@ -24,11 +26,17 @@ const AMPS: [&str; 6] = [
     "Solid-State Clean",
     "Tube Bass",
 ];
-const CABS: [&str; 4] = [
+const CABS: [&str; 10] = [
     "1x12 Open Back",
     "2x12 Open Back",
+    "4x12 Brutal Rockdriver",
+    "4x12 Brutal V30",
     "4x12 Closed Back",
+    "4x12 Oversized",
     "8x10 Bass",
+    "American Speaker",
+    "British Speaker",
+    "Vintage Bass",
 ];
 
 /// The interface with everything that comes with the application.
@@ -128,10 +136,14 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     assert_eq!(names(&harness, "nam"), AMPS);
     assert_eq!(names(&harness, "cab"), CABS);
     assert!(models(&harness).iter().all(|model| model.included));
-    // Every one of them has a picture of its own.
+    // Every amp has a picture of its own. Cabs of the same type share one.
     let models = models(&harness);
-    let looks: HashSet<_> = models.iter().filter_map(|model| model.look).collect();
-    assert_eq!(looks.len(), AMPS.len() + CABS.len());
+    let looks = |effect: &str| -> HashSet<_> {
+        let models = models.iter().filter(|model| model.effect.id == effect);
+        models.filter_map(|model| model.look).collect()
+    };
+    assert_eq!(looks("nam").len(), AMPS.len());
+    assert_eq!(looks("cab").len(), 5);
 
     click_section(&mut harness, Kind::Amp);
     for amp in AMPS {
@@ -611,4 +623,51 @@ fn pictures() {
     click(&mut harness, "Close");
     click(&mut harness, "British Crunch");
     draw(&gpu, &mut harness, "10-narrow-switching");
+}
+
+#[test]
+fn amp_and_cab_captures_are_grouped_separately() {
+    let root = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut harness = start(root.path(), &[]);
+    let path = elsewhere.path().join("5150 Full Rig.nam");
+    let text = fs::read_to_string(capture()).unwrap();
+    let text = text.replacen("\"metadata\"", "\"_metadata\"", 1);
+    let text = text.replacen(
+        '{',
+        r#"{"metadata": {"name": "5150 Full Rig", "gear_type": "amp_cab"},"#,
+        1,
+    );
+    fs::write(&path, text).unwrap();
+    let sections = |harness: &Harness| sections(harness.shell.library.models.as_ref().unwrap());
+    assert!(!sections(&harness).contains(&Kind::AmpCab));
+    add(&mut harness, "Add amp model", &[path]);
+    let list = models(&harness);
+    let added = list.iter().find(|m| m.name == "5150 Full Rig").unwrap();
+    assert!(added.about.contains("no cab needed"), "{}", added.about);
+    // The drawer goes to its section, which has only this one.
+    assert!(sections(&harness).contains(&Kind::AmpCab));
+    assert_eq!(harness.shell.open_section, Some(Kind::AmpCab));
+    assert!(is_shown(&harness, "5150 Full Rig"));
+    assert!(!is_shown(&harness, "British Crunch"));
+    // The other amps are where they were, without it.
+    click_section(&mut harness, Kind::Amp);
+    assert!(is_shown(&harness, "British Crunch"));
+    assert!(!is_shown(&harness, "5150 Full Rig"));
+    // Replacing it starts at others like it.
+    click_section(&mut harness, Kind::AmpCab);
+    click(&mut harness, "5150 Full Rig");
+    assert_eq!(chain(&harness), ["nam"]);
+    is_ready(&mut harness, 0);
+    click(&mut harness, "Close");
+    click(&mut harness, "5150 Full Rig");
+    assert_eq!(harness.shell.open_section, Some(Kind::AmpCab));
+    // Without any there is no section, and the drawer does not stay in it.
+    click(&mut harness, "Remove 5150 Full Rig");
+    if is_shown(&harness, "Remove anyway") {
+        click(&mut harness, "Remove anyway");
+    }
+    harness.settle().unwrap();
+    assert!(!sections(&harness).contains(&Kind::AmpCab));
+    assert_eq!(harness.shell.open_section, None);
 }

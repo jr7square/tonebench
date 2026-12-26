@@ -192,6 +192,7 @@ const FAMILIES: &[(Cab, &[&str])] = &[
             "bogner",
             "framus",
             "zilla",
+            "oversized",
         ],
     ),
     (
@@ -209,7 +210,7 @@ const SPEAKERS: &[(Cab, &[&str])] = &[
 
 /// Those known by a model's name, when nothing says how many speakers there are.
 const MODELS: &[(Cab, &[&str])] = &[
-    (Cab::Tower, &["svt", "ampeg", "fridge"]),
+    (Cab::Tower, &["svt", "ampeg", "fridge", "vintage bass"]),
     (Cab::Large, &["b15", "b 15", "portaflex"]),
     (Cab::Tweed, &["bassman", "super reverb"]),
     (Cab::Small, &["princeton", "champ"]),

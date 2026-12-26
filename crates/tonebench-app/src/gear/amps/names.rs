@@ -210,6 +210,7 @@ const AMPS: &[(Look, &[&str])] = &[
             "twin reverb",
             "twin",
             "deluxe reverb",
+            "american clean",
             "princeton",
             "vibrolux",
             "vibroverb",

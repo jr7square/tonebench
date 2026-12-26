@@ -26,7 +26,7 @@ See [the design and roadmap](docs/DESIGN.md).
 - Captures look like the kind of amp they were made of, with gain, bass, mid, treble
   and volume knobs
 - Splits: parallel pedals, two amps in stereo, up to three splits deep
-- Six ready-made rigs with amp captures and cabinets to start from
+- Six ready-made rigs to start from, with seven amp captures and ten cabinets
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
 - Tap tempo, with delay times and modulation rates that can follow it

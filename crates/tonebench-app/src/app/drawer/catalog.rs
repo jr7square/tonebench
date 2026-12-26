@@ -25,7 +25,7 @@ impl Item {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Effect(effect) | Self::Add(effect) => effect.kind,
-            Self::Model(model) => model.effect.kind,
+            Self::Model(model) => model.kind,
         }
     }
 
@@ -39,9 +39,13 @@ impl Item {
     }
 }
 
-/// Every kind of gear there is, in order.
-pub fn sections() -> Vec<Kind> {
-    let mut kinds: Vec<_> = effects::all().map(|effect| effect.kind).collect();
+/// Every kind of gear there is, in order. No effect is an amp and cab in one, so
+/// that section is there once a capture of one is.
+pub fn sections(models: &[Arc<Model>]) -> Vec<Kind> {
+    let effects = effects::all().map(|effect| effect.kind);
+    let mut kinds: Vec<_> = effects
+        .chain(models.iter().map(|model| model.kind))
+        .collect();
     kinds.sort_unstable();
     kinds.dedup();
     kinds

@@ -428,6 +428,10 @@ fn an_impulse_response_makes_the_cabinet_look_like_the_real_one() {
         ("2x12 Open Back.wav", Cab::Silver),
         ("4x12 Closed Back.wav", Cab::British),
         ("8x10 Bass.wav", Cab::Tower),
+        ("4x12 Oversized.wav", Cab::Mesh),
+        ("4x12 Brutal V30.wav", Cab::Mesh),
+        ("4x12 Brutal Rockdriver.wav", Cab::British),
+        ("Vintage Bass.wav", Cab::Tower),
     ] {
         // Without a look, as when a preset is opened.
         let gear = Gear {
@@ -460,6 +464,7 @@ fn a_capture_makes_the_amp_look_like_the_real_one() {
     };
     for (file, look) in [
         ("British Crunch.nam", Look::Plexi),
+        ("American Clean.nam", Look::Blackface),
         ("Solid-State Clean.nam", Look::Jazz),
     ] {
         harness.shell.swap(&ctx, nam, &play(&files.join(file)));

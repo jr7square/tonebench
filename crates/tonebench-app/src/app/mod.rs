@@ -305,8 +305,9 @@ impl Shell {
     fn make_room(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         let free = ui.available_rect_before_wrap();
         let height = Dashboard::height(area.height());
+        let models = self.library.models.as_deref().unwrap_or_default();
         self.has_dashboard_room =
-            self.drawer.is_none() || free.height() - height >= Drawer::least_height();
+            self.drawer.is_none() || free.height() - height >= Drawer::least_height(models);
         let place = free.with_min_y(free.bottom() - height);
         self.dashboard.set_place(place);
         let clear = if self.tuner.is_none() {
