@@ -1,4 +1,5 @@
-//! Behaviour against a running audio server. Skipped if there is none.
+//! Behaviour against a running audio server. Skipped if there is none, unless
+//! `TONEBENCH_REQUIRE_AUDIO` is set.
 //!
 //! These tests only connect their own clients to each other.
 
@@ -35,6 +36,8 @@ fn try_open() -> Option<(String, Connection)> {
     match Connection::open(&config) {
         Ok(connection) => Some((config.client_name, connection)),
         Err(Error::ServerUnavailable(reason)) => {
+            let required = std::env::var_os("TONEBENCH_REQUIRE_AUDIO").is_some();
+            assert!(!required, "no audio server: {reason}");
             eprintln!("skipped: {reason}");
             None
         }
@@ -152,7 +155,14 @@ fn adds_the_latency_of_both_sides() {
     let playback = ["playback_1", "playback_2"]
         .map(|port| device.register_port(port, jack::AudioIn::default()));
     let (capture, playback) = (capture.unwrap(), playback.map(Result::unwrap));
-    let device = device.activate_async((), ()).unwrap();
+    let (started, first_buffer) = sync_channel(1);
+    let process = jack::contrib::ClosureProcessHandler::new(move |_: &_, _: &_| {
+        let _ = started.try_send(());
+        jack::Control::Continue
+    });
+    let device = device.activate_async((), process).unwrap();
+    // Before that, older versions of PipeWire take samples for whole buffers.
+    first_buffer.recv_timeout(Duration::from_secs(5)).unwrap();
     let range = |port: &jack::Port<_>, mode| port.set_latency_range(mode, (100, 100));
     range(&capture.clone_unowned(), jack::LatencyType::Capture).unwrap();
     for port in &playback {
@@ -176,6 +186,30 @@ fn adds_the_latency_of_both_sides() {
     let latency = stream.stats().latency.as_secs_f64() * rate;
     assert!((latency - 200.0).abs() < 1.0, "{latency}");
     drop(device);
+}
+
+#[test]
+fn left_and_right_reach_the_chosen_ports() {
+    if try_open().is_none() {
+        return;
+    }
+    let name = config(None).client_name;
+    let (device, _) = jack::Client::new(&name, jack::ClientOptions::NO_START_SERVER).unwrap();
+    let ports = ["playback_1", "playback_2"].map(|port| {
+        device
+            .register_port(port, jack::AudioIn::default())
+            .unwrap()
+    });
+    let _device = device.activate_async((), ()).unwrap();
+    let choice = Config {
+        output: Some(["playback_1", "playback_2"].map(|port| format!("{name}:{port}"))),
+        ..config(None)
+    };
+    let _connection = Connection::open(&choice).unwrap();
+    for (port, ours) in ports.iter().zip(["out_left", "out_right"]) {
+        let source = format!("{}:{ours}", choice.client_name);
+        assert_eq!(port.is_connected_to(&source), Ok(true), "{ours}");
+    }
 }
 
 /// Reports the thread it is freed on.

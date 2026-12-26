@@ -331,6 +331,26 @@ fn an_amp_has_gain_tone_and_volume() {
     assert!((change + 6.0).abs() < 0.01, "volume: {change}");
 }
 
+/// Turning up the gain is the same as playing louder into the amp.
+#[test]
+fn gain_drives_the_capture() {
+    let loud = noise(9600, 1);
+    let quiet: Vec<f32> = loud.iter().map(|x| x / 4.0).collect();
+    let play = |gain: f32, input: &[f32]| {
+        let mut fx = load_nam(&model("wavenet"), 48_000.0).unwrap();
+        fx.set_param(index("nam", "input"), gain);
+        fx.reset();
+        run(&mut *fx, &(input.to_vec(), input.to_vec()), 64).0
+    };
+    let expected = play(0.0, &loud);
+    let difference = |out: &[f32]| {
+        let pairs = out.iter().zip(&expected);
+        pairs.fold(0.0_f32, |worst, (a, b)| worst.max((a - b).abs()))
+    };
+    assert!(difference(&play(12.0412, &quiet)) < 1e-4);
+    assert!(difference(&play(0.0, &quiet)) > 0.01);
+}
+
 #[test]
 fn changing_size_mutes_instead_of_clicking() {
     let mut fx = load_nam(&model("slimmable_container"), 48_000.0).unwrap();
@@ -426,6 +446,85 @@ fn cabinet_controls_do_what_they_say() {
     // Dry signal bypasses the cuts as well as the cabinet.
     let dry = [("mix", 0.0), ("low_cut", 500.0), ("high_cut", 1500.0)];
     assert!(level(&dry, 100.0).abs() < 0.01);
+}
+
+#[test]
+fn each_side_of_a_stereo_signal_gets_its_own_cabinet() {
+    let wav = TempWav::float("own-side.wav", 48_000, &[&response(3000, 1)]);
+    let play = |left: u32, right: u32| {
+        let input = (noise(9600, left), noise(9600, right));
+        run(&mut *wav.load(48_000.0), &input, 64)
+    };
+    let (left, right) = play(1, 2);
+    assert!(left == play(1, 1).0 && right == play(2, 2).0);
+    assert!(left != right);
+}
+
+/// Whatever its shape, a cabinet is as loud as none over a guitar's range.
+#[test]
+fn cabinets_are_equally_loud() {
+    let mut dull = vec![0.0; 400];
+    for (n, x) in dull.iter_mut().enumerate() {
+        *x = 0.02 * (-(n as f32) / 20.0).exp();
+    }
+    let bright = vec![0.5, -0.5];
+    let burst = response(2000, 1);
+    for (name, ir) in [("dull", dull), ("bright", bright), ("burst", burst)] {
+        let wav = TempWav::float(&format!("loud-{name}.wav"), 48_000, &[&ir]);
+        let points = 24;
+        let power = |point: i32| {
+            let hz = 80.0 * 62.5_f32.powf((point as f32 + 0.5) / points as f32);
+            10.0_f32.powf(gain_at(&mut *wav.load(48_000.0), hz, 48_000.0) / 10.0)
+        };
+        let average = (0..points).map(power).sum::<f32>() / points as f32;
+        let level = 10.0 * average.log10();
+        assert!(level.abs() < 1.0, "{name}: {level} dB");
+    }
+}
+
+/// A response that only turns the signal over cancels it at half way.
+#[test]
+fn mix_blends_in_proportion() {
+    let mut ir = vec![0.0; 64];
+    ir[0] = -1.0;
+    let wav = TempWav::float("mix.wav", 48_000, &[&ir]);
+    let level = |mix: f32| {
+        let mut fx = wav.load(48_000.0);
+        fx.set_param(index("cab", "mix"), mix);
+        fx.reset();
+        gain_at(&mut *fx, 1000.0, 48_000.0)
+    };
+    assert!((level(25.0) + 6.02).abs() < 0.2, "{}", level(25.0));
+    assert!(level(50.0) < -25.0, "{}", level(50.0));
+    assert!(level(100.0).abs() < 0.1);
+}
+
+/// Turning a knob while playing ends where setting it beforehand does.
+#[test]
+fn knobs_work_while_playing() {
+    let wav = TempWav::float("live-knobs.wav", 48_000, &[&response(500, 1)]);
+    let load = |kind: &str| match kind {
+        "cab" => wav.load(48_000.0),
+        _ => load_nam(&model("wavenet"), 48_000.0).unwrap(),
+    };
+    let quiet: Vec<f32> = noise(19_200, 1).iter().map(|x| x * 0.1).collect();
+    for descriptor in EFFECTS.iter() {
+        for (i, param) in descriptor.params.iter().enumerate() {
+            let value = param.from_travel(0.2);
+            let (mut before, mut during) = (load(descriptor.id), load(descriptor.id));
+            before.set_param(i, value);
+            before.reset();
+            during.set_param(i, value);
+            let input = (quiet.clone(), quiet.clone());
+            let (a, b) = (
+                run(&mut *before, &input, 64).0,
+                run(&mut *during, &input, 64).0,
+            );
+            let late = a.iter().zip(&b).skip(14_400);
+            let error = late.fold(0.0_f32, |worst, (a, b)| worst.max((a - b).abs()));
+            assert!(error < 1e-4, "{} {}: {error}", descriptor.id, param.id);
+        }
+    }
 }
 
 #[test]

@@ -1,3 +1,8 @@
+//! Saved chains.
+//!
+//! Presets are TOML files. Older versions can be read, and are brought to the
+//! present format; captures are stored relative to the preset.
+
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -57,6 +62,12 @@ pub struct Preset {
     pub blocks: Vec<PresetBlock>,
 }
 
+/// The part of a preset that every version has.
+#[derive(Deserialize)]
+struct Format {
+    version: u32,
+}
+
 /// One block of a [`Preset`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -113,10 +124,12 @@ impl Preset {
 
     /// Reads a preset.
     pub fn from_toml(text: &str) -> Result<Self, PresetError> {
-        let mut preset: Self = toml::from_str(text)?;
-        if !(OLDEST_VERSION..=VERSION).contains(&preset.version) {
-            return Err(PresetError::Version(preset.version));
+        // Looked at first, because other versions have other fields.
+        let Format { version } = toml::from_str(text)?;
+        if !(OLDEST_VERSION..=VERSION).contains(&version) {
+            return Err(PresetError::Version(version));
         }
+        let mut preset: Self = toml::from_str(text)?;
         preset.check()?;
         if preset.version < 3 {
             keep_stereo(&mut preset.blocks);

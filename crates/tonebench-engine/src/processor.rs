@@ -1,3 +1,8 @@
+//! The audio thread's half of the engine.
+//!
+//! It receives edits, crossfades them or hides them behind a short dip, and
+//! runs the chain between the meters, the gains and the safety stage.
+
 use std::sync::Arc;
 
 use rtrb::{Consumer, Producer};
@@ -19,6 +24,9 @@ const MAX_TAILS: usize = 4;
 const PATHS: usize = 2 * MAX_DEPTH;
 /// Where the safety stage starts working: -1 dBFS.
 const KNEE: f32 = 0.891_250_9;
+/// Input beyond this, 60 dB over full scale, is not sound. Left in, it would
+/// ring for long and overflow once squared.
+const ABSURD: f32 = 1000.0;
 
 /// Audio-thread half of the engine. Never allocates, locks or frees.
 pub struct Processor {
@@ -134,9 +142,8 @@ impl Processor {
                     body,
                     bypassed,
                     stereo,
-                    peak,
                 } => {
-                    let slot = Slot::new(id, body, [bypassed, stereo], peak, self.times);
+                    let slot = Slot::new(id, body, [bypassed, stereo], self.times);
                     if self.slots.len() == self.slots.capacity() {
                         slot.retire(&mut self.garbage);
                     } else {
@@ -285,7 +292,7 @@ impl Processor {
 
     fn process_chunk(&mut self, left: &mut [f32], right: &mut [f32]) {
         for x in left.iter_mut().chain(right.iter_mut()) {
-            if !x.is_finite() {
+            if !x.is_finite() || x.abs() > ABSURD {
                 *x = 0.0;
             }
         }

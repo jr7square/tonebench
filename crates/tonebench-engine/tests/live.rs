@@ -54,26 +54,6 @@ fn meters_show_rms_and_clipping_at_both_ends() {
 }
 
 #[test]
-fn each_block_reports_its_own_output() {
-    let mut rig = Rig::new();
-    let quiet = rig.add("gain", &[("gain", -6.0206)]);
-    let loud = rig.add("gain", &[("gain", 12.0412)]);
-    rig.processor.settle();
-    rig.run(4800);
-    let mut read = |id| rig.controller.take_block_peak(id).unwrap();
-    assert!((read(quiet) - 0.125).abs() < 1e-3);
-    assert!((read(loud) - 0.5).abs() < 1e-3);
-    assert_eq!(read(loud), 0.0);
-    // A bypassed block shows what passes through it.
-    rig.controller.set_bypassed(loud, true).unwrap();
-    rig.run(4800);
-    rig.controller.take_block_peak(loud);
-    rig.run(4800);
-    let peak = rig.controller.take_block_peak(loud).unwrap();
-    assert!((peak - 0.125).abs() < 1e-3);
-}
-
-#[test]
 fn gain_changes_are_click_free_and_clamped() {
     let mut rig = Rig::new();
     rig.run(4800);

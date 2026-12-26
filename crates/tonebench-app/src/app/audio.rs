@@ -292,7 +292,7 @@ mod tests {
         // The engine's gain takes up to 20 ms.
         assert!(start[960] < 0.01 && start.is_sorted());
         assert!((start[9599] - 0.5).abs() < 1e-3);
-        assert_eq!(run(1e9)[9599], 1.0);
+        assert_eq!(run(100.0)[9599], 1.0);
     }
 
     #[test]

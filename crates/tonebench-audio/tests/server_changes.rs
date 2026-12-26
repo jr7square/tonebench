@@ -2,7 +2,8 @@
 //!
 //! The user's own server must not be disturbed, so this starts a second
 //! `PipeWire` with no devices and its own socket, and repeats this test in a
-//! child process that can only see that one. Skipped without `PipeWire`.
+//! child process that can only see that one. Skipped without `PipeWire`, unless
+//! `TONEBENCH_REQUIRE_AUDIO` is set.
 
 #![cfg(target_os = "linux")]
 #![allow(clippy::unwrap_used)]
@@ -87,6 +88,8 @@ fn survives_format_changes_and_shutdown() {
         .stderr(Stdio::null())
         .spawn();
     let Ok(server) = server.map(Server) else {
+        let required = std::env::var_os("TONEBENCH_REQUIRE_AUDIO").is_some();
+        assert!(!required, "PipeWire is not installed");
         eprintln!("skipped: PipeWire is not installed");
         return;
     };

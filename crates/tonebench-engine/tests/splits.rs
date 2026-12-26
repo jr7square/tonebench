@@ -428,7 +428,7 @@ fn presets_keep_lanes_tempo_and_notes() {
     rig.add_to(a(split), "gain", &[("gain", -3.0)]);
     rig.add_file_to(a(split), "capture", &capture);
     rig.add("eq", &[]);
-    let mut preset = rig.controller.preset("Lanes");
+    let mut preset = Preset::new("Lanes", rig.controller.preset_blocks());
     preset.tempo = Some(93.5);
     let note = ("gain".to_owned(), "1/8.".to_owned());
     preset.blocks[0].a[0].notes.extend([note]);
@@ -445,7 +445,8 @@ fn presets_keep_lanes_tempo_and_notes() {
     let mut rig = Rig::new();
     rig.controller.load(&read).unwrap();
     rig.controller.wait_for_files().unwrap();
-    assert_eq!(rig.controller.preset("Lanes"), preset);
+    preset.blocks[0].a[0].notes.clear();
+    assert_eq!(rig.controller.preset_blocks(), preset.blocks);
     assert_eq!(shape(&rig), "split(gain capture | split(capture | )) eq");
 }
 

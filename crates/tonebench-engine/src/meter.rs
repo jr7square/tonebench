@@ -76,9 +76,8 @@ impl Follower {
         }
     }
 
-    /// Reports a buffer and returns its peak over both channels.
-    pub fn measure(&mut self, meter: &Meter, left: &[f32], right: &[f32]) -> f32 {
-        let mut highest = 0.0_f32;
+    /// Reports a buffer.
+    pub fn measure(&mut self, meter: &Meter, left: &[f32], right: &[f32]) {
         for (i, channel) in [left, right].into_iter().enumerate() {
             let mean = &mut self.mean_square[i];
             for x in channel {
@@ -89,11 +88,8 @@ impl Follower {
                 *mean = 0.0;
             }
             meter.rms[i].store(mean.sqrt().to_bits(), Relaxed);
-            let peak = peak(channel);
-            raise_peak(&meter.peak[i], peak);
-            highest = highest.max(peak);
+            raise_peak(&meter.peak[i], peak(channel));
         }
-        highest
     }
 }
 
@@ -101,10 +97,10 @@ pub(crate) fn peak(channel: &[f32]) -> f32 {
     channel.iter().fold(0.0, |peak, x| peak.max(x.abs()))
 }
 
-pub(crate) fn raise_peak(shared: &AtomicU32, peak: f32) {
+fn raise_peak(shared: &AtomicU32, peak: f32) {
     shared.fetch_max(peak.to_bits(), Relaxed);
 }
 
-pub(crate) fn take_peak(shared: &AtomicU32) -> f32 {
+fn take_peak(shared: &AtomicU32) -> f32 {
     f32::from_bits(shared.swap(0, Relaxed))
 }

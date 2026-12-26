@@ -1,14 +1,12 @@
 //! One block on the audio thread, with its crossfades and tail.
 
-use std::sync::{Arc, atomic::AtomicU32};
-
 use rtrb::Producer;
 use tonebench_dsp::Ramp;
 
 use crate::{
     BlockId, Garbage, Lane, Side, Unit,
     chain::{latency, process_lane, rings},
-    meter::{peak, raise_peak},
+    meter::peak,
     split::{Split, Stereo},
     tree::Node,
 };
@@ -230,7 +228,6 @@ pub(crate) struct Slot {
     /// Whether the block can be heard.
     pub running: bool,
     pub leaving: bool,
-    peak: Arc<AtomicU32>,
 }
 
 impl Node for Slot {
@@ -243,13 +240,7 @@ impl Node for Slot {
 }
 
 impl Slot {
-    pub fn new(
-        id: BlockId,
-        body: Body,
-        [bypassed, stereo]: [bool; 2],
-        peak: Arc<AtomicU32>,
-        times: Times,
-    ) -> Self {
+    pub fn new(id: BlockId, body: Body, [bypassed, stereo]: [bool; 2], times: Times) -> Self {
         let mut slot = Self {
             id,
             lane: Lane::Main,
@@ -260,7 +251,6 @@ impl Slot {
             trails: false,
             running: false,
             leaving: false,
-            peak,
         };
         slot.wet.set(1.0);
         slot.set_bypassed(bypassed);
@@ -325,10 +315,6 @@ impl Slot {
             }
             Body::Split(split) => split.align.clear(),
         }
-    }
-
-    pub fn raise_peak(&self, peak: f32) {
-        raise_peak(&self.peak, peak);
     }
 
     pub fn split(&self) -> Option<&Split> {
@@ -412,7 +398,7 @@ impl Slot {
             }
             Body::Split(split) => retire(garbage, Garbage::Split(split)),
         }
-        retire(garbage, Garbage::Block(self.id, self.peak));
+        retire(garbage, Garbage::Block(self.id));
     }
 
     /// Finishes every fade instantly.

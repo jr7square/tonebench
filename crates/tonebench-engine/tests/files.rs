@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::time::{Duration, Instant};
+
 use common::{Folder, Rig};
 use tonebench_engine::{Error, FileStatus, Preset, PresetError};
 
@@ -83,6 +85,46 @@ fn unusable_files_are_reported_and_pass_sound() {
     assert_eq!(refused, Err(Error::NoFile("gain")));
 }
 
+/// Reading one of these never ends, and there are as many as worker threads.
+#[cfg(unix)]
+#[test]
+fn pipes_and_devices_are_refused_and_do_not_stop_loading() {
+    let folder = Folder::new("pipe");
+    let pipe = folder.0.join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let device = std::path::PathBuf::from("/dev/zero");
+    let good = folder.file("good", "gain 0.5");
+    let mut rig = Rig::new();
+    for path in [&pipe, &device, &pipe, &device, &good] {
+        let id = rig.add("capture", &[]);
+        rig.controller.set_file(id, path).unwrap();
+    }
+    let start = Instant::now();
+    while rig.controller.is_loading() {
+        assert!(start.elapsed() < Duration::from_secs(10), "still loading");
+        std::thread::sleep(Duration::from_millis(5));
+        rig.controller.collect();
+    }
+    let refused = FileStatus::Failed("not a regular file".to_owned());
+    for index in 0..4 {
+        assert_eq!(status(&rig, index), refused);
+    }
+    assert_eq!(status(&rig, 4), FileStatus::Ready);
+}
+
+#[test]
+fn oversized_files_are_refused() {
+    let folder = Folder::new("oversized");
+    let path = folder.0.join("large");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len((64 << 20) + 1).unwrap();
+    let mut rig = Rig::new();
+    rig.add_file("capture", &path);
+    let refused = FileStatus::Failed("the file is larger than 64 MB".to_owned());
+    assert_eq!(status(&rig, 0), refused);
+}
+
 #[test]
 fn presets_keep_references_to_missing_and_changed_files() {
     let folder = Folder::new("references");
@@ -95,7 +137,7 @@ fn presets_keep_references_to_missing_and_changed_files() {
     rig.add("gain", &[("gain", 6.0206)]);
     let path = folder.0.join("presets/rig.toml");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let saved = rig.controller.preset("Rig");
+    let saved = Preset::new("Rig", rig.controller.preset_blocks());
     saved.write(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("path = \"../captures/same\""), "{text}");
@@ -116,7 +158,9 @@ fn presets_keep_references_to_missing_and_changed_files() {
     rig.run(9600);
     assert!((rig.peak(4800) - 0.0625).abs() < 1e-3);
 
-    rig.controller.preset("Rig").write(&path).unwrap();
+    Preset::new("Rig", rig.controller.preset_blocks())
+        .write(&path)
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
 
     // The whole folder can move, and choosing a file again accepts it.
@@ -141,7 +185,7 @@ fn the_old_chain_plays_until_a_preset_has_loaded() {
     let folder = Folder::new("until-loaded");
     let mut rig = Rig::new();
     rig.add_file("capture", &folder.file("slow", "slow 0.5"));
-    let preset = rig.controller.preset("Slow");
+    let preset = Preset::new("Slow", rig.controller.preset_blocks());
 
     let mut rig = Rig::new();
     let old = rig.add("gain", &[("gain", -12.0412)]);
@@ -181,4 +225,16 @@ fn preset_files_are_checked() {
     let mut rig = Rig::new();
     let refused = rig.controller.load(&Preset::from_toml(text).unwrap());
     assert_eq!(refused, Err(Error::NoFile("gain")));
+}
+
+/// Also if it has fields that this version does not know.
+#[test]
+fn a_newer_preset_is_called_newer() {
+    let text = "version = 4\nname = \"x\"\n[[blocks]]\neffect = \"gain\"\nnew = 1";
+    assert_eq!(Preset::from_toml(text), Err(PresetError::Version(4)));
+    let old = text.replace("version = 4", "version = 3");
+    assert!(matches!(
+        Preset::from_toml(&old),
+        Err(PresetError::Parse(_))
+    ));
 }
