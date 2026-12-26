@@ -294,4 +294,20 @@ mod tests {
         assert!((start[9599] - 0.5).abs() < 1e-3);
         assert_eq!(run(1e9)[9599], 1.0);
     }
+
+    #[test]
+    fn both_channels_fade_in_and_are_limited() {
+        let (_controller, mut processor) = tonebench_engine::engine(48_000.0, 64);
+        processor.set_safety(false);
+        let mut play = callback(processor, 48_000.0);
+        let mut run = |input: f32| {
+            let (mut left, mut right) = (vec![input; 9600], vec![input; 9600]);
+            play(&mut left, &mut right);
+            assert_eq!(left, right);
+            right
+        };
+        let start = run(0.5);
+        assert!(start[960] < 0.01 && start.is_sorted());
+        assert_eq!(run(1e9)[9599], 1.0);
+    }
 }

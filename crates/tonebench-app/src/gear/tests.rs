@@ -201,6 +201,16 @@ fn has_every_control_exactly_once() {
     });
 }
 
+/// A misspelled parameter would otherwise only show as a plain pedal.
+#[test]
+fn every_effect_has_a_design_of_its_own() {
+    let plain: Vec<_> = effects()
+        .filter(|effect| super::pedals::face(effect).is_none())
+        .map(|effect| effect.id)
+        .collect();
+    assert_eq!(plain, Vec::<&str>::new());
+}
+
 #[test]
 fn jacks_line_up_across_the_board() {
     let height = |face: &Face| {

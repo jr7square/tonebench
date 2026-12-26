@@ -797,3 +797,96 @@ fn the_engine_never_has_to_nest_deeper_on_the_way() {
     session.sync_engine().unwrap();
     assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
 }
+
+#[test]
+fn swapping_keeps_what_both_effects_have() {
+    let (mut session, _processor) = session();
+    let id = add(&mut session, "delay");
+    let find = |effect: &str, param: &str| {
+        let params = effects::find(effect).unwrap().params;
+        params.iter().position(|spec| spec.id == param).unwrap()
+    };
+    session.set_value(id, find("delay", "feedback"), 61.0);
+    session.set_note(id, find("delay", "time"), Some(Note::DOTTED_EIGHTH));
+    session.set_bypassed(id, true);
+    session.set_stereo(id, true);
+    session.commit();
+    session.replace(id, effects::find("digital").unwrap());
+    session.sync_engine().unwrap();
+    let block = session.block(id).unwrap();
+    assert_eq!(block.effect.id, "digital");
+    assert_eq!(block.values[find("digital", "feedback")], 61.0);
+    assert_eq!(
+        block.notes[find("digital", "time")],
+        Some(Note::DOTTED_EIGHTH)
+    );
+    assert!(block.bypassed && block.stereo);
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
+}
+
+#[test]
+fn gear_made_stereo_is_stereo_in_the_engine_and_in_the_preset() {
+    let (mut session, _processor) = session();
+    let id = add(&mut session, "gain");
+    session.commit();
+    session.sync_engine().unwrap();
+    session.set_stereo(id, true);
+    session.commit();
+    session.sync_engine().unwrap();
+    assert!(session.preset("").blocks[0].stereo);
+    assert_eq!(engine_blocks(&session), engine_view(&session.preset("")));
+    assert!(session.is_synced());
+    session.undo();
+    assert!(!session.preset("").blocks[0].stereo);
+}
+
+#[test]
+fn undo_is_offered_when_there_is_something_to_undo() {
+    let (mut session, _processor) = session();
+    let offers = |session: &Session| (session.can_undo(), session.can_redo());
+    assert_eq!(offers(&session), (false, false));
+    let id = add(&mut session, "gain");
+    assert_eq!(offers(&session), (true, false));
+    session.commit();
+    session.set_value(id, 0, 5.0);
+    session.commit();
+    session.undo();
+    assert_eq!(offers(&session), (true, true));
+    // Another edit takes the place of what was undone.
+    session.set_value(id, 0, 7.0);
+    assert_eq!(offers(&session), (true, false));
+    session.undo();
+    session.undo();
+    assert!(!session.can_undo() && session.chain().is_empty());
+}
+
+#[test]
+fn the_oldest_steps_are_forgotten_first() {
+    let (mut session, _processor) = session();
+    let id = add(&mut session, "gain");
+    session.commit();
+    for step in 0..HISTORY + 10 {
+        session.set_value(id, 0, step as f32 / 100.0);
+        session.commit();
+    }
+    assert_eq!(session.undo.len(), HISTORY);
+    session.undo();
+    assert_eq!(session.chain()[0].values[0], (HISTORY + 8) as f32 / 100.0);
+}
+
+#[test]
+fn levels_reach_the_engine_and_a_control_goes_back_to_its_default() {
+    let (mut session, _processor) = session();
+    let id = add(&mut session, "gain");
+    session.set_gains(-6.0, 3.0);
+    session.set_value(id, 0, 5.0);
+    session.sync_engine().unwrap();
+    let gains = [
+        session.controller.input_gain(),
+        session.controller.output_gain(),
+    ];
+    assert_eq!(gains, [-6.0, 3.0]);
+    session.reset(id, 0);
+    let block = session.block(id).unwrap();
+    assert_eq!(block.values[0], block.effect.params[0].default);
+}
