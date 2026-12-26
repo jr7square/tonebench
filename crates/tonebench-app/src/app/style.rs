@@ -13,6 +13,8 @@ use eframe::egui::{
 
 /// Bars and drawers. Lets a little of the board through.
 pub const CHROME: Color32 = Color32::from_rgba_premultiplied(17, 17, 19, 244);
+/// The panel that a drawer opens beside itself, a little nearer than [`CHROME`].
+pub const DRAWER: Color32 = Color32::from_rgba_premultiplied(24, 24, 26, 246);
 /// Pop-ups in front of the board.
 pub const RAISED: Color32 = Color32::from_rgba_premultiplied(27, 27, 30, 248);
 /// Hairlines.

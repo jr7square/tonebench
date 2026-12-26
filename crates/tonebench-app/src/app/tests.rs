@@ -1,5 +1,6 @@
 //! The whole interface, driven like a player would.
 
+mod drawer;
 #[cfg(target_os = "linux")]
 mod live;
 mod models;
@@ -11,7 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Event, Key, Modifiers, Pos2, ViewportCommand, pos2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, Pos2, ViewportCommand,
+    accesskit::{Node, Role, Toggled},
+    pos2, vec2,
+};
 use tonebench_dsp::Kind;
 use tonebench_engine::{BlockId, FileStatus};
 
@@ -89,7 +94,27 @@ pub(super) fn click(harness: &mut Harness, label: &str) {
     release(harness, at);
 }
 
-/// Middle of an effect's row in the drawer, whose group is unfolded first.
+/// A section in the list of the drawer. What is shown beside the list says the
+/// same words in other roles.
+pub(super) fn section(harness: &Harness, kind: Kind) -> &Node {
+    let mut nodes = harness.nodes.iter().map(|(_, node)| node);
+    let row = nodes.find(|node| {
+        node.role() == Role::DisclosureTriangle && node.label() == Some(kind.plural())
+    });
+    row.unwrap_or_else(|| panic!("no section {kind:?}"))
+}
+
+pub(super) fn click_section(harness: &mut Harness, kind: Kind) {
+    let bounds = section(harness, kind).bounds().unwrap();
+    let at = pos2(
+        ((bounds.x0 + bounds.x1) / 2.0) as f32,
+        ((bounds.y0 + bounds.y1) / 2.0) as f32,
+    );
+    press(harness, at);
+    release(harness, at);
+}
+
+/// Middle of an effect's row in the drawer, whose section is opened first.
 pub(super) fn gear(harness: &mut Harness, name: &str) -> Pos2 {
     let mut effects = super::effects::all();
     let effect = effects.find(|effect| effect.name == name);
@@ -98,9 +123,8 @@ pub(super) fn gear(harness: &mut Harness, name: &str) -> Pos2 {
     let kind = (effect.or(model.map(|model| model.effect)))
         .expect(name)
         .kind;
-    if !harness.shell.open_groups.contains(&kind) {
-        click(harness, kind.plural());
-        harness.settle().unwrap();
+    if harness.shell.open_section != Some(kind) {
+        click_section(harness, kind);
     }
     find(harness, name)
 }
@@ -167,8 +191,6 @@ fn gear_is_added_by_clicking_and_inserted_by_dragging() {
     click_gear(&mut harness, "Chorus");
     assert_eq!(chain(&harness), ["gain", "eq", "chorus"]);
 
-    // Folded again, to leave room for the reverbs.
-    click(&mut harness, Kind::Chorus.plural());
     let row = gear(&mut harness, "Reverb");
     let first = harness.shell.stage.block_rect(id(&harness, 0)).unwrap();
     let left_of_first = pos2(first.left() + 4.0, first.center().y);
@@ -335,7 +357,7 @@ fn capture() -> PathBuf {
 #[test]
 fn a_capture_is_chosen_saved_and_opened_again() {
     let mut harness = harness(&["gain"]);
-    click(&mut harness, Kind::Amp.plural());
+    click_section(&mut harness, Kind::Amp);
     click(&mut harness, "Add amp model");
     let Some(Dialog::Models { need, purpose, .. }) = harness.shell.take_dialog() else {
         panic!("did not ask for files");

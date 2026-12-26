@@ -9,6 +9,7 @@ pub mod audio;
 mod audio_panel;
 mod chrome;
 mod document;
+mod drawer;
 pub mod effects;
 pub mod files;
 pub mod keys;
@@ -47,8 +48,8 @@ use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 
 use self::{
     audio::Audio,
-    chrome::{Drawer, Goal},
     document::{Document, Popup},
+    drawer::{Drawer, Goal},
     effects::engine,
     files::{Dialog, Files},
     keys::Command,
@@ -95,8 +96,8 @@ pub struct Shell {
     library: Library,
     document: Document,
     drawer: Option<Drawer>,
-    /// Kinds of gear that are unfolded in the drawer.
-    open_groups: Vec<Kind>,
+    /// The kind of gear that the drawer shows beside its list.
+    open_section: Option<Kind>,
     popup: Option<Popup>,
     tempo: Tempo,
     /// Takes the place of the board while it is open.
@@ -169,7 +170,7 @@ impl Shell {
             tapes: Vec::new(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
-            open_groups: Vec::new(),
+            open_section: None,
             popup: None,
             tempo: Tempo::default(),
             tuner: None,

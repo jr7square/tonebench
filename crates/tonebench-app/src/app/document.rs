@@ -16,7 +16,7 @@ use tonebench_engine::{BlockId, Error, Preset};
 use super::{
     Shell,
     audio_panel::AudioPanel,
-    chrome::Goal,
+    drawer::Goal,
     effects,
     files::{self, Dialog, Done, Overwrite, SaveError},
     library::{
