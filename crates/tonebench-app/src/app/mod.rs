@@ -18,6 +18,7 @@ pub mod lanes;
 pub mod latency;
 pub mod library;
 pub mod meters;
+pub mod note_panel;
 pub mod notes;
 pub mod offscreen;
 mod overlay;
@@ -31,6 +32,7 @@ mod stereo;
 pub mod style;
 mod tape;
 pub mod tempo;
+mod tempo_tag;
 #[cfg(test)]
 mod tests;
 mod tuner;
@@ -606,6 +608,10 @@ impl Shell {
         if self.popup.is_some() {
             return;
         }
+        if self.tempo.chooser.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.close_chooser(ctx);
+            return;
+        }
         if self.tuner.is_some() {
             self.tuner_keys(ctx);
             return;
@@ -717,7 +723,7 @@ impl Shell {
                     }
                 }
             }
-            Command::Tap => self.tap(ctx),
+            Command::Tap => self.tap(ctx, None),
             Command::Follow => {
                 if let Some((id, param)) = knob {
                     self.toggle_follow(id, param);

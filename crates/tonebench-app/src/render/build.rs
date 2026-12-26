@@ -861,6 +861,11 @@ impl Solid {
             state: 0.0,
             color: Vec3::ZERO,
         };
+        let footswitch = |radius, pressed: f32| Self {
+            state: pressed,
+            turn: 0.26,
+            ..solid(4, radius, 1.8, 1.95, (1.05, 1.7 - 0.62 * pressed))
+        };
         match part.kind {
             PartKind::Knob {
                 param,
@@ -891,17 +896,8 @@ impl Solid {
                     }
                 })
             }
-            PartKind::Footswitch { radius } => Some(Self {
-                state: item.controls.pressed,
-                turn: 0.26,
-                ..solid(
-                    4,
-                    radius,
-                    1.8,
-                    1.95,
-                    (1.05, 1.7 - 0.62 * item.controls.pressed),
-                )
-            }),
+            PartKind::Footswitch { radius } => Some(footswitch(radius, item.controls.pressed)),
+            PartKind::TapSwitch { radius } => Some(footswitch(radius, item.controls.tapped)),
             PartKind::Toggle { param, radius } => Some(Self {
                 state: lever_lean(item.controls.travel(param)),
                 ..solid(8, radius, 1.0, 1.7, (0.6, 0.35))

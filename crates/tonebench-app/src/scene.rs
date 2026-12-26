@@ -111,6 +111,8 @@ pub struct Controls {
     pub knobs: Vec<f32>,
     /// Footswitch depth, from zero (up) to one (fully down).
     pub pressed: f32,
+    /// The same for the switch to tap the tempo with.
+    pub tapped: f32,
     /// LED brightness, normally `0.0..=1.0`.
     pub led: f32,
 }
@@ -192,6 +194,11 @@ pub enum PartKind {
     },
     /// Bypass switch.
     Footswitch {
+        /// Radius of the plunger.
+        radius: f32,
+    },
+    /// Switch to tap the tempo with, which looks like the other.
+    TapSwitch {
         /// Radius of the plunger.
         radius: f32,
     },

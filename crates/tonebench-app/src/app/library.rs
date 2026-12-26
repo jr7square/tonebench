@@ -46,6 +46,8 @@ pub enum NoticeAction {
     PutBackModel(PathBuf),
     /// Keeps edits that were dropped.
     Keep(Arc<Draft>),
+    /// Makes the delays follow the tempo.
+    FollowTempo,
 }
 
 impl NoticeAction {
@@ -56,6 +58,7 @@ impl NoticeAction {
             Self::BringBack(_) => "Bring back",
             Self::PutBack(_) | Self::PutBackModel(_) => "Put back",
             Self::Keep(_) => "Keep them",
+            Self::FollowTempo => "Follow the tempo",
         }
     }
 }
@@ -438,6 +441,7 @@ impl Shell {
             NoticeAction::Keep(draft) => {
                 self.set_aside(Arc::unwrap_or_clone(draft), None);
             }
+            NoticeAction::FollowTempo => self.follow_with_delays(),
         }
         ctx.request_repaint();
     }
@@ -446,7 +450,12 @@ impl Shell {
     fn take_undo(&mut self) -> Option<NoticeAction> {
         let is_removal = |notice: &mut super::Notice| {
             let action = notice.action.as_ref();
-            action.is_some_and(|action| !matches!(action, NoticeAction::BringBack(_)))
+            action.is_some_and(|action| {
+                !matches!(
+                    action,
+                    NoticeAction::BringBack(_) | NoticeAction::FollowTempo
+                )
+            })
         };
         self.notice.take_if(is_removal)?.action
     }

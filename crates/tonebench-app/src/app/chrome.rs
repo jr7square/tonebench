@@ -67,7 +67,7 @@ impl Shell {
                     button(ui, Icon::Redo, "Redo", redo, Command::Redo);
                     divider(ui);
                 }
-                self.tempo_controls(ui);
+                self.tempo_controls(ui, !narrow);
                 let left = ui.cursor().left();
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

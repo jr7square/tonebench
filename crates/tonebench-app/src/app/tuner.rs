@@ -299,6 +299,7 @@ impl Shell {
             ],
             pressed: f32::from(u8::from(pressed)),
             led: mute,
+            tapped: 0.0,
         };
         let moving = tuner.step(elapsed, &target, settings.reduced_motion);
         if moving || tuner.needle.is_lit() {

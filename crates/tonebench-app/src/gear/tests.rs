@@ -114,7 +114,9 @@ fn footprint(part: &Part) -> Option<(Vec2, bool)> {
         PartKind::Knob { radius, .. } => Some((Vec2::splat(*radius), true)),
         PartKind::Toggle { radius, .. } => Some((Vec2::splat(*radius), true)),
         // Including the nut and the bezel.
-        PartKind::Footswitch { radius } => Some((Vec2::splat(radius * 1.45), true)),
+        PartKind::Footswitch { radius } | PartKind::TapSwitch { radius } => {
+            Some((Vec2::splat(radius * 1.45), true))
+        }
         PartKind::Led { radius, .. } => Some((Vec2::splat(radius + 0.8), true)),
         PartKind::Screw { radius, .. } => Some((Vec2::splat(*radius), true)),
         PartKind::Label {

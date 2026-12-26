@@ -24,11 +24,12 @@ use super::{
     knob_widget,
     lanes::{self, Routed as _},
     library::models::{Gear, shorten},
+    note_panel,
     notes::{self, Note},
     sentence,
     session::Block,
     style::{self, Icon, icon_button, key_cap},
-    tempo::{self, Pick},
+    tempo,
     value::{self, Entry},
 };
 use crate::scene::PartKind;
@@ -242,7 +243,7 @@ impl Shell {
         self.session.commit();
     }
 
-    pub(super) fn overlays(&mut self, ui: &Ui, clear: Rect) {
+    pub(super) fn overlays(&mut self, ui: &mut Ui, clear: Rect) {
         let ctx = ui.ctx().clone();
         if let Some((gear, on_board)) = self.stage.carried() {
             if on_board {
@@ -258,6 +259,7 @@ impl Shell {
         }
         self.tapes(ui, clear);
         if self.stage.is_dragging() {
+            self.tempo_tags(ui, clear);
             self.landing_marks(ui, clear);
             return;
         }
@@ -278,7 +280,9 @@ impl Shell {
                 self.tools(&ctx, id, rect, clear);
             }
         }
+        self.tempo_tags(ui, clear);
         self.readout(ui, &ctx, clear);
+        self.show_chooser(&ctx);
         self.footswitch_hint(&ctx, clear);
         self.zoom_controls(&ctx, clear);
     }
@@ -399,7 +403,8 @@ impl Shell {
             ]
         };
         let middle = rect.center().x;
-        let below = rect.bottom() + GAP + 7.0;
+        let tag = self.tag_room(block);
+        let below = rect.bottom() + GAP + 7.0 + tag;
         let lowest = clear.bottom() - HEIGHT - GAP;
         let above = rect.top() - HEIGHT - GAP - 7.0;
         let top = if below > lowest && above >= clear.top() {
@@ -497,7 +502,9 @@ impl Shell {
         let near = last.map_or(knob, |last| last.union(knob)).expand(24.0);
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let attended = self.by_keyboard || pointer.is_some_and(|at| near.contains(at));
+        let in_section = in_dashboard && notes::of_tempo(block.effect).contains(&param);
         let can_pick = notes::can_follow(spec)
+            && !in_section
             && clickable
             && attended
             && self.editing.is_none()
@@ -511,11 +518,15 @@ impl Shell {
             // Above all of its knobs, not only this one.
             let edge = self.dashboard.rect().top() - 6.0;
             (pos2(knob.center().x, edge), Align2::CENTER_BOTTOM)
-        } else if fits(if can_pick { 172.0 } else { 48.0 }) {
+        } else if fits(if can_pick {
+            note_panel::HEIGHT + 60.0
+        } else {
+            48.0
+        }) {
             (knob.center_top() - vec2(0.0, GAP), Align2::CENTER_BOTTOM)
         } else if !can_pick {
             (knob.center_bottom() + vec2(0.0, GAP), Align2::CENTER_TOP)
-        } else if gear.right() + 260.0 < clear.right() {
+        } else if gear.right() + 290.0 < clear.right() {
             // Beside the gear, to leave its other controls free.
             (pos2(gear.right() + GAP + 7.0, knob.top()), Align2::LEFT_TOP)
         } else {
@@ -536,7 +547,7 @@ impl Shell {
             frame.show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.set_width(match (can_pick, note) {
-                        (true, _) => tempo::PICKER_WIDTH,
+                        (true, _) => note_panel::WIDTH,
                         (false, Some((_, synced))) if synced.octaves != 0 => 180.0,
                         (false, Some(_)) => 120.0,
                         (false, None) => 84.0,
@@ -562,7 +573,9 @@ impl Shell {
                         label.on_hover_cursor(CursorIcon::Text);
                     }
                     if can_pick {
-                        pick = tempo::note_picker(ui, note.map(|(note, _)| note));
+                        ui.add_space(5.0);
+                        let light = self.tempo.light;
+                        pick = note_panel::panel(ui, note.map(|(note, _)| note), light);
                     }
                 });
             });
@@ -574,10 +587,7 @@ impl Shell {
             ctx.request_repaint();
         }
         if let Some(pick) = pick {
-            match pick {
-                Pick::Toggle => self.toggle_follow(id, param),
-                Pick::Note(note) => self.choose_note(id, param, Some(note)),
-            }
+            self.pick(ctx, id, param, pick);
             focus_on(ctx, knob_widget(id, param));
             ctx.request_repaint();
         }
@@ -663,6 +673,7 @@ impl Shell {
                 ctx.request_repaint();
             }
         }
+        self.tempo_section(ui, &block);
         if let Some(name) = self.dashboard.name_rect() {
             self.dashboard_tape(ui, name, &block);
         }
