@@ -5,7 +5,9 @@
 mod common;
 
 use common::Rig;
-use tonebench_engine::{BlockId, Controller, Error, MAX_BLOCKS, Preset, engine};
+use tonebench_engine::{
+    BlockId, Controller, Error, Lane, MAX_BLOCKS, MAX_DEPTH, Place, Preset, Side, engine,
+};
 
 const RATE: f32 = common::RATE;
 
@@ -124,6 +126,64 @@ fn errors_leave_the_chain_unchanged() {
         c.insert("gain", 0).unwrap();
     }
     assert_eq!(c.insert("gain", 0), Err(Error::ChainFull));
+}
+
+#[test]
+fn loading_a_preset_keeps_every_switch() {
+    let text = "version = 3\nname = 'x'\n[[blocks]]\neffect = 'gain'\nbypassed = true\n\
+                params = { gain = -20.0 }\n[[blocks]]\neffect = 'eq'\nstereo = true";
+    let mut rig = Rig::new();
+    rig.controller
+        .load(&Preset::from_toml(text).unwrap())
+        .unwrap();
+    let blocks = rig.controller.blocks();
+    let switches: Vec<_> = blocks
+        .iter()
+        .map(|b| (b.is_bypassed(), b.is_stereo()))
+        .collect();
+    assert_eq!(switches, [(true, false), (false, true)]);
+    rig.run(9600);
+    assert!((rig.peak(4800) - 0.25).abs() < 1e-3);
+}
+
+#[test]
+fn a_replacement_keeps_what_both_effects_have() {
+    let mut rig = Rig::new();
+    let id = rig.add("capture", &[("level", 0.5)]);
+    rig.controller.replace(id, "room").unwrap();
+    assert_eq!(rig.controller.blocks()[0].values(), [0.5]);
+}
+
+#[test]
+fn a_move_is_refused_whole_and_allowed_up_to_the_limit() {
+    let mut rig = Rig::new();
+    let first = rig.add("gain", &[]);
+    let last = rig.add("eq", &[]);
+    while rig.controller.set_param(first, "gain", -6.0).is_ok() {}
+    assert_eq!(rig.controller.move_to(first, 1), Err(Error::Busy));
+    let ids = |rig: &Rig| -> Vec<_> { rig.controller.blocks().iter().map(|b| b.id()).collect() };
+    assert_eq!(ids(&rig), [first, last]);
+    rig.run(4800);
+
+    // As deep as splits may go, and no deeper.
+    let mut lane = Lane::Main;
+    for _ in 1..MAX_DEPTH {
+        let split = rig
+            .controller
+            .insert("split", Place { lane, index: 0 })
+            .unwrap();
+        lane = Lane::Branch(split, Side::A);
+    }
+    let moved = rig.add("split", &[]);
+    assert_eq!(
+        rig.controller.move_to(moved, Place { lane, index: 0 }),
+        Ok(())
+    );
+    // What a split holds counts as well.
+    let pair = rig.add("split", &[]);
+    rig.add_to(Lane::Branch(pair, Side::B), "split", &[]);
+    let refused = rig.controller.move_to(pair, Place { lane, index: 0 });
+    assert_eq!(refused, Err(Error::TooDeep));
 }
 
 #[test]
