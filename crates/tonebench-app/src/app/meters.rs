@@ -1,14 +1,15 @@
 //! Input and output level: how they are watched and shown.
 
-use std::ops::RangeInclusive;
+use std::{cell::Cell, ops::RangeInclusive};
 
 use eframe::egui::{
     self, Align, Color32, CursorIcon, DragValue, EventFilter, Key, Layout, Modifiers, Rect,
     Response, RichText, Role, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
+use tonebench_dsp::{ParamSpec, Taper};
 use tonebench_engine::{Level, Levels};
 
-use super::style;
+use super::{style, value};
 
 /// Decibels shown.
 const RANGE: RangeInclusive<f32> = -60.0..=0.0;
@@ -107,7 +108,7 @@ impl Advice {
             Self::Raise => {
                 "Too quiet. Play hard and turn this up until peaks reach the green zone."
             }
-            Self::Right => "Just right. Hard playing peaks around \u{2212}10 dB.",
+            Self::Right => "Just right. Hard playing peaks in the green zone.",
             Self::Lower => "Too loud. Turn this down until peaks stay in the green zone.",
             Self::Overload => "Your interface is clipping. Turn down the gain knob on it.",
         }
@@ -167,47 +168,44 @@ pub struct Knob<'a> {
     pub lit_from: f32,
     /// Shown on hovering.
     pub hint: &'a str,
-    /// Whether to leave out the unit to save room.
-    pub compact: bool,
 }
 
 /// Size of a level knob with its name and value.
-pub const KNOB_SIZE: Vec2 = vec2(110.0, 44.0);
+pub const KNOB_SIZE: Vec2 = vec2(46.0 + FIELD, 44.0);
+/// Width of the name and the value.
+const FIELD: f32 = 44.0;
 /// Pointer travel from one end to the other.
 const TRAVEL: f32 = 220.0;
 /// Half of the angle a knob turns through, in radians.
 const SWEEP: f32 = 2.36;
-/// Decibels per key press, and per point the wheel scrolls.
-const KEY_STEP: f32 = 0.5;
-const WHEEL_STEP: f32 = 0.02;
+/// Turn per point the wheel scrolls, as a share of the whole.
+const WHEEL_STEP: f32 = 0.001;
 
 impl Knob<'_> {
     /// Shows the knob, its name and its value. Returns whether a change is
     /// complete and worth saving.
     pub fn show(mut self, ui: &mut Ui) -> bool {
         let layout = Layout::left_to_right(Align::Center);
-        let unit = if self.compact { "" } else { " dB" };
-        let text = if self.compact { 44.0 } else { 64.0 };
-        let size = vec2(46.0 + text, KNOB_SIZE.y);
-        let inner = ui.allocate_ui_with_layout(size, layout, |ui| {
+        let spec = self.spec();
+        let inner = ui.allocate_ui_with_layout(KNOB_SIZE, layout, |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 1.0);
             let (rect, mut knob) =
                 ui.allocate_exact_size(Vec2::splat(40.0), Sense::click_and_drag());
             self.turn(ui, &mut knob);
             knob.widget_info(|| {
                 let name = format!("{} level", self.name);
-                WidgetInfo::slider(true, f64::from(*self.gain), name)
+                WidgetInfo::slider(true, f64::from(value::number(&spec, *self.gain)), name)
             });
             paint_knob(ui, rect, &self, &knob);
             let column = Layout::top_down(Align::Min);
-            let field = ui.allocate_ui_with_layout(vec2(text, 36.0), column, |ui| {
+            let field = ui.allocate_ui_with_layout(vec2(FIELD, 36.0), column, |ui| {
                 ui.label(RichText::new(self.name).size(11.0).color(style::MUTED));
                 ui.spacing_mut().button_padding = vec2(4.0, 0.0);
-                ui.spacing_mut().interact_size = vec2(text - 2.0, 19.0);
-                ui.add(field(&mut *self.gain, self.range.clone(), unit))
+                ui.spacing_mut().interact_size = vec2(FIELD - 2.0, 19.0);
+                field(ui, &spec, &mut *self.gain)
                     .on_hover_cursor(CursorIcon::ResizeHorizontal)
                     .on_hover_text("Click to type a level")
-                    .accessible_name(format!("{} level in decibels", self.name))
+                    .accessible_name(format!("{} level, from 0 to 10", self.name))
             });
             let knob = knob
                 .on_hover_cursor(CursorIcon::ResizeVertical)
@@ -215,6 +213,19 @@ impl Knob<'_> {
             is_done(&knob) || is_done(&field.inner)
         });
         inner.inner
+    }
+
+    /// The gain as a parameter, which is shown like those of the gear.
+    fn spec(&self) -> ParamSpec {
+        ParamSpec {
+            id: "level",
+            name: self.name,
+            unit: "dB",
+            min: *self.range.start(),
+            max: *self.range.end(),
+            default: self.home,
+            taper: Taper::Linear,
+        }
     }
 
     /// Follows the pointer, the wheel and the keyboard.
@@ -235,8 +246,11 @@ impl Knob<'_> {
             by += (moved.x - moved.y) * fine * (high - low) / TRAVEL;
         }
         if knob.hovered() {
-            by += WHEEL_STEP * ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
+            by += (high - low)
+                * WHEEL_STEP
+                * ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y);
         }
+        let mut steps = 0;
         if knob.has_focus() {
             let arrows = EventFilter {
                 horizontal_arrows: true,
@@ -246,14 +260,19 @@ impl Knob<'_> {
             ui.memory_mut(|memory| memory.set_focus_lock_filter(knob.id, arrows));
             ui.input_mut(|i| {
                 for (key, step) in [
-                    (Key::ArrowUp, KEY_STEP),
-                    (Key::ArrowRight, KEY_STEP),
-                    (Key::ArrowDown, -KEY_STEP),
-                    (Key::ArrowLeft, -KEY_STEP),
+                    (Key::ArrowUp, 1),
+                    (Key::ArrowRight, 1),
+                    (Key::ArrowDown, -1),
+                    (Key::ArrowLeft, -1),
                 ] {
-                    by += step * i.count_and_consume_key(Modifiers::NONE, key) as f32;
+                    steps += step * i.count_and_consume_key(Modifiers::NONE, key) as i32;
                 }
             });
+        }
+        let fine = ui.input(|i| i.modifiers.shift);
+        for _ in 0..steps.unsigned_abs() {
+            *self.gain = value::step(&self.spec(), *self.gain, steps > 0, fine);
+            knob.mark_changed();
         }
         let new = if knob.double_clicked() {
             self.home
@@ -271,18 +290,54 @@ fn is_done(response: &Response) -> bool {
     response.drag_stopped() || response.changed() && !response.dragged()
 }
 
-fn field<'a>(gain: &'a mut f32, range: RangeInclusive<f32>, unit: &'static str) -> DragValue<'a> {
-    DragValue::new(gain)
-        .range(range)
+/// The level as a number that can be dragged or typed.
+fn field(ui: &mut Ui, spec: &ParamSpec, gain: &mut f32) -> Response {
+    let before = *gain;
+    let shown = value::format(spec, before);
+    let mut number = f64::from(value::number(spec, before));
+    let first = number;
+    let typed = Cell::new(None);
+    let widget = DragValue::new(&mut number)
+        .range(0.0..=10.0)
         .speed(0.1)
-        .custom_formatter(move |value, _| {
-            let rounded = (value * 10.0).round() / 10.0 + 0.0;
-            format!("{rounded:+.1}{unit}")
-        })
+        // The first digit alone could be much louder.
+        .update_while_editing(false)
+        .custom_formatter(|number, _| value::format(spec, value::from_number(spec, number as f32)))
         .custom_parser(|text| {
-            let text = text.trim().to_lowercase().replace('\u{2212}', "-");
-            text.trim_end_matches("db").trim().parse().ok()
+            // The text is rounded, the level is not.
+            let gain = if text.trim() == shown {
+                before
+            } else {
+                value::parse(spec, text)?
+            };
+            typed.set(Some(gain));
+            Some(f64::from(value::number(spec, gain)))
+        });
+    let (mut response, is_typing) = ui
+        .scope(|ui| {
+            // Its own text would shake while the number changes.
+            let is_typing = ui.memory(|memory| memory.has_focus(ui.next_auto_id()));
+            if !is_typing {
+                ui.visuals_mut().override_text_color = Some(Color32::TRANSPARENT);
+            }
+            (ui.add(widget), is_typing)
         })
+        .inner;
+    if let Some(typed) = typed.get() {
+        *gain = typed;
+    } else if number != first {
+        *gain = value::from_number(spec, number as f32);
+    }
+    if *gain != before {
+        // Even if it reads the same.
+        response.mark_changed();
+    }
+    if !is_typing {
+        let color = ui.style().interact(&response).text_color();
+        let (at, text) = (response.rect.center(), value::format(spec, *gain));
+        style::figures(ui.painter(), at, &text, &style::regular(13.5), color);
+    }
+    response
 }
 
 fn paint_knob(ui: &Ui, rect: Rect, knob: &Knob, response: &Response) {

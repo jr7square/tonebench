@@ -417,16 +417,81 @@ fn values_can_be_typed_into_the_dashboard() {
     let at = harness.shell.dashboard.value_rect(1).unwrap().center();
     press(&mut harness, at);
     release(&mut harness, at);
-    harness.event(Event::Text("61".into()));
+    harness.event(Event::Text("6.1".into()));
     harness.settle().unwrap();
     key(&mut harness, Key::Enter);
-    assert_eq!(value(&harness, 6, 1), 61.0);
+    // This feedback goes up to 110 %.
+    let typed = value(&harness, 6, 1);
+    assert!((typed - 67.1).abs() < 1e-3, "{typed}");
     // The keyboard goes on with the same knob.
     key(&mut harness, Key::ArrowUp);
-    assert!(value(&harness, 6, 1) > 61.0);
+    assert!(value(&harness, 6, 1) > typed);
     command(&mut harness, Key::Z);
     command(&mut harness, Key::Z);
     assert_eq!(value(&harness, 6, 1), before);
+}
+
+#[test]
+fn looking_at_a_number_does_not_change_the_value() {
+    let mut harness = window(USUAL, &RIG);
+    click_block(&mut harness, 6);
+    let delay = id(&harness, 6);
+    for (param, exact) in [(0, 420.4321), (1, 43.21)] {
+        harness.shell.session.set_value(delay, param, exact);
+        harness.shell.session.commit();
+        let at = harness.shell.dashboard.value_rect(param).unwrap();
+        for leave in [Key::Enter, Key::Tab, Key::Escape] {
+            press(&mut harness, at.center());
+            release(&mut harness, at.center());
+            assert!(harness.shell.editing.is_some(), "{leave:?}");
+            key(&mut harness, leave);
+            harness.settle().unwrap();
+            assert!(harness.shell.editing.is_none(), "{leave:?}");
+            assert_eq!(value(&harness, 6, param), exact, "{leave:?}");
+        }
+    }
+}
+
+#[test]
+fn wheel_notches_turn_from_one_tidy_number_to_the_next() {
+    let mut harness = window(USUAL, &["parabola"; 14]);
+    click_block(&mut harness, 6);
+    let parabola = id(&harness, 6);
+    // Not between two numbers of the dial, a millisecond, and mode 5 of 7.
+    for (param, exact, [up, fine]) in [
+        (2, 4.321, [4.8, 4.9]),
+        (1, 400.0, [410.0, 411.0]),
+        (0, 5.0, [6.0, 7.0]),
+    ] {
+        harness.shell.session.set_value(parabola, param, exact);
+        harness.shell.session.commit();
+        harness.settle().unwrap();
+        let at = control(&harness, param);
+        turn_wheel(&mut harness, at, 1.0, Modifiers::NONE);
+        harness.settle().unwrap();
+        assert!((value(&harness, 6, param) - up).abs() < 1e-2, "{param}");
+        turn_wheel(&mut harness, at, 1.0, Modifiers::SHIFT);
+        harness.settle().unwrap();
+        let now = value(&harness, 6, param);
+        assert!((now - fine).abs() < 1e-2, "{param}: {now}");
+    }
+    // A touchpad gives a notch in parts, and none of them is lost.
+    let at = control(&harness, 0);
+    harness.move_to(at);
+    for _ in 0..4 {
+        harness.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0.0, -12.5),
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        harness.frame();
+    }
+    harness.settle().unwrap();
+    assert_eq!(value(&harness, 6, 0), 6.0);
+    command(&mut harness, Key::Z);
+    assert_eq!(value(&harness, 6, 0), 7.0);
 }
 
 #[test]

@@ -180,7 +180,6 @@ impl Shell {
         let live = self.audio.state == State::Live;
         // Whatever is left after the knobs and a bit of preset name.
         let width = ((ui.available_width() - 2.0 * meters::KNOB_SIZE.x - 170.0) / 2.0).min(110.0);
-        let compact = width < 10.0;
         let width = (live && width >= 24.0).then_some(width);
         let advice = if live {
             self.meters.advice().text()
@@ -200,7 +199,6 @@ impl Shell {
             home: FIRST_OUTPUT_GAIN,
             lit_from: *OUTPUT_GAINS.start(),
             hint: "How loud everything is",
-            compact,
         };
         let mut done = output.show(ui);
         ui.add_space(8.0);
@@ -215,7 +213,6 @@ impl Shell {
             home: 0.0,
             lit_from: 0.0,
             hint: advice,
-            compact,
         };
         done |= input.show(ui);
         if done {

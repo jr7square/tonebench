@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Ui, pos2, vec2};
 use glam::Vec2;
-use tonebench_dsp::ParamSpec;
 use tonebench_engine::{BlockId, Lane};
 
 use super::{
@@ -133,6 +132,7 @@ impl Dashboard {
             face: console.face,
             knobs: block.travels(),
             defaults: block.default_travels(),
+            notches: block.notches(),
             bypassed: block.bypassed,
             lane: Lane::Main,
             merge: None,
@@ -321,11 +321,17 @@ impl Dashboard {
                 (false, Some(_)) => style::ACCENT,
                 (false, None) => Color32::from_rgb(255, 226, 178),
             };
+            let Some(note) = note else {
+                let text = value::format(spec, block.values[param]);
+                let font = style::strong(self.value_size());
+                style::figures(painter, window.center(), &text, &font, color);
+                continue;
+            };
             let layout = |text: String| {
                 painter.layout_no_wrap(text, style::strong(self.value_size()), color)
             };
-            let mut galley = layout(value_text(spec, block.values[param], note));
-            if let Some(note) = note.filter(|_| galley.size().x > window.width() - 6.0) {
+            let mut galley = layout(tempo::name(note));
+            if galley.size().x > window.width() - 6.0 {
                 galley = layout(note.to_string());
             }
             let place = Align2::CENTER_CENTER.align_size_within_rect(galley.size(), window);
@@ -379,10 +385,6 @@ fn knob_of(part: &PartKind) -> Option<usize> {
         PartKind::Knob { param, .. } | PartKind::Toggle { param, .. } => Some(*param),
         _ => None,
     }
-}
-
-fn value_text(spec: &ParamSpec, value: f32, note: Option<Note>) -> String {
-    note.map_or_else(|| value::format(spec, value), tempo::name)
 }
 
 #[cfg(test)]

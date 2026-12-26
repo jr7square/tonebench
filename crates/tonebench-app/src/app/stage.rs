@@ -255,6 +255,7 @@ impl Stage {
                     face: self.faces.get(block.id, block.effect, look),
                     knobs: block.travels(),
                     defaults: block.default_travels(),
+                    notches: block.notches(),
                     bypassed: block.bypassed,
                     lane: block.lane,
                     merge: block.is_split().then(|| self.faces.merge(block.id)),
