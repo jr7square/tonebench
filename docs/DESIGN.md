@@ -143,6 +143,9 @@ The interface is a main feature, not a skin over the engine.
 - Controls behave physically: knobs have weight, footswitches travel and click,
   toggles snap, LEDs glow onto the enclosure, tubes warm up with the signal.
 - Cables are stiff: they go along with the gear and never swing.
+- No cable is dragged. Picking gear up unplugs it, and a cable whose ends move apart is
+  unplugged as well. They are plugged in again once everything lies still.
+- A faint copy of carried gear, in a lit outline, shows exactly where it would land.
 - Where left and right can differ, there are two cables and two sockets. Which
   places those are follows from which blocks are stereo (`app/stereo.rs`), not from
   the sound.

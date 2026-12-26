@@ -53,6 +53,16 @@ const LEAD_SHIFT: Tuning = Tuning {
     damping: 1.0,
     rest: 0.02,
 };
+/// How much closer or further apart than at rest two sockets may be for a cable
+/// between them to be plugged in.
+const NEAR: f32 = 9.0;
+/// Opacity of the gear that shows where carried gear would land.
+const GHOST: f32 = 0.45;
+const GHOSTS: Tuning = Tuning {
+    speed: 26.0,
+    damping: 1.0,
+    rest: 0.004,
+};
 /// Positions further out than this are nonsense.
 const FAR: f32 = 1.0e5;
 
@@ -226,6 +236,8 @@ impl Gesture {
 /// Something to draw.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Layer {
+    /// Shows where a carried box would land. Index into [`Board::shown`].
+    Ghost(usize),
     /// Index into [`Board::leaving`].
     Leaving(usize),
     /// Index into [`Board::pedals`].
@@ -283,6 +295,10 @@ pub struct Board {
     held_end: Option<(usize, Vec2)>,
     /// Lanes that carried gear drops into from anywhere above them.
     empty_lanes: Vec<EmptyLane>,
+    /// How much of the ghosts at the landing place is to be seen, and which place
+    /// that is.
+    ghosts: Spring<f32>,
+    ghost_place: usize,
 }
 
 impl Default for Board {
@@ -317,6 +333,8 @@ impl Default for Board {
             resting_ends: [Vec2::ZERO; 2],
             held_end: None,
             empty_lanes: Vec::new(),
+            ghosts: Spring::default(),
+            ghost_place: 0,
         };
         board.arrange();
         board.leads.iter_mut().for_each(Spring::snap);
@@ -347,6 +365,7 @@ impl Board {
             self.arrange();
             self.plan_landings();
             self.find_landing_place();
+            self.refresh();
         }
     }
 
@@ -503,7 +522,6 @@ impl Board {
         self.focus = self.focus.filter(|(key, _)| self.index(*key).is_some());
         self.plan_landings();
         self.find_landing_place();
-        self.connect();
         self.refresh();
     }
 
@@ -566,14 +584,7 @@ impl Board {
         for lead in &mut self.leads {
             moving |= clock.advance(lead, &LEAD_SHIFT);
         }
-        let guests = self.guest.iter().flat_map(|guest| &guest.pedals);
-        let boxes = self.pedals.iter().chain(&self.leaving).chain(guests);
-        self.cables.retain(|cable| {
-            cable.source.is_none_or(|Socket { id, side }| {
-                let has_it = |pedal: &Pedal| pedal.view.id == id && (side.is_none() || pedal.merge);
-                boxes.clone().any(has_it)
-            })
-        });
+        moving |= self.handle_plugs();
         for index in 0..self.cables.len() {
             let ends = self.ends(&self.cables[index]);
             moving |= self.cables[index].step(ends, clock);
@@ -626,7 +637,11 @@ impl Board {
         let focused = self.focus.and_then(|(key, part)| Some((key, part?)));
         let marked = hovered.or(focused);
         for (position, &layer) in self.drawing_order.iter().enumerate() {
-            let Some(pedal) = self.layer(layer) else {
+            let ghost = match layer {
+                Layer::Ghost(index) => self.ghost(index),
+                _ => None,
+            };
+            let Some(pedal) = ghost.map(|(pedal, _)| pedal).or(self.layer(layer)) else {
                 continue;
             };
             let position = ends.len() + position;
@@ -642,7 +657,17 @@ impl Board {
             let highlighted = marked
                 .filter(|(key, _)| *key == pedal.key())
                 .map(|(_, part)| part);
-            pedal.write(highlighted, &mut scene.items[position]);
+            let item = &mut scene.items[position];
+            pedal.write(highlighted, item);
+            if let Some((_, center)) = ghost {
+                item.pose = Pose {
+                    center,
+                    opacity: GHOST * self.ghosts.value.clamp(0.0, 1.0),
+                    ..Pose::default()
+                };
+                item.controls.led = 0.0;
+                item.highlighted = None;
+            }
         }
 
         // The cable between the ends of an empty chain has nothing to join.
@@ -651,16 +676,17 @@ impl Board {
         } else {
             &self.cables[..]
         };
+        let count = cables.len();
         let pairs = cables.iter().filter(|cable| cable.spread() > 0.0).count();
-        scene.cables.truncate(cables.len() + pairs);
-        while scene.cables.len() < cables.len() + pairs {
+        scene.cables.truncate(count + pairs);
+        while scene.cables.len() < count + pairs {
             scene.cables.push(scene::Cable {
                 points: Vec::new(),
                 radius: 0.0,
                 color: glam::Vec3::ZERO,
             });
         }
-        let (singles, seconds) = scene.cables.split_at_mut(cables.len());
+        let (singles, seconds) = scene.cables.split_at_mut(count);
         let mut seconds = seconds.iter_mut();
         for (cable, out) in cables.iter().zip(singles) {
             cable.write(self.ends(cable), out);
@@ -671,7 +697,9 @@ impl Board {
             if let Some(second) = seconds.next() {
                 cable::split(out, second, spread);
             }
-            for (socket, output) in [(cable.source, true), (cable.target, cable.coiled)] {
+        }
+        for cable in cables.iter().filter(|cable| cable.spread() > 0.0) {
+            for (socket, output) in [(cable.source, true), (cable.target, false)] {
                 let side = socket.and_then(|socket| socket.side);
                 let lane = usize::from(side == Some(Side::B));
                 let position = match self.pedal(socket, output).map(Pedal::key) {
@@ -987,10 +1015,21 @@ impl Board {
                 self.finish();
                 false
             }
-            Some(Gesture::Carry { center, last, .. }) if clock.seconds > 0.0 => {
+            Some(Gesture::Carry {
+                center,
+                last,
+                index,
+                ..
+            }) if clock.seconds > 0.0 => {
                 let moved = *center - *last;
                 *last = *center;
-                self.lean(moved / clock.seconds, clock)
+                // It appears anew wherever the gear would go.
+                if std::mem::replace(&mut self.ghost_place, *index) != *index {
+                    self.ghosts.value = 0.0;
+                }
+                self.ghosts.target = 1.0;
+                let appearing = clock.advance(&mut self.ghosts, &GHOSTS);
+                self.lean(moved / clock.seconds, clock) || appearing
             }
             _ => false,
         }
@@ -1020,6 +1059,7 @@ impl Board {
 
     fn layer(&self, layer: Layer) -> Option<&Pedal> {
         match layer {
+            Layer::Ghost(_) => None,
             Layer::Leaving(index) => self.leaving.get(index),
             Layer::Chain(index) => self.pedals.get(index),
             Layer::Guest(index) => self.guest.as_ref()?.pedals.get(index),
@@ -1033,7 +1073,7 @@ impl Board {
             .rev()
             .find_map(|&layer| match layer {
                 Layer::Chain(index) => Some((index, self.pedals[index].hit(point)?)),
-                Layer::Leaving(_) | Layer::Guest(_) => None,
+                Layer::Ghost(_) | Layer::Leaving(_) | Layer::Guest(_) => None,
             })
     }
 
@@ -1093,34 +1133,39 @@ impl Board {
         self.intents.push(Intent::SetBypassed { id, bypassed });
     }
 
-    /// Plugs the cables in to match the chain. A cable stays plugged into its
-    /// source, and its other plug moves.
+    /// Decides which cables belong where. Gear that is carried or not in the
+    /// chain yet is not plugged into anything, except for what is in one piece
+    /// with it. This does not allocate unless there is a new cable.
     fn connect(&mut self) {
-        let line = std::mem::take(&mut self.line);
-        let mut used = vec![self.plug_in(None, line.first())];
-        for (index, token) in line.iter().enumerate() {
+        for cable in &mut self.cables {
+            if !cable.is_of(BlockId::default()) {
+                cable.want(None);
+            }
+        }
+        let shown = std::mem::take(&mut self.shown);
+        self.lead_cable(None, shown.first());
+        for (index, token) in shown.iter().enumerate() {
             let side = match token.kind {
                 Kind::Open => Some(Side::A),
                 Kind::Divider => Some(Side::B),
                 Kind::Pedal | Kind::Close => None,
             };
-            let source = Socket { id: token.id, side };
-            used.push(self.plug_in(Some(source), line.get(index + 1)));
-        }
-        self.line = line;
-        // The rest hangs from gear that has gone.
-        for index in 0..self.cables.len() {
-            let cable = &self.cables[index];
-            if !used.contains(&index) && !cable.coiled && !cable.is_of(BlockId::default()) {
-                let from = self.socket(self.cables[index].source, true);
-                self.cables[index].coil_up(from);
+            if token.id != BlockId::default() {
+                let source = Socket { id: token.id, side };
+                self.lead_cable(Some(source), shown.get(index + 1));
             }
         }
+        self.shown = shown;
     }
 
-    /// Leads the cable from `source` to what comes next in the line, and returns
-    /// its index.
-    fn plug_in(&mut self, source: Option<Socket>, next: Option<&Token>) -> usize {
+    /// Whether a block is in the hand, or new and waiting.
+    fn is_loose(&self, id: BlockId) -> bool {
+        id == BlockId::default()
+            || (self.pedals.iter()).any(|pedal| pedal.view.id == id && pedal.carried.is_some())
+    }
+
+    /// Wants the cable from `source` to lead to what comes next in the chain.
+    fn lead_cable(&mut self, source: Option<Socket>, next: Option<&Token>) {
         let known = self.cables.iter().position(|cable| cable.source == source);
         let index = known.unwrap_or_else(|| {
             let from = self.socket(source, true);
@@ -1128,6 +1173,11 @@ impl Board {
             self.cables_made += 1;
             self.cables.len() - 1
         });
+        let is_apart = source.is_some_and(|socket| self.is_loose(socket.id))
+            != next.is_some_and(|token| self.is_loose(token.id));
+        if is_apart {
+            return;
+        }
         let target = next.map(|token| Socket {
             id: token.id,
             side: match token.kind {
@@ -1148,11 +1198,52 @@ impl Board {
             pedal.view.stereo[usize::from(side.is_none())]
         });
         self.cables[index].pair_up(stereo, known.is_none());
-        if self.cables[index].coiled || self.cables[index].target != target {
-            let to = self.socket(target, false);
-            self.cables[index].plug_into(target, to);
+        self.cables[index].want(Some(target));
+    }
+
+    /// Plugs cables in and pulls them out. Returns whether one has begun to move.
+    fn handle_plugs(&mut self) -> bool {
+        // How far a socket is from where it will be, or nothing for one in the hand.
+        let way = |pedal: Option<&Pedal>, end: usize| match pedal {
+            Some(pedal) if pedal.carried.is_some() => None,
+            Some(pedal) => Some(pedal.center.value - pedal.center.target),
+            None => Some(self.leads[end].value - self.leads[end].target),
+        };
+        let mut cables = std::mem::take(&mut self.cables);
+        let mut changed = false;
+        for cable in &mut cables {
+            cable.retarget();
+            let (first, last) = (
+                self.pedal(cable.source, true),
+                self.pedal(cable.target, false),
+            );
+            let is_near = match (way(first, 0), way(last, 1)) {
+                (Some(a), Some(b)) => a.distance(b) < NEAR,
+                (None, None) => true,
+                _ => false,
+            };
+            if is_near && cable.is_bound_for_target() {
+                changed |= cable.plug_in();
+            } else if cable.is_plugged() {
+                let is_leaving = |socket: Option<Socket>| {
+                    socket.is_some_and(|s| !self.pedals.iter().any(|p| p.view.id == s.id))
+                };
+                let source_goes = way(first, 0).is_none() || is_leaving(cable.source);
+                cable.unplug(source_goes);
+                changed = true;
+            }
         }
-        index
+        // Those of gear that has gone.
+        cables.retain(|cable| {
+            let is_there = |socket: Socket| {
+                let Socket { id, side } = socket;
+                let has_it = |pedal: &Pedal| pedal.view.id == id && (side.is_none() || pedal.merge);
+                self.pedals.iter().any(has_it) || id == BlockId::default() && self.guest.is_some()
+            };
+            !cable.is_away() || cable.is_wanted() || cable.source.is_none_or(is_there)
+        });
+        self.cables = cables;
+        changed
     }
 
     /// The box that has a socket. The lanes of a split go out of its first box
@@ -1186,8 +1277,8 @@ impl Board {
     fn ends(&self, cable: &Cable) -> Ends {
         let (source, target) = (cable.source, cable.target);
         let first = self.pedal(source, true);
-        let last = self.pedal(target, cable.coiled);
-        let (from, to) = (self.socket(source, true), self.socket(target, cable.coiled));
+        let last = self.pedal(target, false);
+        let (from, to) = (self.socket(source, true), self.socket(target, false));
         // Centre and end of the row of what is at either end.
         let row = |pedal: Option<&Pedal>, end: usize| match pedal {
             Some(pedal) => Some((pedal.center.value.y, pedal.below)),
@@ -1201,7 +1292,6 @@ impl Board {
         let is_carried = |pedal: Option<&Pedal>| pedal.is_some_and(|p| p.carried.is_some());
         let side = |socket: Option<Socket>| socket.and_then(|socket| socket.side);
         let fan = match (side(source), side(target), first) {
-            _ if cable.coiled => None,
             (Some(side), Some(_), Some(split)) => {
                 let lane = split.lanes[usize::from(side == Side::B)];
                 Some(Fan::Through(split.center.value.y + lane))
@@ -1231,10 +1321,32 @@ impl Board {
         }
     }
 
+    /// The carried box that would land at this token of [`Board::shown`], and where.
+    fn ghost(&self, index: usize) -> Option<(&Pedal, Vec2)> {
+        let token = self.shown.get(index)?;
+        let center = self.slots.get(index)?.center;
+        if token.kind == Kind::Divider {
+            return None;
+        }
+        let pedal = match self.pedals.get(token.pedal) {
+            Some(pedal) => pedal,
+            None => {
+                let guest = self.guest.as_ref().filter(|guest| !guest.hidden)?;
+                guest.pedals.get(drag::guest_index(token.pedal))?
+            }
+        };
+        let is_guest = pedal.view.id == BlockId::default();
+        (is_guest || pedal.carried.is_some()).then_some((pedal, center))
+    }
+
     /// Brings the drawing order and hover up to date.
     fn refresh(&mut self) {
         self.drawing_order.clear();
         let mut order = std::mem::take(&mut self.drawing_order);
+        if matches!(self.gesture, Some(Gesture::Carry { .. })) {
+            let is_ghost = |&index: &usize| self.ghost(index).is_some();
+            order.extend((0..self.shown.len()).filter(is_ghost).map(Layer::Ghost));
+        }
         order.extend((0..self.leaving.len()).map(Layer::Leaving));
         order.extend((0..self.pedals.len()).map(Layer::Chain));
         if let Some(guest) = self.guest.as_ref().filter(|guest| !guest.hidden) {

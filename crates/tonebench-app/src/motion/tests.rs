@@ -270,14 +270,6 @@ fn a_carried_pedal_is_locked_to_the_pointer_and_drawn_on_top() {
                 if point.distance(start) > 10.0 {
                     assert_close(top.pose.center, point - BODY, 1e-3);
                 }
-                // The plug never lags behind its socket either.
-                let source = rig
-                    .board
-                    .cables
-                    .iter()
-                    .position(|c| c.source.is_some_and(|source| source.id == rig.id(0)));
-                let plug = scene.cables[source.unwrap()].points[0].truncate();
-                assert_close(plug, rig.at(0).jack(true, None).truncate(), 1e-3);
             }
         }
         assert!(rig.at(0).lift.value > 10.0);
@@ -292,7 +284,7 @@ fn a_carried_pedal_leans_with_its_direction_and_straightens_when_still() {
         rig.press(start);
         rig.glide(start + Vec2::new(200.0, 0.0), 0.25);
         let lean = rig.at(0).tilt.value;
-        assert!(lean.x > 0.04 && lean.x <= LEAN * 1.3, "{lean}");
+        assert!(lean.x > 0.015 && lean.x <= LEAN * 1.3, "{lean}");
         assert!(lean.y.abs() < 0.001);
         rig.settle();
         assert_eq!(rig.at(0).tilt.value, Vec2::ZERO);
@@ -816,24 +808,94 @@ fn rows_wrap_and_every_cable_joins_the_right_sockets() {
     check(&rig);
 }
 
+/// Points of the cables that can be seen.
+fn cable_points(rig: &Rig) -> Vec<Vec2> {
+    let cables = rig.scene().cables;
+    (cables.iter().flat_map(|cable| &cable.points))
+        .map(|point| point.truncate())
+        .collect()
+}
+
 #[test]
-fn cables_follow_a_moved_pedal_without_bouncing() {
-    let mut rig = Rig::new(3, 3, 144.0);
-    let start = rig.center(1) + BODY;
-    rig.press(start);
-    rig.glide(start + Vec2::new(0.0, 60.0), 0.15);
-    let at = |rig: &Rig, i: usize| rig.scene().cables[1].points[i].truncate();
-    let mut path = Vec::new();
-    while rig.frame() {
-        path.push([at(&rig, 39), at(&rig, 20)]);
+fn a_picked_up_pedal_is_unplugged_and_no_cable_follows_it() {
+    for rate in RATES {
+        let mut rig = Rig::new(8, 4, rate);
+        let resting = cable_points(&rig);
+        let start = rig.center(1) + BODY;
+        rig.press(start);
+        // A click leaves everything alone.
+        assert_eq!(cable_points(&rig), resting);
+        // Between the rows, where no pedal is plugged in.
+        let away = start + Vec2::new(30.0, 85.0);
+        rig.glide(away, 0.1);
+        rig.settle();
+        let unplugged = |rig: &Rig| {
+            let cables = rig.scene().cables;
+            cables.iter().filter(|c| c.points.is_empty()).count()
+        };
+        // Its own cable, and the one that led to it or leads past the gap.
+        assert_eq!(unplugged(&rig), 2);
+        for i in 0..60 {
+            let t = i as f32 / 60.0;
+            rig.input(Input::Moved(Some(away + Vec2::new(t * 40.0, t * 6.0))));
+            rig.frame();
+            assert!(unplugged(&rig) >= 2);
+        }
+        rig.input(Input::Released);
+        rig.settle();
+        assert_eq!(unplugged(&rig), 0);
+        assert_eq!(rig.scene().cables.len(), 9);
     }
-    let rest = [at(&rig, 39), at(&rig, 20)];
-    // Less than anyone can see: it changes its shape a little on the way.
-    let beyond = |i: usize| path.iter().map(|p| p[i].y - rest[i].y).fold(0.0, f32::max);
-    let (plug, middle) = (beyond(0), beyond(1));
-    assert!(middle < plug + 1.0, "{middle} mm, plug {plug} mm");
-    let seconds = path.len() as f32 / 144.0;
-    assert!((0.1..1.5).contains(&seconds), "{seconds}");
+}
+
+#[test]
+fn cables_are_never_stretched_across_the_board() {
+    // Whatever is rearranged, a cable between neighbours stays that short.
+    let mut rig = Rig::new(6, 12, 60.0);
+    let longest = |rig: &Rig| {
+        let cables = rig.scene().cables;
+        let length = |c: &scene::Cable| c.points.windows(2).map(|w| w[0].distance(w[1])).sum();
+        cables[1..].iter().map(length).fold(0.0, f32::max)
+    };
+    let usual = longest(&rig);
+    let start = rig.center(0) + BODY;
+    rig.press(start);
+    for i in 0..240 {
+        let t = i as f32 / 240.0;
+        let to = start + Vec2::new(t * 5.0 * PITCH, 120.0 * (t * 12.0).sin());
+        rig.input(Input::Moved(Some(to)));
+        rig.frame();
+        assert!(longest(&rig) < usual + 2.0 * NEAR, "{}", longest(&rig));
+    }
+    rig.input(Input::Released);
+    while rig.frame() {
+        assert!(longest(&rig) < usual + 2.0 * NEAR, "{}", longest(&rig));
+    }
+}
+
+#[test]
+fn a_ghost_shows_where_the_pedal_lands() {
+    let mut rig = Rig::new(5, 5, 60.0);
+    let start = rig.center(0) + BODY;
+    let ghosts = |rig: &Rig| -> Vec<Vec2> {
+        let items = rig.scene().items;
+        let ghosts = items.iter().filter(|item| item.pose.opacity < 0.9);
+        ghosts.map(|item| item.pose.center).collect()
+    };
+    rig.press(start);
+    assert!(ghosts(&rig).is_empty());
+    for place in [1.0, 3.0, 2.0] {
+        rig.glide(start + Vec2::new(place * PITCH, 20.0), 0.2);
+        rig.settle();
+        assert_eq!(ghosts(&rig), [rig.board.landing().unwrap().center]);
+    }
+    let [ghost] = ghosts(&rig)[..] else { panic!() };
+    let id = rig.id(0);
+    rig.input(Input::Released);
+    assert!(ghosts(&rig).is_empty());
+    rig.settle();
+    assert_eq!(rig.id(2), id);
+    assert_eq!(rig.center(2), ghost);
 }
 
 #[test]
@@ -910,17 +972,17 @@ fn a_new_pedal_is_carried_in_and_settles_seamlessly() {
         rig.pointer = from;
         rig.glide(rig.center(1) + Vec2::new(5.0, 9.0), 0.4);
         let scene = rig.scene();
-        assert_eq!((scene.items.len(), scene.cables.len()), (5, 5));
-        let held = scene.items[4].clone();
+        assert_eq!((scene.items.len(), scene.cables.len()), (6, 5));
+        let held = scene.items[5].clone();
         assert_close(held.pose.center, rig.pointer, 1e-3);
-        assert!(held.pose.lift > 10.0 && held.pose.tilt.length() > 0.01);
+        assert!(held.pose.lift > 10.0 && held.pose.tilt.length() > 0.004);
         assert_eq!(held.controls.knobs.len(), 2);
         rig.settle();
         let (gap, neighbour) = (rig.board.slots[1].center, rig.center(1));
         assert!(neighbour.x - gap.x > PITCH - 4.0, "no gap");
         assert_eq!(rig.take_log(), []);
 
-        let before = rig.scene().items[4].pose;
+        let before = rig.scene().items[5].pose;
         rig.input(Input::Released);
         assert_eq!(
             rig.take_log(),
@@ -955,8 +1017,8 @@ fn a_new_pedal_off_the_board_leaves_no_trace() {
         // It comes back without a lurch.
         rig.input(Input::Moved(Some(before[2])));
         rig.frame();
-        assert_eq!(rig.scene().items.len(), 4);
-        assert!(rig.scene().items[3].pose.tilt.length() < 0.001);
+        assert_eq!(rig.scene().items.len(), 5);
+        assert!(rig.scene().items[4].pose.tilt.length() < 0.001);
         if !cancel {
             rig.input(Input::Moved(None));
         }
@@ -1159,7 +1221,10 @@ fn random_play_never_breaks_the_board() {
         let guest = rig.board.guest.as_ref().is_some_and(|guest| !guest.hidden);
         assert_eq!(
             scene.items.len(),
-            rig.board.pedals.len() + rig.board.leaving.len() + usize::from(guest)
+            rig.board.pedals.len()
+                + rig.board.leaving.len()
+                + usize::from(guest)
+                + usize::from(rig.board.landing().is_some())
         );
         for item in &scene.items {
             assert!(item.pose.center.is_finite() && item.pose.tilt.length() < 0.5);

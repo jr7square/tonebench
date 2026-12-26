@@ -422,6 +422,13 @@ impl Stage {
         Some(self.window_rect(center, face.size))
     }
 
+    /// Outlines of where every box being dragged would land, and of the box.
+    pub fn landing_rects(&self) -> impl Iterator<Item = [Rect; 2]> + '_ {
+        self.board.landing_boxes().map(|(place, now)| {
+            [place.center, now].map(|center| self.window_rect(center, place.face.size))
+        })
+    }
+
     /// Outline of a control in the window.
     #[must_use]
     pub fn knob_rect(&self, id: BlockId, param: usize) -> Option<Rect> {

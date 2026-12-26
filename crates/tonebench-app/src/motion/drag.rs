@@ -9,7 +9,7 @@ use super::cable::{Cable, Socket};
 use super::layout::{self, EMPTY, EMPTY_JACKS, GAP, MARGIN, Slot};
 use super::line::{Key, Kind, Token, place, unit_after, unit_before, unit_from};
 use super::pedal::{Pedal, face_of, jack_line};
-use super::spring::Clock;
+use super::spring::{Clock, Spring};
 use super::{BlockView, Board, Gesture, Intent, LEAD, Placement, sane_point};
 use crate::scene::Face;
 
@@ -17,7 +17,7 @@ use crate::scene::Face;
 const HYSTERESIS: f32 = 6.0;
 pub(super) const CARRIED_LIFT: f32 = 18.0;
 /// Most a carried pedal leans, and the speed at which it leans half as much.
-pub(super) const LEAN: f32 = 0.17;
+pub(super) const LEAN: f32 = 0.06;
 const LEAN_SPEED: f32 = 700.0;
 /// Reduction for a whole split, whose boxes lean one by one.
 const GROUP_LEAN: f32 = 0.6;
@@ -29,6 +29,11 @@ const THROW: f32 = 600.0;
 const PATIENCE: f32 = 0.5;
 /// [`Token::pedal`] of the first of [`Guest::pedals`].
 const GUEST: usize = usize::MAX / 2;
+
+/// Position in [`Guest::pedals`] of a [`Token::pedal`].
+pub(super) fn guest_index(pedal: usize) -> usize {
+    pedal.wrapping_sub(GUEST)
+}
 
 /// A new pedal or split that is not in the chain yet.
 pub(super) struct Guest {
@@ -104,6 +109,7 @@ impl Board {
     pub(super) fn welcome(&mut self, mut guest: Guest, at: Vec2) {
         self.finish();
         self.dismiss_guest();
+        self.ghosts = Spring::default();
         self.pointer = sane_point(at);
         self.times_raised += 1;
         self.speed = Vec2::ZERO;
@@ -124,7 +130,7 @@ impl Board {
         // Its boxes start at the right distance from each other.
         self.arrange();
         for pedal in self.guest.iter_mut().flat_map(|guest| &mut guest.pedals) {
-            pedal.carried.iter_mut().for_each(super::Spring::snap);
+            pedal.carried.iter_mut().for_each(Spring::snap);
         }
         self.place_carried();
         self.connect_guest();
@@ -147,7 +153,7 @@ impl Board {
             });
             let mut cable = Cable::new(socket, self.socket(socket, true), self.cables_made);
             self.cables_made += 1;
-            cable.coiled = false;
+            cable.target = socket;
             cable.tint(Some(side), true);
             cable.lay(self.ends(&cable));
             self.cables.push(cable);
@@ -178,9 +184,21 @@ impl Board {
         })
     }
 
+    /// Every box being dragged over the board: where it would land, and where it is.
+    pub fn landing_boxes(&self) -> impl Iterator<Item = (Placement, Vec2)> + '_ {
+        let is_carrying = matches!(self.gesture, Some(Gesture::Carry { .. }));
+        let indices = 0..if is_carrying { self.shown.len() } else { 0 };
+        indices.filter_map(|index| {
+            let (pedal, center) = self.ghost(index)?;
+            let face = pedal.view.face;
+            Some((Placement { face, center }, pedal.center.value))
+        })
+    }
+
     /// Lifts a pedal, or a split with everything in it.
     pub(super) fn pick_up(&mut self, key: Key, start: Vec2) {
         let Some(index) = self.index(key) else { return };
+        self.ghosts = Spring::default();
         self.times_raised += 1;
         self.speed = Vec2::ZERO;
         let center = self.pedals[index].center.value;
@@ -337,7 +355,7 @@ impl Board {
                 Some(pedal) => pedal,
                 None => {
                     let mut guests = self.guest.iter_mut().flat_map(|guest| &mut guest.pedals);
-                    match guests.nth(token.pedal.wrapping_sub(GUEST)) {
+                    match guests.nth(guest_index(token.pedal)) {
                         Some(pedal) => pedal,
                         None => continue,
                     }
@@ -366,6 +384,7 @@ impl Board {
             self.leads[1].target = Vec2::new(self.size.x + LEAD, y(slots.last()));
         }
         (self.shown, self.slots) = (shown, slots);
+        self.connect();
     }
 
     /// Size and socket height of the boxes at both ends.
@@ -403,6 +422,9 @@ impl Board {
             .reserve(count.saturating_sub(self.landings.len()));
         self.shown.reserve(count.saturating_sub(self.shown.len()));
         self.slots.reserve(count.saturating_sub(self.slots.len()));
+        let layers = 2 * (count + self.leaving.len());
+        self.drawing_order
+            .reserve(layers.saturating_sub(self.drawing_order.len()));
         let lanes = count.saturating_sub(self.empty_lanes.len());
         self.empty_lanes.reserve(lanes);
     }
@@ -603,7 +625,6 @@ impl Board {
             self.set_group_down();
         }
         self.arrange();
-        self.connect();
     }
 
     /// Ends carrying the guest at token `index` of the line.

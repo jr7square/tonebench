@@ -239,7 +239,9 @@ impl Shell {
     pub(super) fn overlays(&mut self, ui: &Ui, clear: Rect) {
         let ctx = ui.ctx().clone();
         if let Some((effect, on_board)) = self.stage.carried() {
-            if !on_board {
+            if on_board {
+                self.landing_marks(ui, clear);
+            } else {
                 carried_picture(&ctx, effect);
             }
             return;
@@ -250,6 +252,7 @@ impl Shell {
         }
         self.tapes(ui, clear);
         if self.stage.is_dragging() {
+            self.landing_marks(ui, clear);
             return;
         }
         if let Some(id) = self.selected
@@ -271,6 +274,28 @@ impl Shell {
         }
         self.readout(ui, &ctx, clear);
         self.footswitch_hint(&ctx, clear);
+    }
+
+    /// Outlines the places where gear being dragged would land.
+    fn landing_marks(&self, ui: &Ui, clear: Rect) {
+        // The gear is above the board, and so above the marks.
+        let held = self.stage.landing_rects().map(|[_, held]| held.expand(4.0));
+        let held = held.reduce(Rect::union).unwrap_or(Rect::NOTHING);
+        let around = [
+            Rect::everything_above(held.top()),
+            Rect::everything_below(held.bottom()),
+            Rect::everything_left_of(held.left()).intersect(level(held)),
+            Rect::everything_right_of(held.right()).intersect(level(held)),
+        ];
+        for [place, _] in self.stage.landing_rects() {
+            for part in around {
+                let painter = ui.painter_at(clear.intersect(part));
+                let place = place.expand(7.0);
+                painter.rect_filled(place, 14, style::ACCENT.gamma_multiply(0.07));
+                let ring = Stroke::new(2.5, style::ACCENT);
+                painter.rect_stroke(place, 14, ring, StrokeKind::Middle);
+            }
+        }
     }
 
     /// Says what the footswitch of a split does, which is not what others do.
@@ -703,8 +728,11 @@ impl Shell {
     }
 }
 
-/// What a screen reader says about a block.
-/// What switching a split does. Like an A/B box, it then plays only one lane.
+/// The strip of the window beside a rectangle.
+fn level(rect: Rect) -> Rect {
+    Rect::everything_below(rect.top()).intersect(Rect::everything_above(rect.bottom()))
+}
+
 /// Shows and changes whether a block is mono or stereo.
 fn stereo_switch(ui: &mut Ui, stereo: bool) -> egui::Response {
     const HALF: f32 = 52.0;
@@ -736,6 +764,7 @@ fn stereo_switch(ui: &mut Ui, stereo: bool) -> egui::Response {
     response.on_hover_ui(|ui| style::hint(ui, label, "M"))
 }
 
+/// What switching a split does. Like an A/B box, it then plays only one lane.
 fn split_switch(bypassed: bool) -> &'static str {
     if bypassed {
         "Play both lanes"
@@ -744,6 +773,7 @@ fn split_switch(bypassed: bool) -> &'static str {
     }
 }
 
+/// What a screen reader says about a block.
 fn spoken_place(chain: &[Block], block: &Block) -> String {
     let place = lanes::place(chain, block.id).unwrap_or_default();
     let count = lanes::children(chain, place.lane).count();

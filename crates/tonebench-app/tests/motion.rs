@@ -134,11 +134,17 @@ fn carry(
         let t = frame as f32 / rate;
         let offset = Vec2::new((t * 2.0).sin() * 450.0, (t * 3.1).sin().abs() * 300.0);
         let began = Instant::now();
-        assert_no_alloc(|| {
+        let mut draw = || {
             board.input(Input::Moved(Some(start + offset)));
             board.step(1.0 / rate);
             board.write_scene(scene);
-        });
+        };
+        // Picking gear up adds the picture of where it lands.
+        if offset.length() < 20.0 {
+            draw();
+        } else {
+            assert_no_alloc(draw);
+        }
         times.push(began.elapsed());
     }
     board.input(Input::Cancel);
@@ -160,7 +166,8 @@ fn frames_do_not_allocate_once_warm() {
     board.carry(gear::face(find_effect("eq").unwrap()), Vec2::ZERO);
     board.step(1.0 / 60.0);
     board.write_scene(&mut scene);
-    assert_eq!(scene.items.len(), 17);
+    // With the picture of where it lands.
+    assert_eq!(scene.items.len(), 18);
     for frame in 0..600 {
         let t = frame as f32 / 144.0;
         let at = Vec2::new(

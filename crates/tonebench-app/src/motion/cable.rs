@@ -4,6 +4,10 @@
 //! wide bends through the space between rows when the chain wraps. A real lead is
 //! too stiff to swing. It goes along with the gear it is plugged into, and what
 //! is left between its shape and the route fades without ever overshooting.
+//!
+//! No cable is ever dragged across the board. It is unplugged when gear is picked
+//! up or trades places, slips back to the gear at its other end, and is plugged
+//! in again once everything is where it belongs.
 
 use glam::{FloatExt, Vec2, Vec3, Vec4};
 use tonebench_engine::{BlockId, Side};
@@ -29,11 +33,14 @@ const BEND: f32 = 40.0;
 const DROOP: f32 = 2.5;
 /// Offset from the route too small to see.
 const REST: f32 = 0.05;
-const FLIGHT: Tuning = Tuning {
-    speed: 20.0,
+/// How a plug goes in and out.
+const REACH: Tuning = Tuning {
+    speed: 34.0,
     damping: 1.0,
-    rest: 0.02,
+    rest: 0.01,
 };
+/// The shortest part of a cable worth drawing.
+const STUB: f32 = 0.03;
 const TINT: Tuning = Tuning {
     speed: 14.0,
     damping: 1.0,
@@ -105,10 +112,12 @@ pub(super) struct Cable {
     pub source: Option<Socket>,
     /// The input it is plugged into, or the amplifier.
     pub target: Option<Socket>,
-    /// Whether it is coiled up at its source instead of plugged in.
-    pub coiled: bool,
-    /// Offset of the target plug while it moves to another socket.
-    flight: Spring<Vec2>,
+    /// Where it belongs, if it is to be plugged in at all.
+    wanted: Option<Option<Socket>>,
+    /// How much of it is out, from zero to one. It is plugged in with one.
+    reach: Spring<f32>,
+    /// Whether the end that stays plugged in is the one at the target.
+    from_target: bool,
     /// Colour outside of any lane.
     plain: Vec3,
     color: Spring<Vec3>,
@@ -124,14 +133,15 @@ pub(super) struct Cable {
 }
 
 impl Cable {
-    /// A cable coiled up at its source.
+    /// A cable that is not plugged in yet.
     pub fn new(source: Option<Socket>, from: Vec3, color: usize) -> Self {
         let points = [from.truncate(); POINTS];
         Self {
             source,
             target: source,
-            coiled: true,
-            flight: Spring::default(),
+            wanted: None,
+            reach: Spring::default(),
+            from_target: false,
             plain: COLORS[color % COLORS.len()],
             color: Spring::at(COLORS[color % COLORS.len()]),
             pair: Spring::default(),
@@ -155,7 +165,7 @@ impl Cable {
     /// Takes on the colour of the lane it is in, over time unless it is new.
     pub fn tint(&mut self, lane: Option<Side>, is_new: bool) {
         self.color.target = lane.map_or(self.plain, lane_color);
-        if is_new {
+        if is_new || self.is_away() {
             self.color.snap();
         }
     }
@@ -164,7 +174,7 @@ impl Cable {
     /// new.
     pub fn pair_up(&mut self, stereo: bool, is_new: bool) {
         self.pair.target = if stereo { 1.0 } else { 0.0 };
-        if is_new {
+        if is_new || self.is_away() {
             self.pair.snap();
         }
     }
@@ -188,43 +198,98 @@ impl Cable {
         }
     }
 
-    /// Lies at rest between `ends`.
+    /// Lies at rest between `ends`, plugged in.
     pub fn lay(&mut self, ends: Ends) {
+        self.wanted = Some(self.target);
+        self.reach = Spring::at(1.0);
         self.plan(ends);
         self.settle();
     }
 
-    /// Moves the plug from where it is to the socket at `to`.
-    pub fn plug_into(&mut self, target: Option<Socket>, to: Vec3) {
-        self.target = target;
-        self.coiled = false;
-        self.flight.value = self.ends.to.truncate() - to.truncate();
+    /// Decides where it belongs, or that it is to be left unplugged.
+    pub fn want(&mut self, target: Option<Option<Socket>>) {
+        self.wanted = target;
     }
 
-    /// Pulls the plug back to the source, at `from`.
-    pub fn coil_up(&mut self, from: Vec3) {
-        self.plug_into(self.source, from);
-        self.coiled = true;
-        self.pair.target = 0.0;
+    pub fn is_wanted(&self) -> bool {
+        self.wanted.is_some()
     }
 
-    /// Applies the plug's flight, which arcs over the board.
-    fn fly(&self, mut ends: Ends) -> Ends {
-        let offset = self.flight.value;
-        ends.to += offset.extend((offset.length() * 0.2).min(25.0));
-        ends
+    /// Whether it leads to where it belongs.
+    pub fn is_bound_for_target(&self) -> bool {
+        self.wanted == Some(self.target)
+    }
+
+    /// Whether nothing of it is to be seen.
+    pub fn is_hidden(&self) -> bool {
+        self.reach.value <= STUB
+    }
+
+    /// Whether it is unplugged and has gone.
+    pub fn is_away(&self) -> bool {
+        !self.is_plugged() && self.is_hidden()
+    }
+
+    /// Whether both of its plugs are in, or on their way.
+    pub fn is_plugged(&self) -> bool {
+        self.reach.target > 0.0
+    }
+
+    /// Pulls one plug out. The other one stays in.
+    pub fn unplug(&mut self, from_target: bool) {
+        if self.is_plugged() {
+            self.reach.target = 0.0;
+            self.from_target = from_target;
+        }
+    }
+
+    /// Goes back in, if it is at the socket where it belongs. Returns whether it
+    /// has changed.
+    pub fn plug_in(&mut self) -> bool {
+        if self.is_plugged() || !self.is_bound_for_target() {
+            return false;
+        }
+        if self.is_away() {
+            self.from_target = false;
+        }
+        self.reach.target = 1.0;
+        true
+    }
+
+    /// Goes to another socket while nobody can see it.
+    pub fn retarget(&mut self) {
+        if let Some(wanted) = self.wanted
+            && self.is_away()
+        {
+            self.target = wanted;
+        }
     }
 
     /// Returns whether it is still moving.
     pub fn step(&mut self, ends: Ends, clock: Clock) -> bool {
-        let mut flying = clock.advance(&mut self.flight, &FLIGHT);
-        flying |= clock.advance(&mut self.color, &TINT);
-        flying |= clock.advance(&mut self.pair, &TINT);
-        let ends = self.fly(ends);
+        let was_hidden = self.is_hidden();
+        let mut changing = clock.advance(&mut self.reach, &REACH);
+        changing |= clock.advance(&mut self.color, &TINT);
+        changing |= clock.advance(&mut self.pair, &TINT);
+        if !self.is_plugged() {
+            // Whatever the loose end was plugged into, it goes its own way.
+            let distance = if self.from_target {
+                ends.to - self.ends.to
+            } else {
+                ends.from - self.ends.from
+            };
+            self.move_by(distance);
+            self.awake = false;
+            return changing;
+        }
+        if was_hidden {
+            self.plan(ends);
+            self.settle();
+        }
         if ends != self.ends {
             let apart = (ends.shape() - self.shape).abs().max_element();
             if ends.carried && self.ends.carried && apart < REST {
-                self.move_by((ends.from - self.ends.from).truncate());
+                self.move_by(ends.from - self.ends.from);
                 self.ends = ends;
             } else {
                 self.follow(ends);
@@ -233,11 +298,11 @@ impl Cable {
             }
         }
         if !self.awake {
-            return flying;
+            return changing;
         }
         if clock.reduced || clock.seconds > LONGEST_FRAME {
             self.settle();
-            return flying;
+            return changing;
         }
         let left = (-EASE * clock.seconds).exp();
         for (point, route) in self.points.iter_mut().zip(&self.route) {
@@ -246,7 +311,7 @@ impl Cable {
         if is_close(&self.points, &self.route, REST) {
             self.settle();
         }
-        flying || self.awake
+        changing || self.awake
     }
 
     fn plan(&mut self, ends: Ends) {
@@ -255,11 +320,13 @@ impl Cable {
         self.length = trace(&ends, &mut self.route);
     }
 
-    /// Goes along with the gear at both ends, which is one group.
-    fn move_by(&mut self, distance: Vec2) {
+    /// Goes along with what it is plugged into, without changing its shape.
+    fn move_by(&mut self, distance: Vec3) {
+        self.ends.from += distance;
+        self.ends.to += distance;
         let all = [&mut self.points, &mut self.route];
         for point in all.into_iter().flatten() {
-            *point += distance;
+            *point += distance.truncate();
         }
     }
 
@@ -277,25 +344,43 @@ impl Cable {
         self.awake = false;
     }
 
-    /// Writes the cable, with its plugs exactly at `ends`.
+    /// Writes the cable, with its plugs exactly at `ends` unless one is loose.
     pub fn write(&self, ends: Ends, out: &mut scene::Cable) {
-        let ends = self.fly(ends);
+        let ends = if self.is_plugged() { ends } else { self.ends };
         let segment = self.length / (POINTS - 1) as f32;
         let low = RADIUS + ends.lift.max(0.0);
+        // It is too stiff to drop to the board right at a plug.
+        let hang = |end: f32, points: f32| {
+            let distance = points * segment / 45.0;
+            (end - low) * (-distance * distance).exp()
+        };
+        let last = (POINTS - 1) as f32;
+        let reach = self.reach.value.clamp(0.0, 1.0);
         out.radius = RADIUS;
         out.color = self.color.value;
+        // Without points there is nothing to draw, and their space is kept.
         out.points.clear();
+        if self.is_hidden() {
+            return;
+        }
         out.points.extend((0..POINTS).map(|i| {
-            // It is too stiff to drop to the board right at a plug.
-            let hang = |end: f32, points: usize| {
-                let distance = points as f32 * segment / 45.0;
-                (end - low) * (-distance * distance).exp()
+            let along = if self.from_target {
+                last - (last - i as f32) * reach
+            } else {
+                i as f32 * reach
             };
-            let height = hang(ends.from.z, i).max(hang(ends.to.z, POINTS - 1 - i));
-            self.points[i].extend(low + height)
+            let (before, share) = ((along as usize).min(POINTS - 2), along.fract());
+            let share = if along >= last { 1.0 } else { share };
+            let point = self.points[before].lerp(self.points[before + 1], share);
+            let height = hang(ends.from.z, along).max(hang(ends.to.z, last - along));
+            point.extend(low + height)
         }));
-        out.points[0] = ends.from;
-        out.points[POINTS - 1] = ends.to;
+        if self.from_target || reach >= 1.0 {
+            out.points[POINTS - 1] = ends.to;
+        }
+        if !self.from_target || reach >= 1.0 {
+            out.points[0] = ends.from;
+        }
     }
 }
 
@@ -304,6 +389,9 @@ impl Cable {
 pub(super) fn split(first: &mut scene::Cable, second: &mut scene::Cable, spread: f32) {
     second.clone_from(first);
     let count = first.points.len();
+    if count == 0 {
+        return;
+    }
     let line = |i: usize| second.points[i].truncate();
     // Between the plugs they lie closer together than their sockets.
     let mut along = [0.0; POINTS];

@@ -767,9 +767,15 @@ fn a_new_split_is_carried_in_with_both_boxes() {
             .map(|item| item.pose.center)
             .collect();
         assert_close(ghosts[0].midpoint(ghosts[1]), rig.pointer, 0.01);
-        assert_eq!(rig.scene().cables.len(), rig.board.line.len() + 3);
+        let is_seen = |cable: &&scene::Cable| !cable.points.is_empty();
         rig.settle();
-        let before = rig.scene();
+        // The new split has two of its own, and one is unplugged to make way.
+        let cables = rig.scene().cables;
+        let seen = cables.iter().filter(is_seen).count();
+        assert_eq!(seen, rig.board.line.len() + 2);
+        rig.settle();
+        let mut before = rig.scene();
+        before.items.retain(|item| item.pose.opacity > 0.9);
         rig.input(Input::Released);
         assert!(rig.board.guest.is_none(), "not adopted");
         assert_eq!(picture(&rig.blocks), ".[.|[|]].");
@@ -799,7 +805,7 @@ fn a_new_split_off_the_board_leaves_no_trace() {
     assert_eq!((rig.scene().items.len(), rig.scene().cables.len()), (2, 3));
     rig.input(Input::Moved(Some(before[0].2)));
     rig.frame();
-    assert_eq!((rig.scene().items.len(), rig.scene().cables.len()), (4, 5));
+    assert_eq!((rig.scene().items.len(), rig.scene().cables.len()), (6, 5));
     rig.input(Input::Cancel);
     rig.settle();
     assert_eq!((rig.scene().items.len(), rig.scene().cables.len()), (2, 3));
