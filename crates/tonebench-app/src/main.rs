@@ -1,5 +1,9 @@
 //! Tonebench desktop application.
 
+// Windows opens a console next to programs that do not say they have windows of
+// their own. Debug builds keep it, for their messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
@@ -50,8 +54,23 @@ fn main() -> Result<()> {
     } else if args.bench {
         offscreen::bench(args.size, args.scale, args.preset)
     } else {
-        run(args.preset)
+        let result = run(args.preset);
+        #[cfg(windows)]
+        if let Err(error) = &result {
+            show(error);
+        }
+        result
     }
+}
+
+/// Shows why the program ends, as there is no console to print it to.
+#[cfg(windows)]
+fn show(error: &anyhow::Error) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Tonebench cannot run")
+        .set_description(format!("{error:#}"))
+        .show();
 }
 
 fn run(preset: Option<PathBuf>) -> Result<()> {

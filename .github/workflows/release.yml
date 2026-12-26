@@ -138,6 +138,11 @@ jobs:
             $process = Start-Process "$folder/$($run[0])" $run[1] -Wait -PassThru -NoNewWindow
             if ($process.ExitCode -ne 0) { throw "$($run[0]) ended with $($process.ExitCode)" }
           }
+          # Windows opens a console for a program with any other subsystem than 2.
+          $bytes = [IO.File]::ReadAllBytes("$folder/tonebench-app.exe")
+          $header = [BitConverter]::ToInt32($bytes, 0x3c)
+          $subsystem = [BitConverter]::ToUInt16($bytes, $header + 0x5c)
+          if ($subsystem -ne 2) { throw "tonebench-app.exe opens a console" }
 
       - uses: actions/upload-artifact@v4
         with:
