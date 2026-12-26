@@ -248,6 +248,36 @@ fn the_dashboard_opens_for_gear_that_is_too_small() {
 }
 
 #[test]
+fn nothing_moves_under_a_button_that_is_held() {
+    let mut harness = window(USUAL, &RIG);
+    let before = rects(&harness);
+    let at = before[6].left_center() + vec2(4.0, 0.0);
+    press(&mut harness, at);
+    for _ in 0..30 {
+        harness.frame();
+    }
+    assert_eq!(harness.shell.selected, Some(id(&harness, 6)));
+    assert_eq!(open_for(&harness), None);
+    assert_eq!(rects(&harness)[0], before[0]);
+    release(&mut harness, at);
+    assert_eq!(open_for(&harness), Some(id(&harness, 6)));
+}
+
+#[test]
+fn zooming_with_the_keyboard_keeps_the_selected_gear_in_sight() {
+    for index in [0, 3, RIG.len() - 1] {
+        let mut harness = window(USUAL, &RIG);
+        harness.shell.selected = Some(id(&harness, index));
+        harness.settle().unwrap();
+        for _ in 0..6 {
+            command(&mut harness, Key::Equals);
+        }
+        let (board, rect) = (harness.shell.board_area, rects(&harness)[index]);
+        assert!(board.contains(rect.center()), "{index}: {rect} in {board}");
+    }
+}
+
+#[test]
 fn the_dashboard_does_not_come_and_go_at_the_edge() {
     let mut harness = window(USUAL, &RIG[..3]);
     let first = id(&harness, 0);

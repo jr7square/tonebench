@@ -384,3 +384,41 @@ fn knob_of(part: &PartKind) -> Option<usize> {
 fn value_text(spec: &ParamSpec, value: f32, note: Option<Note>) -> String {
     note.map_or_else(|| value::format(spec, value), tempo::name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{drag, harness, press, release};
+
+    #[test]
+    fn a_knob_comes_to_rest_where_its_value_is() {
+        let mut harness = harness(&["delay"]);
+        let (time, middle) = (0, pos2(0.0, 0.0));
+        let id = harness.shell.session.chain()[0].id;
+        harness
+            .shell
+            .session
+            .set_note(id, time, Some(Note::DOTTED_EIGHTH));
+        harness.shell.stage.view.zoom_to(30.0, middle, true);
+        harness.shell.selected = Some(id);
+        harness.settle().unwrap();
+
+        // Not far enough for the next note.
+        let knob = harness.shell.dashboard.knob_rect(time).unwrap().center();
+        press(&mut harness, knob);
+        drag(&mut harness, knob, knob - vec2(0.0, 5.0));
+        release(&mut harness, knob - vec2(0.0, 5.0));
+        let block = harness.shell.session.block(id).unwrap();
+        assert_eq!(
+            harness.shell.session.note(id, time).unwrap().0,
+            Note::DOTTED_EIGHTH
+        );
+        let shown = {
+            let mut scene = Scene::default();
+            harness.shell.dashboard.board.write_scene(&mut scene);
+            scene.items[0].controls.knobs[time]
+        };
+        let wanted = block.travels()[time];
+        assert!((shown - wanted).abs() < 1e-3, "{shown} instead of {wanted}");
+    }
+}

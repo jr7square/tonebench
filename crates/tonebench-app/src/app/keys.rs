@@ -241,21 +241,6 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
         ],
     ),
     (
-        "Board",
-        &[
-            (&["CMD+PLUS", "CMD+\u{2212}"], "Zoom in or out"),
-            (&["CMD+Wheel"], "Zoom to the pointer"),
-            (&["CMD+0"], "Fit the whole chain"),
-        ],
-    ),
-    (
-        "Tempo",
-        &[
-            (&["B"], "Tap the tempo"),
-            (&["N"], "Control follows the tempo"),
-        ],
-    ),
-    (
         "Preset",
         &[
             (&["CMD+Z"], "Undo"),
@@ -267,6 +252,21 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
             (&["PgUp", "PgDn"], "Previous or next preset"),
             (&["A"], "Audio settings"),
             (&["T"], "Tuner"),
+        ],
+    ),
+    (
+        "Tempo",
+        &[
+            (&["B"], "Tap the tempo"),
+            (&["N"], "Control follows the tempo"),
+        ],
+    ),
+    (
+        "Board",
+        &[
+            (&["CMD+PLUS", "CMD+\u{2212}"], "Zoom in or out"),
+            (&["CMD+Wheel"], "Zoom to the pointer"),
+            (&["CMD+0"], "Fit the whole chain"),
         ],
     ),
 ];
