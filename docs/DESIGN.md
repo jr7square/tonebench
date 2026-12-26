@@ -122,10 +122,19 @@ It finds the period, then fits the partials of a stiff string and reports the fi
 
 At the first start, a few presets are copied into the library. They are ordinary
 presets from then on. The captures and cabinets that come with them are there to
-choose from as well, so missing ones are put back at every start.
+choose from as well, so missing ones are put back at every start, and so are ones that
+were cut short. If the first start is interrupted, the next one adds the rest.
 
 Presets are TOML files in `presets`. Deleted ones move to `presets/deleted`. Edits
 that were not saved are kept in `drafts`, which is also how work survives a crash.
+
+The last copy of an edit is only deleted once the edit is somewhere else on disk. So
+closing without saving waits until the edits are kept. If they cannot be, as on a full
+disk, the player reads why and chooses to try again, to close anyway or to stay.
+
+A preset stores the hash of every file it plays, also if it is saved before they are
+loaded. Work on files runs on threads of its own. A bug there is reported and costs one
+operation, not all later ones.
 A `.tonebench` file is a ZIP holding `preset.toml` and its captures; paths inside
 it are never used as paths on disk.
 

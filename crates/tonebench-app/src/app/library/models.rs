@@ -21,7 +21,7 @@ use tonebench_engine::{BlockId, PresetBlock};
 
 use super::{
     NoticeAction,
-    bundle::{Limited, Unpacked, copy},
+    bundle::{Limited, Unpacked, copy, hash_of},
     folder::{self, Known, look_in, place_among_deleted, safe_name, stem},
     starter,
 };
@@ -30,7 +30,7 @@ use crate::{
         Shell,
         document::Popup,
         effects,
-        files::{Dialog, Done},
+        files::{Dialog, Done, attempt},
         sentence,
     },
     gear::{self, Look},
@@ -74,14 +74,7 @@ impl Model {
     /// Finds out about a file. Reads all of it.
     fn read(path: &Path) -> Result<Self, String> {
         let effect = effects::for_file(path).ok_or("not a capture or cabinet")?;
-        let explain = |error: io::Error| error.to_string();
-        // Opening a pipe would wait for ever.
-        if !fs::metadata(path).map_err(explain)?.is_file() {
-            return Err("not a file".to_owned());
-        }
-        let mut total = 0;
-        let file = fs::File::open(path).map_err(explain)?;
-        let sha256 = copy(Limited::new(file, &mut total), &mut io::sink()).map_err(explain)?;
+        let sha256 = hash_of(path).map_err(|error| error.to_string())?;
         let about = if effect.id == "nam" {
             about_nam(path).map_err(|error| error.to_string())?
         } else {
@@ -264,7 +257,10 @@ impl Shelf {
     fn scan(&mut self) -> Vec<Arc<Model>> {
         let wanted = |path: &Path| effects::for_file(path).is_some();
         let found = look_in(&self.folder(), &mut self.known, wanted, |path| {
-            Some(Model::read(path).map(Arc::new))
+            // One strange file must not hide all the others.
+            let model = attempt(|| Model::read(path));
+            let model = model.unwrap_or_else(|| Err("cannot be read".to_owned()));
+            Some(model.map(Arc::new))
         });
         let mut models: Vec<_> = (found.unwrap_or_default().iter())
             .filter_map(|found| found.as_ref().as_ref().ok().cloned())
@@ -362,10 +358,7 @@ impl Shell {
             return;
         };
         self.files.with_models(move |_| {
-            if let Err(error) = starter::install(&root) {
-                eprintln!("cannot add the included presets: {error}");
-            }
-            Done::Nothing
+            starter::install(&root).map_or_else(Done::NoStarter, |()| Done::Nothing)
         });
     }
 

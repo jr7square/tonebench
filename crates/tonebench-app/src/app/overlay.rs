@@ -716,6 +716,21 @@ impl Shell {
                     Some(Answer::Cancel) => self.stay(),
                 }
             }
+            Some(Popup::Unkept(leave, reason)) => {
+                let reason = sentence(&reason);
+                let question = Question {
+                    title: format!("Your edits to {} cannot be kept", self.document.name),
+                    text: format!("{reason}. If you close now, you may lose the latest.").into(),
+                    yes: "Try again",
+                    no: Some("Close anyway"),
+                };
+                match question.ask(ctx) {
+                    None => self.popup = Some(Popup::Unkept(leave, reason)),
+                    Some(Answer::Yes) => self.leave_anyway(ctx, leave),
+                    Some(Answer::No) => self.close_anyway(ctx, &leave),
+                    Some(Answer::Cancel) => self.stay(),
+                }
+            }
             Some(Popup::Overwrite(replacing)) => {
                 let question = Question {
                     title: format!("Replace {}?", replacing.file_name()),
