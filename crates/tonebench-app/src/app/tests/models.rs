@@ -36,7 +36,7 @@ pub(super) fn start(root: &Path, effects: &[&str]) -> Harness {
     start_at(root, effects, [2560, 2400])
 }
 
-fn start_at(root: &Path, effects: &[&str], size: [u32; 2]) -> Harness {
+pub(super) fn start_at(root: &Path, effects: &[&str], size: [u32; 2]) -> Harness {
     starter::install(root).unwrap();
     let mut harness = Harness::with_store(size, SCALE, Store::at(root.to_owned()));
     harness.settle().unwrap();
@@ -65,14 +65,14 @@ fn is_shown(harness: &Harness, label: &str) -> bool {
 }
 
 /// Presses "Add model" and answers the dialog.
-fn add(harness: &mut Harness, button: &str, files: &[PathBuf]) {
+pub(super) fn add(harness: &mut Harness, button: &str, files: &[PathBuf]) {
     if !is_shown(harness, button) {
         let kind = if button.contains("amp") {
             Kind::Amp
         } else {
             Kind::Cab
         };
-        click(harness, kind.plural());
+        click_section(harness, kind);
     }
     click(harness, button);
     let Some(Dialog::Models { purpose, .. }) = harness.shell.take_dialog() else {
@@ -85,7 +85,7 @@ fn add(harness: &mut Harness, button: &str, files: &[PathBuf]) {
 }
 
 /// A capture that is unlike all others, by a different name.
-fn capture_called(folder: &Path, name: &str) -> PathBuf {
+pub(super) fn capture_called(folder: &Path, name: &str) -> PathBuf {
     let path = folder.join(name);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut text = fs::read_to_string(capture()).unwrap();
@@ -133,7 +133,7 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     let looks: HashSet<_> = models.iter().filter_map(|model| model.look).collect();
     assert_eq!(looks.len(), AMPS.len() + CABS.len());
 
-    click(&mut harness, "Amps");
+    click_section(&mut harness, Kind::Amp);
     for amp in AMPS {
         find(&harness, amp);
     }
@@ -147,7 +147,6 @@ fn what_comes_with_the_application_is_listed_and_plays_after_one_click() {
     let nam = harness.shell.session.chain()[0].effect;
     assert_eq!(looks_like, gear::captured_face(nam, Look::Plexi).size);
 
-    click(&mut harness, "Amps");
     click_gear(&mut harness, "4x12 Closed Back");
     assert_eq!(chain(&harness), ["nam", "cab"]);
     is_ready(&mut harness, 1);
@@ -540,7 +539,7 @@ fn frames_with_many_models() {
         times.sort();
         println!("{state}: median {:?}, 99% {:?}", times[100], times[198]);
         if state == "closed" {
-            click(&mut harness, "Amps");
+            click_section(&mut harness, Kind::Amp);
         }
     }
 }
@@ -566,11 +565,9 @@ fn pictures() {
     click_gear(&mut harness, "British Crunch");
     is_ready(&mut harness, 1);
     draw(&gpu, &mut harness, "1-amps");
-    click(&mut harness, "Amps");
     click_gear(&mut harness, "4x12 Closed Back");
     is_ready(&mut harness, 2);
     draw(&gpu, &mut harness, "2-cabs");
-    click(&mut harness, "Cabs");
     let files = [
         "Mesa DualRec Red Ch3.nam",
         "JCM800_2203 bright.nam",
@@ -607,7 +604,7 @@ fn pictures() {
     let size = [1216, 768];
     let gpu = Gpu::new(size, SCALE).unwrap();
     let mut harness = start_at(root.path(), &[], size);
-    click(&mut harness, "Amps");
+    click_section(&mut harness, Kind::Amp);
     draw(&gpu, &mut harness, "9-narrow-empty");
     click(&mut harness, "British Crunch");
     is_ready(&mut harness, 0);

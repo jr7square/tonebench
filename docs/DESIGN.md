@@ -131,8 +131,8 @@ it are never used as paths on disk.
 
 ## Amps and cabs
 
-The drawer lists every amp and cab by itself, and none of them is ever an empty block
-that asks for a file. The list is the folder `captures` (`app/library/models.rs`): what
+The sections Amps and Cabs list every one by itself, and none of them is ever an empty
+block that asks for a file. The list is the folder `captures` (`app/library/models.rs`): what
 comes with the application, what imported presets brought, and what the player added.
 
 - **Add model**, or dropping a file on the window, copies the file there, so that it
@@ -150,6 +150,18 @@ comes with the application, what imported presets brought, and what the player a
 ## Interface
 
 The interface is a main feature, not a skin over the engine.
+
+### Gear drawer
+
+- The drawer lists its sections, such as Amps and Overdrives, all in sight at once.
+  Clicking one opens a second panel beside the list with what is in it; clicking another
+  changes what that panel shows, and clicking the open one closes it (`app/drawer.rs`).
+- The second panel scrolls on its own and remembers how far for each section.
+- A search looks through everything and shows what it found in the second panel. Clearing
+  it leads back to the section that was open.
+- In a window without room for both panels and the board, the list shrinks to its icons
+  while the second panel is open, and the search moves over to that panel.
+- The board gets its new room at once and glides there while the panel slides out.
 
 ### Real hardware
 
@@ -221,6 +233,8 @@ A chain is one picture. It should be seen as a whole, and still be playable.
   turned by accident. It goes again above 56 %, so sizes in between do not make it flicker.
 - What decides about the dashboard is the zoom without it. The board does get smaller to
   make room, but keeps its rows, and this can never be a reason to close it.
+- While the drawer is open, the dashboard shows only if every section of the drawer still
+  fits above it. In smaller windows it waits until the drawer is closed.
 - The dashboard is a board with one piece of gear on it, made of the same knobs in the
   same lettering. So turning, fine adjustment, the wheel, reset and undo steps are not
   just alike, they are the same code. It has a renderer of its own, which shares

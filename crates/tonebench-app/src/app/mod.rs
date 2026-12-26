@@ -10,6 +10,7 @@ mod audio_panel;
 mod chrome;
 mod dashboard;
 mod document;
+mod drawer;
 pub mod effects;
 pub mod files;
 pub mod keys;
@@ -49,9 +50,9 @@ use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
 
 use self::{
     audio::Audio,
-    chrome::{Drawer, Goal},
     dashboard::Dashboard,
     document::{Document, Popup},
+    drawer::{Drawer, Goal},
     effects::engine,
     files::{Dialog, Files},
     keys::Command,
@@ -101,8 +102,10 @@ pub struct Shell {
     library: Library,
     document: Document,
     drawer: Option<Drawer>,
-    /// Kinds of gear that are unfolded in the drawer.
-    open_groups: Vec<Kind>,
+    /// Whether the dashboard would leave all sections of the drawer in sight.
+    has_dashboard_room: bool,
+    /// The kind of gear that the drawer shows beside its list.
+    open_section: Option<Kind>,
     popup: Option<Popup>,
     tempo: Tempo,
     /// Takes the place of the board while it is open.
@@ -177,7 +180,8 @@ impl Shell {
             tapes: Vec::new(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
-            open_groups: Vec::new(),
+            has_dashboard_room: false,
+            open_section: None,
             popup: None,
             tempo: Tempo::default(),
             tuner: None,
@@ -289,6 +293,8 @@ impl Shell {
     fn make_room(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         let free = ui.available_rect_before_wrap();
         let height = Dashboard::height(area.height());
+        self.has_dashboard_room =
+            self.drawer.is_none() || free.height() - height >= Drawer::least_height();
         let place = free.with_min_y(free.bottom() - height);
         self.dashboard.set_place(place);
         let clear = if self.tuner.is_none() {
@@ -318,7 +324,8 @@ impl Shell {
         let wanted = if self.is_holding() || self.stage.carried().is_some() {
             before
         } else {
-            (self.selected).filter(|_| self.stage.is_far() && self.tuner.is_none())
+            let is_wanted = self.stage.is_far() && self.tuner.is_none() && self.has_dashboard_room;
+            self.selected.filter(|_| is_wanted)
         };
         let block = wanted.and_then(|id| self.session.block(id));
         let block = block.map(|block| (block, self.stage.boxes(block.id)));

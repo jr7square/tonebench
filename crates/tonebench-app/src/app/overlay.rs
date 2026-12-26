@@ -17,8 +17,8 @@ use tonebench_engine::{BlockId, Lane, SPLIT, Side};
 
 use super::{
     Shell, block_widget,
-    chrome::Goal,
     document::Popup,
+    drawer::Goal,
     focus_on,
     keys::{self, Command, HELP, Shortcut},
     knob_widget,

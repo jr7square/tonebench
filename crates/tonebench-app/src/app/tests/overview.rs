@@ -131,11 +131,31 @@ fn the_drawer_takes_its_room_from_the_chain() {
     let mut harness = window(USUAL, &RIG);
     let wide = percent(&harness);
     key(&mut harness, Key::G);
+    // The list alone may fit beside the chain.
+    assert!(percent(&harness) <= wide);
+    click_section(&mut harness, Kind::Reverb);
     assert!(percent(&harness) < wide);
     let board = harness.shell.board_area;
     assert!(board.left() > 300.0);
     for rect in rects(&harness) {
         assert!(board.contains_rect(rect), "{rect} in {board}");
+    }
+}
+
+#[test]
+fn the_dashboard_waits_while_it_would_cover_the_drawer() {
+    for (size, has_room) in [(USUAL, true), ([1077, 644], false)] {
+        let mut harness = window(size, &RIG);
+        click_block(&mut harness, 1);
+        assert!(harness.shell.dashboard.block().is_some(), "{size:?}");
+        key(&mut harness, Key::G);
+        let is_shown = harness.shell.dashboard.block().is_some();
+        assert_eq!(is_shown, has_room, "{size:?}");
+        // The last section can be clicked either way.
+        click_section(&mut harness, Kind::Utility);
+        assert_eq!(harness.shell.open_section, Some(Kind::Utility), "{size:?}");
+        key(&mut harness, Key::G);
+        assert!(harness.shell.dashboard.block().is_some(), "{size:?}");
     }
 }
 
