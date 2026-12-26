@@ -20,6 +20,8 @@ const HEIGHT: f32 = 24.0;
 const LOW: f32 = 4.0;
 /// Width of the gear that is not covered.
 const MARGIN: f32 = 52.0;
+/// The part of the gear's height, from its lower edge, that has no lettering.
+const FREE: f32 = 0.07;
 const PAPER: Color32 = Color32::from_rgb(233, 224, 200);
 const WARNING_PAPER: Color32 = Color32::from_rgb(246, 178, 150);
 const PEN: Color32 = Color32::from_rgb(38, 34, 30);
@@ -38,7 +40,7 @@ impl Shell {
                 continue;
             };
             let id = egui::Id::unique(("tape", block.id));
-            let rect = self.tape(ui, clear, gear, block, (id, need));
+            let rect = self.tape(ui, clear, hung(gear), block, (id, need));
             self.tapes.push(rect.0);
             if rect.1 {
                 chosen = Some(block.id);
@@ -76,6 +78,13 @@ impl Shell {
         let text = tape_text(name.as_deref(), status.as_ref(), widget.1);
         tape(ui, clear, gear, &text, status.as_ref(), widget)
     }
+}
+
+/// The tape stays readable at any zoom, so on small gear it hangs over the lower
+/// edge instead of covering the lettering of the knobs.
+fn hung(gear: Rect) -> Rect {
+    let over = (HEIGHT + LOW - FREE * gear.height()).max(0.0);
+    gear.with_max_y(gear.bottom() + over)
 }
 
 fn tape_text(name: Option<&str>, status: Option<&FileStatus>, need: FileNeed) -> String {
@@ -141,4 +150,23 @@ fn tape(
     };
     response.on_hover_text(hint);
     (rect, clicked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn small_gear_keeps_its_lettering_clear_of_the_tape() {
+        for height in [80.0, 200.0, 288.0, 368.0, 900.0] {
+            let gear = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(300.0, height));
+            let top = hung(gear).bottom() - LOW - HEIGHT;
+            let lettering = gear.bottom() - FREE * height;
+            assert!(top >= lettering - 0.01, "covered at {height}");
+            // It still sticks to the gear.
+            assert!(top < gear.bottom(), "loose at {height}");
+        }
+        let large = Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(700.0, 900.0));
+        assert_eq!(hung(large), large);
+    }
 }
