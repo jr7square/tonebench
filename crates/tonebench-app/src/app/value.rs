@@ -31,6 +31,9 @@ enum Scale {
     Mode,
     /// Between left and right.
     Pan,
+    /// Where a filter works, which players know from mixing. Drives have none of it:
+    /// their knobs go from 0 to 10. So do speeds, which are in hertz as well.
+    Hertz,
     /// Echoes and gaps, which have to fit the music.
     Milliseconds,
     /// How long a reverb rings.
@@ -44,15 +47,24 @@ impl Scale {
             ("mode", _) => Self::Mode,
             ("mix" | "mixer" | "blend", _) => Self::Percent,
             ("pan_a" | "pan_b", _) => Self::Pan,
+            ("low_cut" | "high_cut" | "low_freq" | "mid_freq" | "high_freq" | "tone", "Hz") => {
+                Self::Hertz
+            }
             ("time" | "time_right" | "pre_delay", "ms") => Self::Milliseconds,
             ("decay", "s") => Self::Seconds,
             _ => Self::Dial,
         }
     }
 
-    /// How many places a normal and a fine step can land on for every whole number.
-    fn places(self) -> [f32; 2] {
+    /// How many places a normal and a fine step can land on for every whole number,
+    /// near `number`.
+    fn places(self, number: f32) -> [f32; 2] {
         match self {
+            // What the ear takes for equal steps is wider higher up.
+            Self::Hertz if number < 100.0 => [0.2, 1.0],
+            Self::Hertz if number < 1000.0 => [0.1, 1.0],
+            Self::Hertz if number < 10_000.0 => [0.01, 0.1],
+            Self::Hertz => [0.001, 0.01],
             Self::Dial | Self::Seconds => [10.0, 10.0],
             Self::Percent | Self::Switch | Self::Mode => [1.0, 1.0],
             Self::Pan => [0.2, 1.0],
@@ -92,8 +104,9 @@ fn exact_number(spec: &ParamSpec, value: f32) -> f32 {
 /// A value as the number the player sees.
 #[must_use]
 pub fn number(spec: &ParamSpec, value: f32) -> f32 {
-    let [_, fine] = Scale::of(spec).places();
-    round(exact_number(spec, value), fine)
+    let exact = exact_number(spec, value);
+    let [_, fine] = Scale::of(spec).places(exact);
+    round(exact, fine)
 }
 
 /// The value behind a number the player sees. It is within the parameter's range.
@@ -127,6 +140,9 @@ pub fn format(spec: &ParamSpec, value: f32) -> String {
             (amount, true) => format!("{amount} L"),
             (amount, false) => format!("{amount} R"),
         },
+        Scale::Hertz if number < 1000.0 => format!("{number:.0} Hz"),
+        Scale::Hertz if number < 10_000.0 => format!("{:.2} kHz", number / 1000.0),
+        Scale::Hertz => format!("{:.1} kHz", number / 1000.0),
         Scale::Milliseconds => format!("{number:.0} ms"),
         Scale::Seconds => format!("{number:.1} s"),
     }
@@ -138,7 +154,8 @@ pub fn step(spec: &ParamSpec, value: f32, up: bool, fine: bool) -> f32 {
     let scale = Scale::of(spec);
     let sign = if up { 1.0 } else { -1.0 };
     let start = number(spec, value);
-    let [coarse_places, fine_places] = scale.places();
+    // On the way down from 1 kHz, the steps are those below it.
+    let [coarse_places, fine_places] = scale.places(if up { start } else { start - 0.5 });
     let next = if fine {
         start + sign / fine_places
     } else {
@@ -150,7 +167,7 @@ pub fn step(spec: &ParamSpec, value: f32, up: bool, fine: bool) -> f32 {
         let travel = spec.to_travel(from_number(spec, start)) + sign * travel;
         let far = exact_number(spec, spec.from_travel(travel));
         let (far, near) = (
-            round(far, coarse_places),
+            round(far, scale.places(far)[0]),
             round(start + sign / coarse_places, fine_places),
         );
         if up { far.max(near) } else { far.min(near) }
@@ -192,7 +209,8 @@ pub fn parse_entry(spec: &ParamSpec, text: &str) -> Option<Entry> {
 /// Reads what a player types: a number as it is shown, such as `7.5`, or a real
 /// value with its unit, such as `3.5k`, `-6 dB` or `1,2 s`. The result is within the
 /// parameter's range. On a dial or a percentage, a number without a unit has to be on it, because
-/// someone who types 440 there does not mean all the way up.
+/// someone who types 440 there does not mean all the way up. For a filter, `3.5` is in
+/// kilohertz if it is too low to be in hertz.
 #[must_use]
 pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
     let scale = Scale::of(spec);
@@ -226,6 +244,13 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
                 Scale::Percent => (0.0..=100.0).contains(&number),
                 _ => true,
             };
+            let thousands = 1000.0 * number;
+            if scale == Scale::Hertz
+                && number < spec.min
+                && (spec.min..=spec.max).contains(&thousands)
+            {
+                return Some(thousands);
+            }
             return is_on_it.then(|| from_number(spec, number));
         }
         ("%", _) if scale == Scale::Percent => return Some(from_number(spec, number)),
@@ -244,7 +269,7 @@ pub fn parse(spec: &ParamSpec, text: &str) -> Option<f32> {
 
 #[cfg(test)]
 mod tests {
-    use tonebench_dsp::Taper;
+    use tonebench_dsp::{Kind, Taper};
 
     use super::*;
 
@@ -310,6 +335,8 @@ mod tests {
                 && whole.parse::<u8>().unwrap().to_string() == whole
         };
         for (effect, spec) in every_param() {
+            let kind = crate::app::effects::all().find(|known| known.id == effect);
+            let kind = kind.unwrap().kind;
             for value in positions(spec) {
                 let text = format(spec, value);
                 let is_good = match (spec.id, text.split_once(' ')) {
@@ -317,6 +344,17 @@ mod tests {
                         number.parse::<u16>().is_ok()
                     }
                     ("decay", Some((number, "s"))) => one_decimal(number),
+                    (_, Some((number, unit @ ("Hz" | "kHz")))) => {
+                        let is_filter = spec.name.ends_with(" Cut")
+                            || spec.name.ends_with(" Freq")
+                            || spec.name == "Tone";
+                        let is_drive = matches!(
+                            kind,
+                            Kind::Boost | Kind::Overdrive | Kind::Distortion | Kind::Fuzz
+                        );
+                        let limit = if unit == "Hz" { 1000.0 } else { 20.1 };
+                        is_filter && !is_drive && number.parse::<f32>().unwrap() < limit
+                    }
                     ("mix" | "mixer" | "blend", Some((number, "%"))) => {
                         number.parse::<u8>().is_ok_and(|number| number <= 100)
                     }
@@ -363,7 +401,7 @@ mod tests {
                 let read = parse(spec, &text).unwrap_or(f32::NAN);
                 assert_eq!(format(spec, read), text, "{what}: {value}");
                 // Half of what the last digit stands for.
-                let [_, places] = Scale::of(spec).places();
+                let [_, places] = Scale::of(spec).places(exact_number(spec, value));
                 let error = (exact_number(spec, read) - exact_number(spec, value)).abs();
                 assert!(error < 0.501 / places, "{what}: {value} became {text}");
             }
@@ -372,7 +410,7 @@ mod tests {
 
     #[test]
     fn reads_what_players_type() {
-        let mut hz = spec("tone", "Hz", 20.0, 20_000.0);
+        let mut hz = spec("tight", "Hz", 20.0, 20_000.0);
         hz.taper = Taper::Log;
         assert_eq!(parse(&hz, "0"), Some(20.0));
         assert_eq!(parse(&hz, " 10,0 "), Some(20_000.0));
@@ -395,6 +433,48 @@ mod tests {
         assert_eq!(parse(&time, "250"), Some(250.0));
         assert_eq!(parse(&time, "1.2 s"), Some(1200.0));
         assert_eq!(parse(&time, "5000"), Some(2000.0));
+    }
+
+    #[test]
+    fn filters_are_in_hertz() {
+        let find = |effect, id| {
+            let effect = crate::app::effects::all().find(|known| known.id == effect);
+            let mut params = effect.unwrap().params.iter();
+            params.find(|spec| spec.id == id).unwrap()
+        };
+        for (effect, id) in [
+            ("eq", "low_cut"),
+            ("eq", "mid_freq"),
+            ("cab", "low_cut"),
+            ("cab", "high_cut"),
+            ("delay", "tone"),
+            ("reverb", "tone"),
+            ("odeon", "low_cut"),
+        ] {
+            assert_eq!(Scale::of(find(effect, id)), Scale::Hertz, "{effect} {id}");
+        }
+        // The low cut of a drive, and a speed.
+        for (effect, id) in [("distortion", "tight"), ("chorus", "rate")] {
+            assert_eq!(Scale::of(find(effect, id)), Scale::Dial, "{effect} {id}");
+        }
+        let cut = find("cab", "high_cut");
+        for (value, text) in [
+            (1500.0, "1.50 kHz"),
+            (3518.0, "3.52 kHz"),
+            (9996.0, "10.0 kHz"),
+            (20_000.0, "20.0 kHz"),
+        ] {
+            assert_eq!(format(cut, value), text);
+        }
+        for text in ["3500", "3.5", "3.5k", "3,5 kHz", "3500 Hz"] {
+            assert_eq!(parse(cut, text), Some(3500.0), "{text}");
+        }
+        let mid = find("eq", "mid_freq");
+        assert_eq!(format(mid, 749.6), "750 Hz");
+        assert_eq!(format(mid, 999.7), "1.00 kHz");
+        assert_eq!(step(mid, 1000.0, false, true), 999.0);
+        assert_eq!(step(mid, 1000.0, true, true), 1010.0);
+        assert_eq!(parse(find("cab", "low_cut"), "80"), Some(80.0));
     }
 
     #[test]
@@ -448,12 +528,13 @@ mod tests {
                 for (up, end) in [(false, ends[0]), (true, ends[1])] {
                     let to = |fine| number(spec, step(spec, value, up, fine));
                     let [coarse, fine] = [to(false), to(true)];
-                    let [_, places] = Scale::of(spec).places();
+                    let near = if up { shown } else { shown - 0.5 };
+                    let [_, places] = Scale::of(spec).places(near);
                     let smallest = (1.0 / places).min((end - shown).abs());
                     let moved = (fine - shown).abs();
-                    assert!((moved - smallest).abs() < 1e-3, "{what}: {shown} to {fine}");
+                    assert!((moved - smallest).abs() < 3e-3, "{what}: {shown} to {fine}");
                     assert!(
-                        (coarse - shown).abs() > smallest - 1e-3,
+                        (coarse - shown).abs() > smallest - 3e-3,
                         "{what}: {shown} to {coarse}"
                     );
                     if Scale::of(spec) == Scale::Dial {

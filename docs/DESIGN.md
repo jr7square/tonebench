@@ -290,7 +290,8 @@ Knobs read from 0.0 to 10.0, like the dial of an amp. The number is where the kn
 points, so 5.0 is the middle, and on an EQ that is neither more nor less. Only what
 says something to a player reads otherwise: delay times and pre-delay in whole
 milliseconds, reverb decay in seconds, mix and blend as a percentage, pan as left or
-right, and modes and switches by name. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
+right, and modes and switches by name. Low cuts, high cuts, EQ bands and those tone
+knobs that are a plain filter are in hertz, on everything but drives. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
 typed with its unit, such as `3.5k` or `-6 dB`. Presets, the command line and the effects
 use the real values, which are never rounded for being shown.
 
