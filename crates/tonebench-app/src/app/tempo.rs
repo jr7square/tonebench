@@ -1,17 +1,15 @@
 //! The tempo: tapping it, showing it, and choosing note lengths.
 
-use eframe::egui::{
-    self, Color32, DragValue, Pos2, Rect, Response, RichText, Role, Sense, Stroke, Ui, WidgetInfo,
-    pos2, vec2,
-};
-use tonebench_dsp::ParamSpec;
+use eframe::egui::{self, DragValue, Response, RichText, Stroke, StrokeKind, Ui, vec2};
+use tonebench_dsp::{Kind, ParamSpec};
 use tonebench_engine::BlockId;
 
 use super::{
     Shell,
-    keys::{self, Command},
-    notes::{self, DIVISIONS, Feel, Note, Synced},
-    session::TEMPOS,
+    library::NoticeAction,
+    note_panel::{self, Pick},
+    notes::{self, Feel, Note, Synced},
+    session::{Block, TEMPOS},
     style, value,
 };
 
@@ -103,6 +101,19 @@ struct Tapping {
     until: f64,
 }
 
+/// Where note lengths are being chosen, next to the gear they are for.
+#[derive(Clone, Copy, Debug)]
+pub struct Chooser {
+    /// The gear and the parameter.
+    pub id: BlockId,
+    /// Index of the parameter.
+    pub param: usize,
+    /// What was clicked to get it.
+    pub anchor: egui::Rect,
+    /// Whether it has only just been opened.
+    pub fresh: bool,
+}
+
 /// State of the tempo controls.
 #[derive(Debug, Default)]
 pub struct Tempo {
@@ -112,9 +123,24 @@ pub struct Tempo {
     beat: f64,
     /// Until when the light shows a tempo that nothing follows.
     lively_until: f64,
+    /// Brightness of that light in this frame.
+    pub(super) light: f32,
+    /// The gear that was tapped once, and until when a second tap counts.
+    waiting: Option<(BlockId, f64)>,
+    /// The parameter that the notes in the dashboard are for.
+    pub(super) tab: Option<(BlockId, usize)>,
+    pub(super) chooser: Option<Chooser>,
 }
 
 impl Tempo {
+    /// Whether a second tap on this gear is awaited, without which there is no
+    /// tempo yet.
+    #[must_use]
+    pub fn is_waiting(&self, id: BlockId, now: f64) -> bool {
+        self.waiting
+            .is_some_and(|(tapped, until)| tapped == id && now < until)
+    }
+
     /// Whether a tapped tempo is not final yet.
     #[must_use]
     pub fn is_tapping(&self) -> bool {
@@ -146,8 +172,12 @@ impl Shell {
     /// Takes a tap. The second one already sets the tempo, so that it is heard
     /// at once. Later ones only make it more precise, which is applied after the
     /// last, because an echo that is retuned on every beat stumbles.
-    pub(super) fn tap(&mut self, ctx: &egui::Context) {
+    ///
+    /// Whoever taps `on` a pedal expects to hear it there, so that begins to follow
+    /// the tempo if it did not.
+    pub(super) fn tap(&mut self, ctx: &egui::Context, on: Option<BlockId>) {
         let now = ctx.input(|i| i.time);
+        self.tempo.waiting = None;
         self.tempo.beat = now;
         self.tempo.lively_until = now + LIVELY_SECONDS;
         if let Some(tempo) = self.tempo.taps.tap(now) {
@@ -157,16 +187,73 @@ impl Shell {
                 _ => {
                     self.session.commit();
                     self.session.set_tempo(tempo);
+                    if on.is_none() {
+                        self.offer_following(ctx);
+                    }
                     self.session.tempo()
                 }
             };
+            if let Some(id) = on {
+                self.start_following(id);
+            }
             self.tempo.tapping = Some(Tapping {
                 tempo,
                 applied,
                 until,
             });
+        } else if let Some(id) = on {
+            self.tempo.waiting = Some((id, now + LONGEST_BEAT));
+            ctx.request_repaint_after_secs(LONGEST_BEAT as f32);
         }
         ctx.request_repaint();
+    }
+
+    /// Makes what tapping on a pedal is about follow the tempo: the time of an echo,
+    /// or the speed of anything else. If some of it does already, the rest is as the
+    /// player wants it.
+    fn start_following(&mut self, id: BlockId) {
+        let Some(block) = self.session.block(id) else {
+            return;
+        };
+        let params = tapped(block);
+        if params.iter().any(|param| block.notes[*param].is_some()) {
+            return;
+        }
+        let tempo = self.session.tempo();
+        let choices = params.into_iter().map(|param| {
+            let spec = &block.effect.params[param];
+            let note = notes::first_choice(block.effect, spec, block.values[param], tempo);
+            (param, note)
+        });
+        for (param, note) in choices.collect::<Vec<_>>() {
+            self.session.set_note(id, param, Some(note));
+        }
+    }
+
+    /// Says why a new tempo is not heard, if there is an echo that could follow it.
+    fn offer_following(&mut self, ctx: &egui::Context) {
+        let has_delay = self.delays().next().is_some();
+        if has_delay && !self.session.uses_tempo() {
+            let text = "The tempo is set, but no delay follows it yet.".to_owned();
+            self.notify_with(ctx, text, NoticeAction::FollowTempo);
+        }
+    }
+
+    fn delays(&self) -> impl Iterator<Item = BlockId> + '_ {
+        let chain = self.session.chain().iter();
+        chain
+            .filter(|block| block.effect.kind == Kind::Delay)
+            .map(|block| block.id)
+    }
+
+    /// Makes every delay follow the tempo, in one step.
+    pub(super) fn follow_with_delays(&mut self) {
+        self.finish_tapping();
+        self.session.commit();
+        for id in self.delays().collect::<Vec<_>>() {
+            self.start_following(id);
+        }
+        self.session.commit();
     }
 
     /// Settles for the tapped tempo and makes it one undo step.
@@ -189,20 +276,28 @@ impl Shell {
         }
     }
 
-    /// The tap button with its beat light, and the tempo.
-    pub(super) fn tempo_controls(&mut self, ui: &mut Ui) {
-        let shown = match self.tempo.tapping {
+    /// The tempo as it was last tapped or set.
+    #[must_use]
+    pub(super) fn shown_tempo(&self) -> f32 {
+        match self.tempo.tapping {
             Some(tapping) => tapping.tempo,
             None => self.session.tempo(),
-        };
-        let level = self.beat_light(ui.ctx(), shown);
-        let button = tap_button(ui, level);
-        // Reacting to the press, not the release, keeps time with the finger.
-        let pressed = button.contains_pointer() && ui.input(|i| i.pointer.primary_pressed());
-        let from_keyboard = button.clicked() && !ui.input(|i| i.pointer.any_click());
-        if pressed || from_keyboard {
-            self.tap(ui.ctx());
         }
+    }
+
+    /// The tap button with its beat light and the tempo, in one frame. With
+    /// `wide`, there is room to say what is tapped.
+    pub(super) fn tempo_controls(&mut self, ui: &mut Ui, wide: bool) {
+        let shown = self.shown_tempo();
+        self.tempo.light = self.beat_light(ui.ctx(), shown);
+        let frame = ui.painter().add(egui::Shape::Noop);
+        let label = if wide { "Tap tempo" } else { "Tap" };
+        let left = ui.cursor().left();
+        let button = note_panel::tap_button(ui, label, self.tempo.light);
+        if note_panel::is_tapped(ui, &button) {
+            self.tap(ui.ctx(), None);
+        }
+        let whole = button.rect.with_min_x(left);
 
         let mut tempo = shown;
         let field = DragValue::new(&mut tempo)
@@ -238,6 +333,10 @@ impl Shell {
         if response.drag_stopped() {
             self.session.commit();
         }
+        let whole = whole.union(response.rect).expand2(vec2(0.0, 1.0));
+        let line = Stroke::new(1.0, style::LINE);
+        let outline = egui::epaint::RectShape::stroke(whole, 9, line, StrokeKind::Outside);
+        ui.painter().set(frame, outline);
         response.on_hover_ui(|ui| style::hint(ui, "Tempo", "Drag, or click to type"));
     }
 
@@ -276,6 +375,24 @@ impl Shell {
         self.choose_note(id, param, note);
     }
 
+    /// Does what was picked in a [`note_panel::panel`] for a parameter.
+    pub(super) fn pick(&mut self, ctx: &egui::Context, id: BlockId, param: usize, pick: Pick) {
+        if pick == Pick::Tap {
+            self.tap(ctx, Some(id));
+            return;
+        }
+        self.finish_tapping();
+        self.choose_note(
+            id,
+            param,
+            match pick {
+                Pick::Note(note) => Some(note),
+                Pick::Free | Pick::Tap => None,
+            },
+        );
+        ctx.request_repaint();
+    }
+
     pub(super) fn choose_note(&mut self, id: BlockId, param: usize, note: Option<Note>) {
         self.session.commit();
         self.session.set_note(id, param, note);
@@ -283,36 +400,14 @@ impl Shell {
     }
 }
 
-fn tap_button(ui: &mut Ui, level: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(58.0, 34.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Tap tempo"));
-    style::paint_button(ui, rect, &response);
-    let painter = ui.painter();
-    let lamp = pos2(rect.left() + 15.0, rect.center().y);
-    let glow = style::ACCENT.gamma_multiply(level * 0.22);
-    painter.circle_filled(lamp, 8.5, glow);
-    painter.circle_filled(lamp, 6.0, glow);
-    let dark = Color32::from_rgb(74, 50, 22);
-    painter.circle_filled(lamp, 3.8, dark.lerp_to_gamma(style::ACCENT, level));
-    let sparkle = Color32::from_white_alpha((60.0 + 150.0 * level) as u8);
-    painter.circle_filled(lamp - vec2(1.0, 1.2), 1.1, sparkle);
-    painter.text(
-        pos2(rect.left() + 28.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        "Tap",
-        style::regular(13.5),
-        style::TEXT,
-    );
-    response.on_hover_ui(|ui| style::hint(ui, "Tap tempo", &keys::label(Command::Tap)))
-}
-
-/// What the player chose in [`note_picker`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Pick {
-    /// Follow the tempo at this note length.
-    Note(Note),
-    /// Start or stop following the tempo.
-    Toggle,
+/// The parameters of a pedal that tapping on it is about.
+#[must_use]
+pub fn tapped(block: &Block) -> Vec<usize> {
+    let mut params = notes::of_tempo(block.effect);
+    if block.effect.kind == Kind::Delay {
+        params.retain(|param| block.effect.params[*param].unit == "ms");
+    }
+    params
 }
 
 /// Name of a note length for reading, such as `1/8 dotted`.
@@ -329,181 +424,36 @@ pub fn name(note: Note) -> String {
 /// What a parameter that follows the tempo does, in full.
 #[must_use]
 pub fn describe(spec: &ParamSpec, note: Note, synced: Synced) -> String {
-    let value = value::format(spec, synced.value);
-    if synced.octaves == 0 {
-        format!("{}, {value}", name(note))
-    } else {
-        let heard = name(notes::heard(note, synced.octaves));
-        format!("{}, {value}, played as {heard}", name(note))
+    let mut text = name(note);
+    if let Some(value) = length(spec, synced) {
+        text += &format!(", {value}");
     }
+    if synced.octaves != 0 {
+        let heard = name(notes::heard(note, synced.octaves));
+        text += &format!(", played as {heard}");
+    }
+    text
 }
 
-/// Width of the readout while notes can be chosen in it.
-pub const PICKER_WIDTH: f32 = 204.0;
+/// What a note comes to, for times. Where the knob of a speed would point says
+/// nothing about a note.
+fn length(spec: &ParamSpec, synced: Synced) -> Option<String> {
+    (spec.unit == "ms").then(|| value::format(spec, synced.value))
+}
 
 /// Second line of the readout of a parameter that follows the tempo: what the
-/// note comes to, and whether it had to be moved to fit.
-pub fn sounding(ui: &mut Ui, spec: &ParamSpec, note: Note, synced: Synced) -> Response {
-    let value = value::format(spec, synced.value);
+/// note comes to, and whether it had to be moved to fit. Nothing if there is nothing
+/// to say.
+pub fn sounding(ui: &mut Ui, spec: &ParamSpec, note: Note, synced: Synced) -> Option<Response> {
+    let value = length(spec, synced);
     let text = if synced.octaves == 0 {
-        RichText::new(value).color(style::MUTED)
+        RichText::new(value?).color(style::MUTED)
     } else {
         let heard = notes::heard(note, synced.octaves);
-        RichText::new(format!("Out of range, plays {heard}: {value}")).color(style::ACCENT)
+        let value = value.map_or(String::new(), |value| format!(": {value}"));
+        RichText::new(format!("Out of range, plays {heard}{value}")).color(style::ACCENT)
     };
-    ui.label(text.font(style::regular(11.5)))
-}
-
-/// Buttons for following the tempo.
-pub fn note_picker(ui: &mut Ui, current: Option<Note>) -> Option<Pick> {
-    let mut pick = None;
-    ui.add_space(5.0);
-    if follow_button(ui, current.is_some()).clicked() {
-        pick = Some(Pick::Toggle);
-    }
-    let Some(current) = current else {
-        return pick;
-    };
-    ui.add_space(5.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let width = ui.available_width() / DIVISIONS.len() as f32;
-        for division in DIVISIONS {
-            let note = Note {
-                division,
-                ..current
-            };
-            let plain = Note {
-                feel: Feel::Straight,
-                ..note
-            };
-            let paint = |painter: &egui::Painter, rect: Rect, color| {
-                let head = pos2(rect.center().x - 1.0, rect.top() + 22.0);
-                paint_note(painter, head, plain, color);
-                painter.text(
-                    pos2(rect.center().x, rect.bottom() - 3.0),
-                    egui::Align2::CENTER_BOTTOM,
-                    plain.to_string(),
-                    style::regular(10.0),
-                    color,
-                );
-            };
-            let chosen = division == current.division;
-            if choice(ui, vec2(width, 40.0), &name(plain), chosen, paint).clicked() {
-                pick = Some(Pick::Note(note));
-            }
-        }
-    });
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let width = ui.available_width() / Feel::ALL.len() as f32;
-        for (feel, label) in Feel::ALL.into_iter().zip(["Straight", "Dotted", "Triplet"]) {
-            let paint = |painter: &egui::Painter, rect: Rect, color| {
-                let font = style::regular(12.0);
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    font,
-                    color,
-                );
-            };
-            let chosen = feel == current.feel;
-            if choice(ui, vec2(width, 26.0), label, chosen, paint).clicked() {
-                pick = Some(Pick::Note(Note { feel, ..current }));
-            }
-        }
-    });
-    pick
-}
-
-fn follow_button(ui: &mut Ui, on: bool) -> Response {
-    let label = if on {
-        "Follows the tempo"
-    } else {
-        "Follow the tempo"
-    };
-    let size = vec2(ui.available_width(), 26.0);
-    let paint = |painter: &egui::Painter, rect: Rect, color| {
-        let galley = painter.layout_no_wrap(label.to_owned(), style::regular(12.0), color);
-        let left = rect.center().x - (galley.size().x + 16.0) / 2.0;
-        let quarter = Note {
-            division: 4,
-            feel: Feel::Straight,
-        };
-        paint_note(
-            painter,
-            pos2(left + 3.0, rect.center().y + 5.0),
-            quarter,
-            color,
-        );
-        let top = rect.center().y - galley.size().y / 2.0;
-        painter.galley(pos2(left + 16.0, top), galley, color);
-    };
-    choice(ui, size, "Follow the tempo", on, paint)
-        .on_hover_ui(|ui| style::hint(ui, "Follow the tempo", &keys::label(Command::Follow)))
-}
-
-/// One of several things to choose from.
-fn choice(
-    ui: &mut Ui,
-    size: egui::Vec2,
-    label: &str,
-    chosen: bool,
-    paint: impl FnOnce(&egui::Painter, Rect, Color32),
-) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, label));
-    style::paint_button(ui, rect, &response);
-    if chosen {
-        let fill = style::ACCENT.gamma_multiply(0.16);
-        ui.painter().rect_filled(rect.shrink(1.0), 6, fill);
-    }
-    let color = match (chosen, response.hovered()) {
-        (true, _) => style::ACCENT,
-        (false, true) => Color32::WHITE,
-        (false, false) => style::MUTED,
-    };
-    paint(ui.painter(), rect, color);
-    response
-}
-
-/// Draws a note without dots, with the middle of its head at `at`.
-fn paint_note(painter: &egui::Painter, at: Pos2, note: Note, color: Color32) {
-    const HEAD: egui::Vec2 = vec2(3.7, 2.7);
-    const STEM: f32 = 14.0;
-    let lean = egui::emath::Rot2::from_angle(-0.35);
-    let head = (0..20).map(|i| {
-        let angle = i as f32 / 20.0 * std::f32::consts::TAU;
-        at + lean * (HEAD * egui::Vec2::angled(angle))
-    });
-    let hollow = note.division <= 2;
-    let (fill, line) = if hollow {
-        (Color32::TRANSPARENT, 1.4)
-    } else {
-        (color, 0.8)
-    };
-    let stroke = Stroke::new(line, color);
-    painter.add(egui::Shape::convex_polygon(head.collect(), fill, stroke));
-    if note.division == 1 {
-        return;
-    }
-    let foot = at + vec2(HEAD.x - 0.3, -0.8);
-    let top = foot - vec2(0.0, STEM);
-    let stroke = Stroke::new(1.2, color);
-    painter.line_segment([foot, top], stroke);
-    let flags = note.division.ilog2().saturating_sub(2);
-    for flag in 0..flags {
-        let from = top + vec2(0.0, flag as f32 * 3.4);
-        let points = [
-            vec2(0.0, 0.0),
-            vec2(1.2, 2.4),
-            vec2(4.0, 4.2),
-            vec2(4.2, 6.6),
-        ];
-        painter.line(points.map(|offset| from + offset).to_vec(), stroke);
-    }
+    Some(ui.label(text.font(style::regular(11.5))))
 }
 
 #[cfg(test)]

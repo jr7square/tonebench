@@ -4,6 +4,8 @@ use std::{fmt, str::FromStr};
 
 use tonebench_dsp::{Descriptor, ParamSpec};
 
+use crate::motion::Notch;
+
 /// Lengths offered, as fractions of a whole note.
 pub const DIVISIONS: [u8; 6] = [1, 2, 4, 8, 16, 32];
 
@@ -112,8 +114,36 @@ pub struct Synced {
 pub fn can_follow(spec: &ParamSpec) -> bool {
     matches!(
         (spec.id, spec.unit),
-        ("time" | "time_right" | "pre_delay", "ms") | ("rate", "Hz")
-    )
+        ("time" | "time_right" | "pre_delay", "ms") | ("rate" | "speed" | "intensity", "Hz")
+    ) || is_marks(spec)
+}
+
+/// Whether it is the speed of the Firefly, whose knob has marks from 0 to 10 like the
+/// amplifier it comes from.
+fn is_marks(spec: &ParamSpec) -> bool {
+    (spec.id, spec.unit) == ("speed", "")
+}
+
+/// The parameters that make an effect a matter of tempo: the times of echoes and
+/// the speeds of modulation. A pre-delay can follow the tempo too, but few want that.
+#[must_use]
+pub fn of_tempo(effect: &Descriptor) -> Vec<usize> {
+    let params = effect.params.iter().enumerate();
+    let wanted = params.filter(|(_, spec)| can_follow(spec) && spec.id != "pre_delay");
+    wanted.map(|(index, _)| index).collect()
+}
+
+/// The value at which a parameter takes this many milliseconds, if it can.
+fn value_at(spec: &ParamSpec, milliseconds: f32) -> Option<f32> {
+    if is_marks(spec) {
+        return tonebench_dsp::firefly_speed(1000.0 / milliseconds);
+    }
+    let value = if spec.unit == "Hz" {
+        1000.0 / milliseconds
+    } else {
+        milliseconds
+    };
+    (spec.min..=spec.max).contains(&value).then_some(value)
 }
 
 /// The value for a note length. If it is out of range, the nearest octave of
@@ -121,21 +151,16 @@ pub fn can_follow(spec: &ParamSpec) -> bool {
 #[must_use]
 pub fn sync(spec: &ParamSpec, note: Note, tempo: f32) -> Synced {
     let length = note.milliseconds(tempo);
-    let is_rate = spec.unit == "Hz";
-    let value = |octaves: i32| {
-        let length = length * 2.0_f32.powi(octaves);
-        if is_rate { 1000.0 / length } else { length }
-    };
-    let fits = |octaves: &i32| (spec.min..=spec.max).contains(&value(*octaves));
     // No parameter is more than ten octaves away from any note.
-    let octaves = (0..=10)
-        .flat_map(|distance| [distance, -distance])
-        .find(fits);
-    let octaves = octaves.unwrap_or(0);
-    Synced {
-        value: spec.clamp(value(octaves)),
-        octaves,
-    }
+    let octaves = (0..=10).flat_map(|distance| [distance, -distance]);
+    let mut fitting = octaves.filter_map(|octaves| {
+        let value = value_at(spec, length * 2.0_f32.powi(octaves))?;
+        Some(Synced { value, octaves })
+    });
+    fitting.next().unwrap_or(Synced {
+        value: spec.default,
+        octaves: 0,
+    })
 }
 
 /// The note that is heard after moving `note` by octaves. It can be shorter than
@@ -176,6 +201,18 @@ pub fn next(spec: &ParamSpec, note: Note, tempo: f32, up: bool) -> Note {
         distance(a).total_cmp(&distance(b))
     });
     closest.unwrap_or(note)
+}
+
+/// How far a wheel notch turns a knob that follows the tempo: to the next note.
+#[must_use]
+pub fn notch(spec: &ParamSpec, note: Note, tempo: f32) -> Notch {
+    let travel = |note| spec.to_travel(sync(spec, note, tempo).value);
+    let to_next = |up| (travel(next(spec, note, tempo, up)) - travel(note)).abs();
+    Notch {
+        up: [to_next(true); 2],
+        down: [to_next(false); 2],
+        whole: true,
+    }
 }
 
 fn fitting(spec: &ParamSpec, tempo: f32) -> impl Iterator<Item = Note> {
@@ -272,13 +309,10 @@ mod tests {
                     for note in Note::all() {
                         let synced = sync(spec, note, tempo as f32);
                         let heard = heard(note, synced.octaves).milliseconds(tempo as f32);
-                        let heard = if spec.unit == "Hz" {
-                            1000.0 / heard
-                        } else {
-                            heard
-                        };
                         assert!((spec.min..=spec.max).contains(&synced.value));
-                        let close = close(synced.value, heard);
+                        let close = value_at(spec, heard).is_some_and(|value| {
+                            (synced.value - value).abs() < 0.01 * value + 1e-3
+                        });
                         assert!(close, "{} {note} {tempo}", effect.id);
                     }
                 }
@@ -313,6 +347,31 @@ mod tests {
         // Turning up a rate makes the notes shorter.
         let rate = spec("tremolo", "rate");
         assert_eq!(next(rate, note("1/8"), 120.0, true), note("1/16."));
+    }
+
+    #[test]
+    fn everything_with_a_beat_can_follow_the_tempo() {
+        use tonebench_dsp::Kind;
+        // These have no control for how fast they are: a switch between two speeds, a
+        // choice of four settings, and the unsteadiness of a tape.
+        let steady = ["rotary", "galilean", "cassette"];
+        for effect in crate::app::effects::all() {
+            let has_beat = matches!(
+                effect.kind,
+                Kind::Delay | Kind::Chorus | Kind::Flanger | Kind::Phaser | Kind::Tremolo
+            );
+            let expected = has_beat && !steady.contains(&effect.id);
+            assert_eq!(!of_tempo(effect).is_empty(), expected, "{}", effect.id);
+            for param in of_tempo(effect) {
+                let spec = &effect.params[param];
+                let note = first_choice(effect, spec, spec.default, 120.0);
+                assert_eq!(sync(spec, note, 120.0).octaves, 0, "{}", effect.id);
+            }
+        }
+        // Twice a second is too slow for the Firefly, four times is not.
+        let speed = spec("firefly", "speed");
+        assert_eq!(sync(speed, note("1/4"), 120.0).octaves, -1);
+        assert!(sync(speed, note("1/8"), 120.0).value < 1.0);
     }
 
     #[test]

@@ -222,6 +222,10 @@ impl Builder {
         self.add(x, y, PartKind::Footswitch { radius });
     }
 
+    pub fn tap_switch(&mut self, x: f32, y: f32, radius: f32) {
+        self.add(x, y, PartKind::TapSwitch { radius });
+    }
+
     pub fn led(&mut self, x: f32, y: f32, radius: f32, color: Vec3) {
         self.add(x, y, PartKind::Led { radius, color });
     }

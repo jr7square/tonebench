@@ -115,6 +115,11 @@ Presets store a tempo and the note length of every control that follows it. A
 note outside a control's range moves by octaves until it fits. The beat light runs
 only while something follows the tempo, so an idle app still draws nothing.
 
+New delays start on free time, so adding one sounds the same whatever the tempo is.
+Tapping on a pedal that follows nothing sets it to a usual note, together with the
+tempo in one undo step. Tapping in the top bar only changes what follows already, and
+offers to make the delays follow if none does.
+
 The tuner hears the instrument before any effect and mutes the output by default.
 It has no settings but the mute: it names the nearest note at A = 440 Hz, whatever
 the tuning, and turns green within 2 cents.

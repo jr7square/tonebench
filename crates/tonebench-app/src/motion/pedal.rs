@@ -320,6 +320,7 @@ impl Pedal {
         let Controls {
             knobs,
             pressed,
+            tapped: _,
             led,
         } = &mut item.controls;
         knobs.clear();

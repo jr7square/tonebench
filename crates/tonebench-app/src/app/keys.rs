@@ -333,7 +333,7 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
         "Tempo",
         &[
             (&[Of(Command::Tap)], "Tap the tempo"),
-            (&[Of(Command::Follow)], "Control follows the tempo"),
+            (&[Of(Command::Follow)], "Note or free time"),
         ],
     ),
     (

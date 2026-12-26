@@ -13,7 +13,7 @@ use tonebench_engine::{BlockId, Lane};
 
 use super::{
     effects::file_need,
-    notes::Note,
+    notes::{self, Note},
     pointer::{BoardEvent, Pointer},
     session::Block,
     stage::{self, Surface},
@@ -21,7 +21,7 @@ use super::{
     view::FOLLOW,
 };
 use crate::{
-    gear::console::{Console, Layout, console},
+    gear::console::{Console, Layout, TempoPlaces, console},
     motion::{BlockView, Board, Input, Intent},
     scene::{Camera, Face, PartKind, Scene},
 };
@@ -32,6 +32,8 @@ const SHARE: f32 = 0.28;
 const HEIGHTS: std::ops::RangeInclusive<f32> = 158.0..=236.0;
 /// What is left to slide that is no longer visible.
 const CLOSE_ENOUGH: f32 = 0.002;
+/// How quickly the switch to tap with goes down and up, per second.
+const PLUNGE: f32 = 70.0;
 /// Type sizes of names and values, which grow with the knobs.
 const LABEL: std::ops::RangeInclusive<f32> = 10.5..=14.0;
 const VALUE: std::ops::RangeInclusive<f32> = 11.0..=17.0;
@@ -49,8 +51,34 @@ pub struct Dashboard {
     /// Points per millimetre.
     scale: f32,
     /// Whether it should be open, and how far it is.
+    tempo: f32,
     wanted: bool,
     open: f32,
+    /// How far the switch to tap with is down, and whether it still goes there.
+    tapped: f32,
+    tapping: bool,
+}
+
+/// The first word of a name, for where the rest has no room. The whole name if
+/// that would be the same for another parameter.
+fn short_name(spec: &tonebench_dsp::ParamSpec, all: &[tonebench_dsp::ParamSpec]) -> &'static str {
+    let first = |name: &'static str| name.split(' ').next().unwrap_or(name);
+    let word = first(spec.name);
+    let count = all.iter().filter(|other| first(other.name) == word).count();
+    if count > 1 { spec.name } else { word }
+}
+
+/// Where the controls for the tempo are in the window.
+#[derive(Clone, Copy, Debug)]
+pub struct TempoRects {
+    /// The switch to tap with.
+    pub tap: Rect,
+    /// The light beside it.
+    pub lamp: Rect,
+    /// Its label.
+    pub label: Rect,
+    /// Free time and note lengths.
+    pub notes: Rect,
 }
 
 /// The gear it is about.
@@ -68,8 +96,11 @@ impl Default for Dashboard {
             shown: None,
             place: Rect::ZERO,
             scale: 1.0,
+            tempo: 120.0,
             wanted: false,
             open: 0.0,
+            tapped: 0.0,
+            tapping: false,
         }
     }
 }
@@ -89,13 +120,17 @@ impl Dashboard {
     }
 
     /// Opens it for a block that looks like `boxes`, or closes it.
-    pub fn show(&mut self, block: Option<(&Block, Vec<&'static Face>)>) {
+    pub fn show(&mut self, block: Option<(&Block, Vec<&'static Face>)>, tempo: f32) {
+        self.tempo = tempo;
         self.wanted = block.is_some();
         let Some((block, boxes)) = block else {
             return;
         };
         let size = Vec2::new(self.place.width(), self.place.height());
-        let (layout, scale) = Layout::best(block.effect.params.len(), size);
+        let (layout, scale) = {
+            let has_tempo = !notes::of_tempo(block.effect).is_empty();
+            Layout::best(block.effect.params.len(), has_tempo, size)
+        };
         self.scale = scale;
         // Gear that plays a file goes by the name of the file.
         let named = file_need(block.effect).is_none();
@@ -132,7 +167,7 @@ impl Dashboard {
             face: console.face,
             knobs: block.travels(),
             defaults: block.default_travels(),
-            notches: block.notches(),
+            notches: block.notches(self.tempo),
             bypassed: block.bypassed,
             lane: Lane::Main,
             merge: None,
@@ -247,8 +282,16 @@ impl Dashboard {
             self.shown = None;
         }
         self.board.set_reduced_motion(reduced_motion);
+        let depth = f32::from(self.tapping);
+        self.tapped += (depth - self.tapped) * (1.0 - (-seconds * PLUNGE).exp());
+        if (depth - self.tapped).abs() < 0.05 {
+            // Even the quickest tap goes all the way.
+            self.tapped = depth;
+            self.tapping = false;
+        }
+        let tapping = self.tapped > 0.0 || self.tapping;
         let moving = self.shown.is_some() && self.board.step(seconds);
-        moving || self.open != target
+        moving || tapping || self.open != target
     }
 
     /// Outline of a knob or switch in the window.
@@ -276,6 +319,31 @@ impl Dashboard {
     pub fn name_rect(&self) -> Option<Rect> {
         let [middle, size] = self.shown.as_ref()?.console.name;
         Some(self.on_slab(middle, size))
+    }
+
+    /// Where the controls for the tempo are in the window, with the size of each as
+    /// [`TempoPlaces`] has it.
+    #[must_use]
+    pub fn tempo_rects(&self) -> Option<TempoRects> {
+        let TempoPlaces {
+            tap,
+            lamp,
+            label,
+            notes,
+        } = self.shown.as_ref()?.console.tempo?;
+        let [tap, lamp, label, notes] =
+            [tap, lamp, label, notes].map(|[middle, size]| self.on_slab(middle, size));
+        Some(TempoRects {
+            tap,
+            lamp,
+            label,
+            notes,
+        })
+    }
+
+    /// Presses the switch to tap the tempo with, which comes up again by itself.
+    pub fn press_tap(&mut self) {
+        self.tapping = true;
     }
 
     /// Size of the type in the value windows.
@@ -311,10 +379,18 @@ impl Dashboard {
         for (param, (spec, cell)) in block.effect.params.iter().zip(&console.cells).enumerate() {
             let at = self.on_slab(cell.label, Vec2::ZERO).center();
             let color = Color32::from_rgb(222, 217, 206);
-            painter.text(at, Align2::CENTER_CENTER, spec.name, names.clone(), color);
-            let Some(window) = self.value_rect(param).filter(|_| edited != Some(param)) else {
+            let Some(window) = self.value_rect(param) else {
                 continue;
             };
+            let set = |text: &str| painter.layout_no_wrap(text.to_owned(), names.clone(), color);
+            let mut name = set(spec.name);
+            if name.size().x > window.width() + 8.0 {
+                name = set(short_name(spec, block.effect.params));
+            }
+            painter.galley(at - name.size() / 2.0, name, color);
+            if edited == Some(param) {
+                continue;
+            }
             let note = note(param);
             let color = match (block.bypassed, note) {
                 (true, _) => style::MUTED,
@@ -346,6 +422,9 @@ impl Dashboard {
         {
             let mut scene = self.scene.lock().unwrap_or_else(PoisonError::into_inner);
             self.board.write_scene(&mut scene);
+            for item in &mut scene.items {
+                item.controls.tapped = self.tapped;
+            }
             // Nothing is plugged into it.
             scene.cables.clear();
             let half = Vec2::new(size[0] as f32, size[1] as f32) / 2.0;

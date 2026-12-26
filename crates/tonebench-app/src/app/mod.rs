@@ -18,6 +18,7 @@ pub mod lanes;
 pub mod latency;
 pub mod library;
 pub mod meters;
+pub mod note_panel;
 pub mod notes;
 pub mod offscreen;
 mod overlay;
@@ -31,6 +32,7 @@ mod stereo;
 pub mod style;
 mod tape;
 pub mod tempo;
+mod tempo_tag;
 #[cfg(test)]
 mod tests;
 mod tuner;
@@ -243,7 +245,7 @@ impl Shell {
         self.handle_carry(&ctx, board);
         self.apply_intents(&ctx);
         self.recognise_captures(&ctx);
-        self.stage.show(self.session.chain());
+        self.stage.show(self.session.chain(), self.session.tempo());
         self.update_dashboard(&ctx);
         self.apply_gains();
         self.sync_engine(&ctx, now);
@@ -341,7 +343,7 @@ impl Shell {
         };
         let block = wanted.and_then(|id| self.session.block(id));
         let block = block.map(|block| (block, self.stage.boxes(block.id)));
-        self.dashboard.show(block);
+        self.dashboard.show(block, self.session.tempo());
         let now = self.dashboard.block();
         if now != before {
             self.reveal = self.reveal.or(now);
@@ -605,6 +607,10 @@ impl Shell {
         if self.popup.is_some() {
             return;
         }
+        if self.tempo.chooser.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.close_chooser(ctx);
+            return;
+        }
         if self.tuner.is_some() {
             self.tuner_keys(ctx);
             return;
@@ -716,7 +722,7 @@ impl Shell {
                     }
                 }
             }
-            Command::Tap => self.tap(ctx),
+            Command::Tap => self.tap(ctx, None),
             Command::Follow => {
                 if let Some((id, param)) = knob {
                     self.toggle_follow(id, param);

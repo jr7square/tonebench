@@ -30,7 +30,10 @@ See [the design and roadmap](docs/DESIGN.md).
 - Six ready-made rigs to start from, with seven amp captures and ten cabinets
 - Preset library with search, a set list, and `.tonebench` files that carry
   their captures with them
-- Tap tempo, with delay times and modulation rates that can follow it
+- Tap tempo and note lengths: every delay has a TAP button and a display under it.
+  Click the display for 1/4, 1/4 dotted, 1/8, 1/8 dotted and more, or keep a free time
+  in milliseconds. Tapping on a pedal makes it follow the tempo. Tremolos have the same,
+  and all modulation can follow from the knobs below the board
 - Input and output level knobs that stay put when presets change
 - A tuner as simple as the one on your floor: play a string, turn the peg until the
   display is green. It knows every note, so any tuning works
@@ -71,7 +74,7 @@ not to presets.
 | G | Add gear |
 | P, Page Up / Page Down | Presets, previous / next |
 | T | Tuner; M turns its mute off and on |
-| B | Tap the tempo |
+| B | Tap the tempo for every pedal that is set to a note |
 | Y / L | Split here / add in parallel |
 | Space | Bypass; a bypassed split plays lane A alone |
 | Ctrl + / Ctrl − | Zoom in / out; Ctrl and the wheel zoom to the pointer |

@@ -45,6 +45,8 @@ mod testing;
 mod toucan;
 mod waterlily;
 
+pub use firefly::firefly_speed;
+
 use crate::{Descriptor, ParamSpec, Taper};
 
 pub(crate) static EFFECTS: &[Descriptor] = &[

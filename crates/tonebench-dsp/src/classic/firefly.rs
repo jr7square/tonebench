@@ -64,6 +64,17 @@ const LAMP: [[f64; 3]; 6] = [
     [11.08, 0.274, 0.68],
 ];
 
+/// Where the Speed control of the Firefly has to be for a number of pulses per second.
+/// Nothing if it cannot go that slow or fast.
+#[must_use]
+pub fn firefly_speed(hertz: f32) -> Option<f32> {
+    let hertz = f64::from(hertz);
+    let (index, pair) = (LAMP.windows(2).enumerate())
+        .find(|(_, pair)| (pair[0][0]..=pair[1][0]).contains(&hertz))?;
+    let part = (hertz - pair[0][0]) / (pair[1][0] - pair[0][0]);
+    Some((2.0 * (index as f64 + part)) as f32)
+}
+
 /// Siemens at 1 mA and in the dark.
 const LIT: f64 = 1.0 / 14e3;
 const DARK: f64 = 1e-7;
@@ -296,6 +307,19 @@ mod tests {
                 across > 85.0
             };
         }
+    }
+
+    #[test]
+    fn the_speed_for_a_tempo_is_the_one_that_is_played() {
+        for hertz in [3.69, 4.0, 5.5, 7.99, 9.0, 11.08] {
+            let speed = firefly_speed(hertz).unwrap();
+            let [played, _] = lamp(speed.into(), 0.0);
+            assert!(
+                (played - f64::from(hertz)).abs() < 1e-4,
+                "{hertz}: {played}"
+            );
+        }
+        assert_eq!((firefly_speed(3.6), firefly_speed(11.2)), (None, None));
     }
 
     /// Lowest and highest resistance.

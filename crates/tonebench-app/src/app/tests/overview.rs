@@ -498,12 +498,10 @@ fn wheel_notches_turn_from_one_tidy_number_to_the_next() {
 fn a_time_in_the_dashboard_can_follow_the_tempo() {
     let mut harness = window(USUAL, &RIG);
     click_block(&mut harness, 6);
-    let time = control(&harness, 0);
-    press(&mut harness, time);
-    release(&mut harness, time);
-    click(&mut harness, "Follow the tempo");
+    click(&mut harness, "1/4 dotted");
     let delay = id(&harness, 6);
-    assert!(harness.shell.session.note(delay, 0).is_some());
+    let note = harness.shell.session.note(delay, 0).unwrap().0;
+    assert_eq!(note.to_string(), "1/4.");
     assert_eq!(open_for(&harness), Some(delay));
 }
 

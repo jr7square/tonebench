@@ -6,6 +6,7 @@ mod live;
 mod models;
 mod overview;
 mod rig;
+mod tempo;
 
 use std::{
     fs,

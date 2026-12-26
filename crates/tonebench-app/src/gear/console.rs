@@ -39,6 +39,14 @@ const LABEL_Y: f32 = 27.0;
 const VALUE_Y: f32 = 33.5;
 const VALUE_HEIGHT: f32 = 7.0;
 const TITLE_CAP: f32 = 6.4;
+/// Space for choosing between free time and note lengths, on gear that has to do with
+/// the tempo, and what the buttons take of it.
+const TEMPO: f32 = 50.0;
+const NOTES: Vec2 = Vec2::new(44.0, 34.0);
+/// Radius of the footswitches, and how far two are from the middle of their space.
+const SWITCH: f32 = 5.4;
+const SWITCHES_X: f32 = 12.0;
+const LAMPS_X: f32 = 25.0;
 
 /// How the controls are arranged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -49,15 +57,18 @@ pub struct Layout {
     /// everything is moved down.
     wider: u8,
     lower: u8,
+    /// Whether there are controls for the tempo.
+    tempo: bool,
 }
 
 impl Layout {
     /// The arrangement of `count` controls that shows them as large as possible in
-    /// a space of `size`, and the scale at which it fits.
+    /// a space of `size`, and the scale at which it fits. With `tempo`, there is
+    /// also room for note lengths and a switch to tap with.
     #[must_use]
-    pub fn best(count: usize, size: Vec2) -> (Self, f32) {
+    pub fn best(count: usize, tempo: bool, size: Vec2) -> (Self, f32) {
         let narrowest = *CELLS.start();
-        let fixed = NAME + 2.0 * SIDE;
+        let fixed = NAME + if tempo { TEMPO } else { 0.0 } + 2.0 * SIDE;
         let mut best = (1, 1, 0.0);
         for rows in 1..=MOST_ROWS.min(count.max(1)) {
             let columns = count.div_ceil(rows);
@@ -77,6 +88,7 @@ impl Layout {
             rows,
             wider: steps(cell.min(*CELLS.end()) - narrowest),
             lower: steps((size.y / scale - height) / 2.0),
+            tempo,
         };
         (layout, scale)
     }
@@ -92,7 +104,12 @@ impl Layout {
 
     /// Left end of everything, from the middle of the slab.
     fn left(self) -> f32 {
-        -(NAME + self.columns as f32 * self.cell()) / 2.0
+        -(self.controls() + self.columns as f32 * self.cell()) / 2.0
+    }
+
+    /// Distance from there to the first control.
+    fn controls(self) -> f32 {
+        NAME + if self.tempo { TEMPO } else { 0.0 }
     }
 }
 
@@ -115,6 +132,21 @@ pub struct Console {
     /// Middle and size of the space for the name, which is left free if the
     /// console is not `named`.
     pub name: [Vec2; 2],
+    /// Where the controls for the tempo are, if it has any.
+    pub tempo: Option<TempoPlaces>,
+}
+
+/// Where the controls for the tempo are, from the middle of the slab's top edge.
+#[derive(Clone, Copy, Debug)]
+pub struct TempoPlaces {
+    /// Middle and size of the switch to tap with.
+    pub tap: [Vec2; 2],
+    /// Middle of the lamp that shows the beat, and its size.
+    pub lamp: [Vec2; 2],
+    /// Middle and size of the space for the label of the switch.
+    pub label: [Vec2; 2],
+    /// Middle and size of the space for free time and note lengths.
+    pub notes: [Vec2; 2],
 }
 
 /// Returns the console for an effect that looks like `boxes`, of which a split has
@@ -148,7 +180,7 @@ fn build(effect: &Descriptor, named: bool, boxes: &[&Face], layout: Layout) -> C
 
     let cells = (0..effect.params.len()).map(|param| {
         let (column, row) = (param % layout.columns, param / layout.columns);
-        let x = layout.left() + NAME + (column as f32 + 0.5) * layout.cell();
+        let x = layout.left() + layout.controls() + (column as f32 + 0.5) * layout.cell();
         let y = layout.top() + row as f32 * ROW;
         let size = Vec2::new((layout.cell() - 2.0).min(27.0), VALUE_HEIGHT);
         let value = Vec2::new(x, y + VALUE_Y);
@@ -177,25 +209,53 @@ fn build(effect: &Descriptor, named: bool, boxes: &[&Face], layout: Layout) -> C
     let middle = layout.top() + layout.rows as f32 * ROW / 2.0;
     let x = layout.left() + (NAME - 8.0) / 2.0;
     let room = NAME - 10.0;
-    let name = Vec2::new(x, middle - 10.5);
+    let name = Vec2::new(x, middle - if layout.tempo { 12.5 } else { 10.5 });
     if named {
         // Some typefaces are much wider than the estimate.
         let cap = TITLE_CAP.min(room / (text_width(effect.name, 1.0) * 1.2));
         builder.title(name.into(), effect.name, cap, lettering(boxes));
     }
-    builder.led(x - 13.0, middle + 9.5, 1.8, lamp(boxes));
-    builder.footswitch(x, middle + 9.5, 5.4);
-    // A groove between the name and the controls.
-    let edge = layout.left() + NAME - 5.0;
+    let switches = middle + 9.5;
+    let tempo = layout.tempo.then(|| {
+        builder.tap_switch(x + SWITCHES_X, switches, SWITCH);
+        TempoPlaces {
+            // With the nut around it.
+            tap: [
+                Vec2::new(x + SWITCHES_X, switches),
+                Vec2::splat(2.9 * SWITCH),
+            ],
+            lamp: [Vec2::new(x + LAMPS_X, switches), Vec2::splat(3.6)],
+            label: [
+                Vec2::new(x + SWITCHES_X, switches - 12.4),
+                Vec2::new(26.0, 5.0),
+            ],
+            notes: [
+                Vec2::new(layout.left() + NAME - 1.0 + NOTES.x / 2.0, middle),
+                NOTES,
+            ],
+        }
+    });
+    let (switch_x, lamp_x) = if layout.tempo {
+        (x - SWITCHES_X, x - LAMPS_X)
+    } else {
+        (x, x - 13.0)
+    };
+    builder.led(lamp_x, switches, 1.8, lamp(boxes));
+    builder.footswitch(switch_x, switches, SWITCH);
+    // Grooves between the name and the controls.
     let half = layout.rows as f32 * ROW / 2.0 - 4.0;
-    let groove = [-half, half].map(|y| Vec2::new(edge, middle + y));
-    builder.trace(groove.to_vec(), 0.7, rgb(0x0A0B0D));
+    let edges = [NAME, layout.controls()].map(|right| layout.left() + right - 5.0);
+    for edge in &edges[..if layout.tempo { 2 } else { 1 }] {
+        let groove = [-half, half].map(|y| Vec2::new(*edge, middle + y));
+        builder.trace(groove.to_vec(), 0.7, rgb(0x0A0B0D));
+    }
 
     let face = builder.finish(PANEL_HEIGHT, 1.0, Finish::BrushedMetal(rgb(0x2B2E34)));
     Console {
         face: Box::leak(Box::new(face)),
         cells,
         name: [name, Vec2::new(room, 8.0)],
+        tempo,
     }
 }
 
@@ -263,7 +323,8 @@ mod tests {
     fn every_control_of_all_gear_is_in_sight_and_large() {
         for effect in crate::app::effects::all() {
             for space in SPACES {
-                let (layout, scale) = Layout::best(effect.params.len(), space);
+                let tempo = !crate::app::notes::of_tempo(effect).is_empty();
+                let (layout, scale) = Layout::best(effect.params.len(), tempo, space);
                 let console = console(effect, true, &[gear::face(effect)], layout);
                 let top = console.face.size.y / 2.0;
                 let half = space / scale / 2.0;
@@ -272,7 +333,9 @@ mod tests {
                     let (param, radius) = match part.kind {
                         PartKind::Knob { param, radius, .. }
                         | PartKind::Toggle { param, radius } => (Some(param), radius),
-                        PartKind::Footswitch { radius } => (None, radius),
+                        PartKind::Footswitch { radius } | PartKind::TapSwitch { radius } => {
+                            (None, radius)
+                        }
                         _ => continue,
                     };
                     let what = format!("{} at {space}", effect.id);
@@ -297,9 +360,11 @@ mod tests {
     fn neighbours_do_not_touch() {
         for count in 1..=12 {
             for space in SPACES {
-                let (layout, _) = Layout::best(count, space);
-                assert!(layout.cell() >= 2.0 * RADIUS + 4.0);
-                assert!(layout.columns * layout.rows >= count, "{count}");
+                for tempo in [false, true] {
+                    let (layout, _) = Layout::best(count, tempo, space);
+                    assert!(layout.cell() >= 2.0 * RADIUS + 4.0);
+                    assert!(layout.columns * layout.rows >= count, "{count}");
+                }
             }
         }
     }

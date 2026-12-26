@@ -89,11 +89,16 @@ impl Block {
         params.map(|(spec, value)| spec.to_travel(*value)).collect()
     }
 
-    /// How far a wheel notch turns its knobs.
-    pub fn notches(&self) -> Vec<Notch> {
+    /// How far a wheel notch turns its knobs. For one that follows the tempo, that is
+    /// to the next note length.
+    pub fn notches(&self, tempo: f32) -> Vec<Notch> {
         let params = self.effect.params.iter().zip(&self.values);
         params
-            .map(|(spec, value)| value::notch(spec, *value))
+            .zip(&self.notes)
+            .map(|((spec, value), note)| match note {
+                Some(note) => notes::notch(spec, *note, tempo),
+                None => value::notch(spec, *value),
+            })
             .collect()
     }
 

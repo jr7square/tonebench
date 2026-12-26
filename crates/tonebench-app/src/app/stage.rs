@@ -136,6 +136,7 @@ pub struct Stage {
     looks: HashMap<ChosenFile, Option<Look>>,
     /// What the board was last told about.
     chain: Vec<Block>,
+    tempo: f32,
     /// Whether the board may show something else than it was told.
     stale: bool,
     blocks: Vec<BlockView>,
@@ -158,6 +159,7 @@ impl Default for Stage {
             faces: Faces::default(),
             looks: HashMap::new(),
             chain: Vec::new(),
+            tempo: 120.0,
             stale: false,
             blocks: Vec::new(),
             carry: None,
@@ -203,7 +205,8 @@ impl Stage {
     }
 
     /// Shows a chain. Does nothing if it is already shown.
-    pub fn show(&mut self, chain: &[Block]) {
+    pub fn show(&mut self, chain: &[Block], tempo: f32) {
+        self.tempo = tempo;
         if std::mem::take(&mut self.stale) || self.chain != chain {
             self.chain = chain.to_vec();
             self.sync();
@@ -255,7 +258,7 @@ impl Stage {
                     face: self.faces.get(block.id, block.effect, look),
                     knobs: block.travels(),
                     defaults: block.default_travels(),
-                    notches: block.notches(),
+                    notches: block.notches(self.tempo),
                     bypassed: block.bypassed,
                     lane: block.lane,
                     merge: block.is_split().then(|| self.faces.merge(block.id)),

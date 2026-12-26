@@ -32,6 +32,7 @@ mod table;
 mod time;
 mod wide;
 
+pub use classic::firefly_speed;
 pub use pitch::{Pitch, PitchDetector};
 pub use smooth::Ramp;
 pub use svf::{Coefficients, Svf};
