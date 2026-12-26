@@ -15,18 +15,24 @@ permissions:
 jobs:
   fmt:
     name: Format
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt
       - run: cargo +stable fmt --all --check
 
   test:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.label }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - label: Linux
+            os: blacksmith-4vcpu-ubuntu-2404
+          - label: Windows
+            os: blacksmith-4vcpu-windows-2025
+          - label: macOS
+            os: macos-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
