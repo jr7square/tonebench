@@ -44,6 +44,8 @@ pub struct Editing {
     id: BlockId,
     param: usize,
     text: String,
+    /// What it was before the player changed it, if it shows a value.
+    before: Option<String>,
     /// Set until the field has been shown, holding whether to select its text.
     opening: Option<bool>,
     wrong: bool,
@@ -58,10 +60,12 @@ impl Editing {
         value: f32,
         note: Option<Note>,
     ) -> Self {
+        let text = note.map_or_else(|| value::format(spec, value), |note| note.to_string());
         Self {
             id,
             param,
-            text: note.map_or_else(|| value::format(spec, value), |note| note.to_string()),
+            before: Some(text.clone()),
+            text,
             opening: Some(true),
             wrong: false,
         }
@@ -92,6 +96,7 @@ impl Shell {
                 id,
                 param,
                 text,
+                before: None,
                 opening: Some(false),
                 wrong: false,
             });
@@ -184,6 +189,7 @@ impl Shell {
             None => value::format(spec, value),
         };
         let is_switch = value::is_switch(spec);
+        let number = |value| f64::from(value::number(spec, value));
         ctx.accesskit_node_builder(widget, |node| {
             node.set_label(spec.name);
             if is_switch {
@@ -194,9 +200,9 @@ impl Shell {
             }
             node.set_role(Role::Slider);
             node.set_value(text);
-            node.set_numeric_value(f64::from(value));
-            node.set_min_numeric_value(f64::from(spec.min));
-            node.set_max_numeric_value(f64::from(spec.max));
+            node.set_numeric_value(number(value));
+            node.set_min_numeric_value(number(spec.min));
+            node.set_max_numeric_value(number(spec.max));
             node.add_action(Action::Increment);
             node.add_action(Action::Decrement);
             node.add_action(Action::SetValue);
@@ -207,10 +213,11 @@ impl Shell {
             i.consume_accesskit_action_requests(widget, |request| {
                 match (&request.action, &request.data) {
                     (Action::Click, _) if is_switch => turned = Some(0.5 - value),
-                    (Action::Increment, _) => turned = Some(0.05),
-                    (Action::Decrement, _) => turned = Some(-0.05),
-                    (Action::SetValue, Some(ActionData::NumericValue(value))) => {
-                        new = Some(Entry::Value(*value as f32));
+                    (Action::Increment, _) => turned = Some(value::COARSE),
+                    (Action::Decrement, _) => turned = Some(-value::COARSE),
+                    (Action::SetValue, Some(ActionData::NumericValue(number))) => {
+                        let value = value::from_number(spec, *number as f32);
+                        new = Some(Entry::Value(value));
                     }
                     (Action::SetValue, Some(ActionData::Value(text))) => {
                         new = value::parse_entry(spec, text);
@@ -552,7 +559,10 @@ impl Shell {
                         Some((note, _)) => tempo::name(note),
                         None => value::format(spec, value),
                     };
-                    let mut label = ui.label(RichText::new(text).font(style::strong(16.0)));
+                    let mut label = match note {
+                        Some(_) => ui.label(RichText::new(text).font(style::strong(16.0))),
+                        None => style::figures_label(ui, &text, style::strong(16.0)),
+                    };
                     if let Some((note, synced)) = note {
                         label |= tempo::sounding(ui, spec, note, synced);
                     }
@@ -984,6 +994,10 @@ fn value_field(
     }
     if opening.is_some() || !(enter || response.lost_focus()) {
         return None;
+    }
+    if editing.before.as_deref() == Some(editing.text.trim()) {
+        // The text is rounded, the value is not.
+        return Some(None);
     }
     match value::parse_entry(spec, &editing.text) {
         Some(entry) => Some(Some(entry)),

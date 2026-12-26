@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Pos2, Rect,
-    Response, Role, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
+    self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2,
+    Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, TextStyle, Ui, Vec2, WidgetInfo,
     epaint::text::VariationCoords, pos2, vec2,
 };
 
@@ -49,6 +49,48 @@ pub fn regular(size: f32) -> FontId {
 #[must_use]
 pub fn strong(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("strong".into()))
+}
+
+/// Draws text around its middle, with the same room for every digit, so that it
+/// stays put while a number changes.
+pub fn figures(painter: &Painter, center: Pos2, text: &str, font: &FontId, color: Color32) {
+    let (glyphs, size) = figures_layout(painter.ctx(), text, font, color);
+    let corner = center - size / 2.0;
+    for (x, glyph) in glyphs {
+        painter.galley(corner + vec2(x, 0.0), glyph, color);
+    }
+}
+
+fn figures_layout(
+    ctx: &egui::Context,
+    text: &str,
+    font: &FontId,
+    color: Color32,
+) -> (Vec<(f32, Arc<egui::Galley>)>, Vec2) {
+    ctx.fonts_mut(|fonts| {
+        // The widest digit.
+        let room = fonts.glyph_width(font, '4');
+        let mut size = vec2(0.0, fonts.row_height(font));
+        let glyphs = text.chars().map(|c| {
+            let glyph = fonts.layout_no_wrap(c.to_string(), font.clone(), color);
+            let own = fonts.glyph_width(font, c);
+            let width = if c.is_ascii_digit() { room } else { own };
+            let x = size.x + (width - own) / 2.0;
+            size.x += width;
+            (x, glyph)
+        });
+        (glyphs.collect(), size)
+    })
+}
+
+/// A label written with [`figures`].
+pub fn figures_label(ui: &mut Ui, text: &str, font: FontId) -> Response {
+    let color = ui.visuals().text_color();
+    let (_, size) = figures_layout(ui.ctx(), text, &font, color);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    figures(ui.painter(), rect.center(), text, &font, color);
+    response
 }
 
 /// Installs fonts and styling.
@@ -471,4 +513,21 @@ pub fn key_cap(ui: &mut Ui, text: &str) {
     );
     let position: Pos2 = face.center() - galley.size() / 2.0;
     painter.galley(pos2(position.x, position.y), galley, TEXT);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_is_as_wide_whatever_its_digits() {
+        let harness = crate::app::offscreen::Harness::new([800, 600], 1.0);
+        let width = |text: &str| {
+            let (_, size) = figures_layout(&harness.ctx, text, &strong(16.0), TEXT);
+            size.x
+        };
+        assert_eq!(width("1.1"), width("8.4"));
+        assert_eq!(width("111 ms"), width("409 ms"));
+        assert!(width("10.0") > width("9.9"));
+    }
 }

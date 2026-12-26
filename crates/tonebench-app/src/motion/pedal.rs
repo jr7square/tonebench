@@ -83,6 +83,7 @@ impl Pedal {
             view: BlockView {
                 knobs: Vec::new(),
                 defaults: Vec::new(),
+                notches: Vec::new(),
                 face,
                 ..*view
             },
@@ -127,6 +128,7 @@ impl Pedal {
             face,
             knobs: vec![0.5; params.max().unwrap_or(0)],
             defaults: Vec::new(),
+            notches: Vec::new(),
             bypassed: false,
             lane: tonebench_engine::Lane::Main,
             merge: None,
@@ -196,6 +198,7 @@ impl Pedal {
         self.view.lane = view.lane;
         self.view.stereo = view.stereo;
         self.view.defaults.clone_from(&view.defaults);
+        self.view.notches.clone_from(&view.notches);
         self.set_bypassed(view.bypassed);
         self.view.knobs.resize(view.knobs.len(), 0.0);
         self.knobs.truncate(view.knobs.len());

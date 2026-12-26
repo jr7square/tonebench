@@ -60,8 +60,8 @@ fn a_note_that_does_not_fit_says_what_is_played() {
     }
     key(&mut harness, Key::Enter);
     assert_eq!(delay_time(&harness), 2000.0);
-    find(&harness, "1/1, 2.00 s, played as 1/2");
-    find(&harness, "Out of range, plays 1/2: 2.00 s");
+    find(&harness, "1/1, 2000 ms, played as 1/2");
+    find(&harness, "Out of range, plays 1/2: 2000 ms");
 }
 
 #[test]
