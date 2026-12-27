@@ -5,6 +5,9 @@
 // where `p` is in millimetres from the middle of the face, y pointing down, and
 // `HALF` is half the size of the face. Colours are linear.
 
+// Texels per millimetre. Not a constant, so that one program paints at any size.
+@group(1) @binding(0) var<uniform> DENSITY: f32;
+
 struct Ink {
     color: vec3f,
     // 0 leaves the bare finish, 1 hides it.

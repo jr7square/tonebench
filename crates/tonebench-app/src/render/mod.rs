@@ -22,8 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eframe::wgpu;
 use glam::{IVec2, Vec2};
 
-use crate::scene::Scene;
+use crate::scene::{Face, Scene};
 use art::Gallery;
+pub use art::StandIn;
 use build::{DrawList, Instance, Step};
 use dirty::{Change, History, Mapping};
 use gpu::{Mask, Pipelines, Target};
@@ -214,10 +215,19 @@ impl Renderer {
         self.gallery.is_busy()
     }
 
-    /// Paints artwork on other threads instead of holding up a frame. Until it is
-    /// done, gear shows its bare finish.
-    pub fn paint_in_background(&mut self) {
-        self.gallery.in_background = true;
+    /// Paints artwork on other threads instead of holding up a frame, and gets ready
+    /// for all of this `gear` before it is seen. Until its art is done, gear shows a
+    /// sketch of it, or its stand-in.
+    pub fn paint_in_background(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        gear: impl IntoIterator<Item = (&'static Face, StandIn)>,
+    ) {
+        // A processor that has to do the drawing has no time to spare for that.
+        let ahead = device.adapter_info().device_type != wgpu::DeviceType::Cpu;
+        let layout = &self.pipelines.art_views;
+        (self.gallery).open_workshop(device, queue, layout, gear, ahead);
     }
 
     /// Changes how much work is spent on each pixel, from the next frame.
@@ -266,10 +276,11 @@ impl Renderer {
             scale: scene.camera.pixels_per_mm.max(1e-3) * drawn[0] as f32 / size[0] as f32,
             size: drawn,
         };
+        let mut is_new = self.gallery.collect();
         for item in &scene.items {
-            (self.gallery).require(device, queue, &self.pipelines.art_views, item.face);
+            is_new |= (self.gallery).require(device, queue, &self.pipelines.art_views, item.face);
         }
-        if self.gallery.collect() {
+        if is_new {
             self.history.forget();
         }
         let (change, mapping) = self.history.update(scene, wanted, self.draft);

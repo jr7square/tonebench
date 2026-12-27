@@ -7,7 +7,12 @@ use eframe::egui::{
     epaint::RectShape, vec2,
 };
 
-use crate::{app::library::models::Gear, gear};
+use crate::{
+    app::{effects, library::models::Gear},
+    gear::{self, Look},
+    render::StandIn,
+    scene::Face,
+};
 
 macro_rules! pictures {
     ($($id:literal),* $(,)?) => {
@@ -175,6 +180,23 @@ pub fn paint(painter: &egui::Painter, rect: Rect, gear: &Gear) {
     painter.rect_stroke(body, corner, edge, StrokeKind::Inside);
 }
 
+/// All gear, with the pictures that stand in for its artwork until that is painted.
+pub fn stand_ins() -> impl Iterator<Item = (&'static Face, StandIn)> {
+    let plain = effects::all().map(|effect| (effect.id, gear::face(effect)));
+    let captured = Look::all().filter_map(|look| {
+        let effect = effects::find(look.effect_id())?;
+        Some((look.id(), gear::captured_face(effect, look)))
+    });
+    let read = |id: &str| {
+        let image = decode(file(id)?)?;
+        let size = image.resolution().map(|side| side as u32);
+        Some((size, bytemuck::cast_slice(image.pixels()).to_vec()))
+    };
+    plain
+        .chain(captured)
+        .map(move |(id, face)| (face, (id, read as _)))
+}
+
 /// Reads a picture the first time it is seen.
 fn texture(ctx: &egui::Context, id: &'static str) -> Option<TextureHandle> {
     let key = Id::unique("gear picture").with(id);
@@ -205,7 +227,6 @@ fn decode(file: &[u8]) -> Option<ColorImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{app::effects, gear::Look};
 
     #[test]
     fn all_gear_has_a_picture_of_its_shape() {

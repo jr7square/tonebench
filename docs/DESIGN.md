@@ -59,6 +59,15 @@ mono block is like a pedal with one input and one output: it joins what arrives,
 also while it is bypassed. A stereo block keeps the sides apart. Switching glides,
 so it does not click (`Slot::width` in the engine).
 
+Choruses, phasers, flangers, tremolos and the like move their sides at different
+moments. Their average would move far less, so in mono their left side is heard, which is
+the whole effect.
+
+Starting settings are chosen to be heard through a clean amp and a cabinet, at the level
+of a guitar that is played firmly. Amps even out what changes the level: of 6 dB of
+tremolo, a clean amp that is pushed leaves 1 dB. So half of the tremolo's depth is
+12 dB. Pedals after a real one keep their circuit; only their knobs start elsewhere.
+
 A stereo capture is two copies of one amp. The second one pauses after two seconds
 of identical sides and warms up unheard before it returns. Presets from before this
 choice existed are all stereo, as they were heard.
@@ -222,9 +231,10 @@ The interface is a main feature, not a skin over the engine.
   it, which paints colour, light, relief and foil once into textures.
 - The art is lit like the rest of the pedal, and parts of it glow while the pedal
   is on. It costs nothing per frame beyond reading the textures.
-- Painting happens on other threads and in slices of about 4 ms. Until it is done
-  a pedal shows its bare finish.
-- Lists show pictures of the gear, made with `render_board --pictures
+- Painting happens on other threads and in slices of about 4 ms. A pedal must
+  never look unfinished: all shaders are compiled right after the start, new gear is
+  sketched within its first frame, and its picture stands in if the shader is late.
+- Lists, and gear whose shader is late, show pictures of the gear, made with `render_board --pictures
   crates/tonebench-app/assets/gear`. Make them again when a design changes.
 - All art is original. No names or logos, and no look-alikes of real pedals.
 

@@ -595,7 +595,7 @@ fn sampler(device: &wgpu::Device, address: wgpu::AddressMode) -> wgpu::Sampler {
     })
 }
 
-fn bind<const N: usize>(
+pub(super) fn bind<const N: usize>(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     resources: [wgpu::BindingResource<'_>; N],
@@ -626,7 +626,10 @@ pub(super) fn bind_views<const N: usize>(
     )
 }
 
-fn uniform_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+pub(super) fn uniform_entry(
+    binding: u32,
+    visibility: wgpu::ShaderStages,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility,

@@ -502,11 +502,26 @@ fn a_lever_points_where_its_parameter_is() {
     assert!(off[1] > on[1] + 20.0, "below: off {off:?}, on {on:?}");
 }
 
+/// Waits for all artwork, and returns the first and the last picture.
+fn drawn_in_background(gpu: &Gpu, renderer: &mut Renderer, scene: &Scene) -> [Picture; 2] {
+    let first = gpu.draw(renderer, LINEAR, scene);
+    let mut last = gpu.draw(renderer, LINEAR, scene);
+    let start = std::time::Instant::now();
+    while renderer.is_painting() {
+        // Without a graphics card this takes minutes, more so next to other tests.
+        assert!(start.elapsed().as_secs() < 1200, "never finished");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        last = gpu.draw(renderer, LINEAR, scene);
+    }
+    [first, last]
+}
+
 #[test]
-fn art_painted_in_the_background_looks_the_same() {
+fn art_painted_in_the_background_is_never_missing_and_looks_the_same() {
     let Some(gpu) = Gpu::new() else { return };
     let mut item = pedal(0.0);
     item.face = gear::face(tonebench_dsp::find_effect("overdrive").expect("built in"));
+    let face = item.face;
     let mut scene = Scene {
         items: vec![item],
         ..Scene::default()
@@ -516,15 +531,49 @@ fn art_painted_in_the_background_looks_the_same() {
     let direct = gpu.draw(&mut renderer, LINEAR, &scene);
     assert!(!renderer.is_painting());
 
+    // The very first picture has the stand-in, here plain green, on the pedal.
+    let green: tonebench_app::render::StandIn = ("", |_| Some(([1, 1], vec![0, 255, 0, 255])));
     let mut renderer = gpu.renderer(LINEAR);
-    renderer.paint_in_background();
-    let mut picture = gpu.draw(&mut renderer, LINEAR, &scene);
-    let start = std::time::Instant::now();
-    while renderer.is_painting() {
-        // Without a graphics card this takes minutes, more so next to other tests.
-        assert!(start.elapsed().as_secs() < 1200, "never finished");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        picture = gpu.draw(&mut renderer, LINEAR, &scene);
+    renderer.paint_in_background(&gpu.device, &gpu.queue, []);
+    let [bare, last] = drawn_in_background(&gpu, &mut renderer, &scene);
+    assert!(last.difference(&direct) <= 1);
+    let mut renderer = gpu.renderer(LINEAR);
+    renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, green)]);
+    let [first, last] = drawn_in_background(&gpu, &mut renderer, &scene);
+    assert!(last.difference(&direct) <= 1);
+    assert!(first.difference(&bare) > 50);
+}
+
+/// Once its shader is there, new gear has its real art in the frame in which it comes.
+#[test]
+fn art_prepared_ahead_is_there_at_once() {
+    let Some(gpu) = Gpu::new() else { return };
+    if gpu.is_software {
+        return;
     }
-    assert!(picture.difference(&direct) <= 1);
+    let face = gear::face(tonebench_dsp::find_effect("overdrive").expect("built in"));
+    let mut item = pedal(0.0);
+    item.face = face;
+    let mut scene = Scene {
+        items: vec![item],
+        ..Scene::default()
+    };
+    scene.camera.pixels_per_mm = 2.5;
+    let direct = gpu.draw(&mut gpu.renderer(LINEAR), LINEAR, &scene);
+    let none: tonebench_app::render::StandIn = ("", |_| None);
+    let average = |picture: &Picture| {
+        let off = picture.0.iter().zip(&direct.0);
+        off.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / direct.0.len() as f64
+    };
+    let mut bare = gpu.renderer(LINEAR);
+    bare.paint_in_background(&gpu.device, &gpu.queue, []);
+    let bare = average(&gpu.draw(&mut bare, LINEAR, &scene));
+    let mut renderer = gpu.renderer(LINEAR);
+    renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, none)]);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let [first, last] = drawn_in_background(&gpu, &mut renderer, &scene);
+    assert!(last.difference(&direct) <= 1);
+    let sketch = average(&first);
+    println!("bare {bare:.2}, sketch {sketch:.2}");
+    assert!(sketch < 0.2 * bare, "{sketch} of {bare}");
 }
