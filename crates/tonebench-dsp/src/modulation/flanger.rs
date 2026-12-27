@@ -17,9 +17,9 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.05, 0.25, 5.0]),
-    linear("depth", "Depth", "%", [0.0, 75.0, 100.0]),
-    log("delay", "Delay", "ms", [0.5, 1.6, 6.0]),
-    linear("feedback", "Feedback", "%", [-95.0, 45.0, 95.0]),
+    linear("depth", "Depth", "%", [0.0, 85.0, 100.0]),
+    log("delay", "Delay", "ms", [0.5, 1.3, 6.0]),
+    linear("feedback", "Feedback", "%", [-95.0, 65.0, 95.0]),
     linear("spread", "Spread", "deg", [0.0, 90.0, 180.0]),
     linear("mix", "Mix", "%", [0.0, 50.0, 100.0]),
 ];
@@ -34,10 +34,14 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     create: |rate| Box::new(Flanger::new(rate)),
 };
 
-/// Octaves either side of the set delay at full depth.
-const SWEEP_OCTAVES: f32 = 1.5;
+/// Octaves either side of the set delay at full depth. The short end makes the jet:
+/// an MXR flanger goes from 0.33 to 5.5 ms, four octaves in all.
+const SWEEP_OCTAVES: f32 = 2.0;
 /// The comb has a peak at DC, so feedback would boom without this.
 const FEEDBACK_LOW_CUT_HZ: f32 = 120.0;
+/// How long the delay takes to follow its knob. A quicker glide is shifted up in pitch
+/// again on every round through the feedback, and chirps.
+const GLIDE_SECONDS: f32 = 0.06;
 /// Level the feedback signal cannot exceed, well above any normal resonance.
 const FEEDBACK_CEILING: f32 = 16.0;
 
@@ -51,8 +55,10 @@ struct Flanger {
     low_cut: f32,
     rate: f32,
     octaves: f32,
-    /// Centre delay in samples.
+    /// Centre delay in samples, and where the knob wants it.
     delay: f32,
+    target: f32,
+    glide: f32,
     feedback: f32,
     /// Right LFO lead in cycles.
     spread: f32,
@@ -73,6 +79,8 @@ impl Flanger {
             rate: 0.0,
             octaves: 0.0,
             delay: 0.0,
+            target: 0.0,
+            glide: 1.0 / (GLIDE_SECONDS * sample_rate),
             feedback: 0.0,
             spread: 0.0,
             dry: 1.0,
@@ -83,7 +91,7 @@ impl Flanger {
     fn update(&mut self, [rate, depth, delay, feedback, spread, mix]: [f32; PARAMS.len()]) {
         self.rate = rate;
         self.octaves = depth * 0.01 * SWEEP_OCTAVES;
-        self.delay = delay * 0.001 * self.sample_rate;
+        self.target = delay * 0.001 * self.sample_rate;
         self.feedback = feedback * 0.01;
         self.spread = spread / 360.0;
         let wet_power = (1.0 - self.feedback * self.feedback).recip();
@@ -98,6 +106,11 @@ impl Effect for Flanger {
 
     fn reset(&mut self) {
         self.controls.snap();
+        if let Some(values) = self.controls.tick() {
+            self.update(values);
+        }
+        self.controls.changed = true;
+        self.delay = self.target;
         self.lfo = Lfo::default();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.filters = Default::default();
@@ -112,6 +125,7 @@ impl Effect for Flanger {
             if let Some(values) = self.controls.tick() {
                 self.update(values);
             }
+            self.delay += self.glide * (self.target - self.delay);
             self.lfo.tick(self.rate, self.sample_rate);
             for (((x, line), filter), offset) in [l, r]
                 .into_iter()
@@ -162,8 +176,8 @@ mod tests {
         ]);
         let min = left.iter().copied().fold(f32::MAX, f32::min);
         let max = left.iter().copied().fold(0.0, f32::max);
-        assert!((min - 2.0 / 1.5_f32.exp2()).abs() < 0.005, "{min}");
-        assert!((max - 2.0 * 1.5_f32.exp2()).abs() < 0.02, "{max}");
+        assert!((min - 2.0 / 2.0_f32.exp2()).abs() < 0.005, "{min}");
+        assert!((max - 2.0 * 2.0_f32.exp2()).abs() < 0.02, "{max}");
         let period = RATE as usize / 2;
         for (n, (l, r)) in left.iter().zip(&right).enumerate().skip(period) {
             assert!((l - left[n - period]).abs() < 0.01);

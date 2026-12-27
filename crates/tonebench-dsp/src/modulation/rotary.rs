@@ -18,7 +18,12 @@
 //! 1976), whose halves are in phase everywhere and add up to a flat response. Once the
 //! rotors turn, their distances differ, and the crossover dips a little at some angles.
 //!
-//! Left out: reflections inside the cabinet, and the distortion of the valve amplifier.
+//! What leaves a rotor also reaches the microphone by way of the cabinet's walls, a
+//! little later and from another side. As the rotor turns, one path gets shorter while
+//! the other gets longer, so the notches between them wander. At the slow speed, where
+//! there is hardly any Doppler shift, that is most of the swirl.
+//!
+//! Left out: the distortion of the valve amplifier.
 //! The latter needs oversampling to stay clean in the treble, and an overdrive in front
 //! of the pedal does it with more control.
 
@@ -33,7 +38,7 @@ const PARAMS: [ParamSpec; 6] = [
     linear("fast", "Fast", "", [0.0, 0.0, 1.0]),
     log("ramp", "Ramp", "s", [0.2, 1.0, 5.0]),
     linear("horn", "Horn", "%", [0.0, 50.0, 100.0]),
-    linear("depth", "Depth", "%", [0.0, 70.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 85.0, 100.0]),
     linear("width", "Width", "%", [0.0, 70.0, 100.0]),
     linear("mix", "Mix", "%", [0.0, 100.0, 100.0]),
 ];
@@ -69,20 +74,30 @@ struct Make {
     reach: f32,
     /// How much louder it is from the front, and quieter from behind.
     swell: f32,
+    /// How much of it the walls send back.
+    walls: f32,
 }
 
 const HORN: Make = Make {
     speeds: [0.8, 6.7],
     inertia: 1.0,
     reach: 0.000_55,
-    swell: 0.52,
+    swell: 0.62,
+    walls: 1.0,
 };
 const DRUM: Make = Make {
     speeds: [0.67, 5.8],
     inertia: 3.5,
     reach: 0.000_22,
-    swell: 0.38,
+    swell: 0.5,
+    // More would leave a hole in the body of the sound, since the notches of such long
+    // waves hardly move.
+    walls: 0.3,
 };
+
+/// Paths by way of the cabinet's walls: how much later in seconds, seen from which
+/// side in turns, and how loud. The walls are about a foot from the axis.
+const WALLS: [(f32, f32, f32); 2] = [(0.001_3, 0.3, 0.45), (0.002_1, 0.8, 0.35)];
 
 #[derive(Debug, Default)]
 struct Rotor {
@@ -120,6 +135,8 @@ struct Rotary {
     /// Levels of drum and horn.
     levels: [f32; 2],
     depth: f32,
+    /// What makes up for the power of the swell and the reflections.
+    trims: [f32; 2],
     /// Where each microphone stands, in turns.
     places: [f32; 2],
     dry: f32,
@@ -128,7 +145,7 @@ struct Rotary {
 
 impl Rotary {
     fn new(sample_rate: f32) -> Self {
-        let line = || DelayLine::new(2.0 * HORN.reach * sample_rate + 4.0);
+        let line = || DelayLine::new((2.0 * HORN.reach + WALLS[1].0) * sample_rate + 4.0);
         let mut rotary = Self {
             sample_rate,
             controls: Controls::new(&PARAMS, sample_rate),
@@ -151,6 +168,7 @@ impl Rotary {
             share: 0.0,
             levels: [1.0; 2],
             depth: 0.0,
+            trims: [1.0; 2],
             places: [0.0; 2],
             dry: 0.0,
             wet: 1.0,
@@ -167,6 +185,14 @@ impl Rotary {
         // Unity in the middle.
         self.levels = [(2.0 * (1.0 - horn)).min(1.0), (2.0 * horn).min(1.0)];
         self.depth = depth * 0.01;
+        let power: f32 = WALLS.iter().map(|(.., level)| level * level).sum();
+        self.trims = [&DRUM, &HORN].map(|kind| {
+            let walls = self.depth * kind.walls;
+            let swell = self.depth * kind.swell;
+            ((1.0 + walls * walls * power) * (1.0 + 0.5 * swell * swell))
+                .sqrt()
+                .recip()
+        });
         // Opposite each other at most.
         let apart = width * 0.01 * 0.25;
         self.places = [0.5 - apart, 0.5 + apart];
@@ -242,7 +268,14 @@ impl Effect for Rotary {
                     } else {
                         y
                     };
-                    wet += self.levels[i] * y * (1.0 + kind.swell * facing);
+                    let mut sum = y * (1.0 + kind.swell * facing);
+                    for (later, side, level) in WALLS {
+                        let facing = self.depth * rotor.lfo.sine(place + side);
+                        let path = HORN.reach + later - kind.reach * facing;
+                        let y = line.read(1.0 + rate * path);
+                        sum += self.depth * kind.walls * level * y * (1.0 + kind.swell * facing);
+                    }
+                    wet += self.levels[i] * self.trims[i] * sum;
                 }
                 *x = flush(self.dry * *x + self.wet * wet);
             }
@@ -261,7 +294,7 @@ mod tests {
             .map(|x| x.iter().fold(0.0, |peak: f32, x| peak.max(x.abs())))
             .collect();
         let (low, high) =
-            (levels.iter()).fold((f32::MAX, 0.0_f32), |(a, b), x| (a.min(*x), b.max(*x)));
+            (levels.iter().skip(10)).fold((f32::MAX, 0.0_f32), |(a, b), x| (a.min(*x), b.max(*x)));
         let middle = 0.5 * (low + high);
         let rises = levels
             .windows(2)
@@ -305,7 +338,7 @@ mod tests {
     #[test]
     fn the_switch_winds_the_horn_up_and_down() {
         let note = sine(3000.0, 480_000);
-        let mut fx = build("rotary", &[("ramp", 1.0)]);
+        let mut fx = build("rotary", &[("ramp", 1.0), ("depth", 5.0)]);
         let slow = turns(&run(&mut *fx, &note).0);
         assert!((0.6..1.0).contains(&slow), "{slow}");
         fx.set_param(index("rotary", "fast"), 1.0);

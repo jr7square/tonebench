@@ -147,7 +147,7 @@ impl OnePole {
 mod tests {
     use std::f32::consts::TAU;
 
-    use super::testing::{RATE, build, filter, guitar, mono, rms_db, run, sine};
+    use super::testing::{RATE, build, filter, gain_db, guitar, mono, rms_db, run, sine};
     use super::*;
     use crate::Coefficients;
 
@@ -255,6 +255,39 @@ mod tests {
                 assert!((-15.0..0.0).contains(&width), "{}: {width} dB", effect.id);
             }
         }
+    }
+
+    /// What tells a phaser and a flanger from a chorus is the ring of their peaks, as
+    /// they start. Both sides of the ratio are in dB, over the middle of the response.
+    #[test]
+    fn phaser_and_flanger_ring_and_the_chorus_does_not() {
+        let ring = |id: &str| {
+            let gains: Vec<f32> = (0..60)
+                .map(|i| {
+                    let hz = 200.0 * (i as f32 / 14.0).exp2();
+                    gain_db(&mut *build(id, &[("depth", 0.0)]), hz)
+                })
+                .collect();
+            gains.iter().copied().fold(f32::MIN, f32::max)
+        };
+        let [phaser, flanger, chorus] = ["phaser", "flanger", "chorus"].map(ring);
+        println!("phaser {phaser:.1}, flanger {flanger:.1}, chorus {chorus:.1} dB");
+        assert!(phaser > chorus + 1.5, "{phaser} {chorus}");
+        assert!(flanger > chorus + 1.5, "{flanger} {chorus}");
+    }
+
+    /// The slow speed has to swirl too, and not only pulse.
+    #[test]
+    fn a_slow_rotary_swirls() {
+        let mut least = f32::MAX;
+        for hz in [900.0, 1300.0, 1900.0, 2600.0] {
+            let (left, _) = run(&mut *build("rotary", &[]), &sine(hz, 192_000));
+            let levels = left[9600..].chunks(960).map(rms_db);
+            let (low, high) = levels.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            println!("{hz} Hz: {:.1} dB", high - low);
+            least = least.min(high - low);
+        }
+        assert!(least > 9.0, "{least} dB");
     }
 
     /// Jumps every control between its extremes while a low note plays. Clicks

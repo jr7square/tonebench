@@ -34,8 +34,8 @@ use crate::shaper::Shaper;
 use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 static PARAMS: [ParamSpec; 4] = [
-    knob("volume", "Volume", 7.0),
-    knob("intensity", "Intensity", 8.0),
+    knob("volume", "Volume", 6.6),
+    knob("intensity", "Intensity", 9.0),
     // Of the schematic's oscillator, simulated with the pedal up and down.
     ParamSpec {
         id: "speed",
@@ -43,7 +43,7 @@ static PARAMS: [ParamSpec; 4] = [
         unit: "Hz",
         min: 0.86,
         max: 4.0,
-        default: 1.2,
+        default: 1.8,
         taper: Taper::Log,
     },
     ParamSpec {
@@ -185,7 +185,7 @@ impl Lamp {
         /// Second radiation constant over 600 nm, where the cells see best.
         const COLOUR: f64 = 0.014_388 / 600e-9;
         let light = (COLOUR * (1.0 / Self::NOMINAL - 1.0 / kelvin)).exp();
-        1e-6 + light.powf(0.7) / 500.0
+        1e-6 + light.powf(0.7) / 1200.0
     }
 
     /// Advances by `step` seconds.
@@ -630,6 +630,10 @@ mod tests {
             assert!(low > 500.0 && high < 1e6, "{hz} Hz: {low} to {high}");
             widths.push(high / low);
         }
+        // The original's cells are said to go from 10k to 250k. If they were brighter,
+        // both notches would keep clear of the guitar's middle.
+        let [low, high] = range(1.2, 1.0);
+        assert!((5e3..20e3).contains(&low) && (150e3..350e3).contains(&high));
         // Deeper with speed, until the filament can no longer follow.
         assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
         assert!(widths[3] < widths[2], "{widths:?}");

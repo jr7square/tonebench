@@ -21,9 +21,9 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.05, 0.45, 8.0]),
-    linear("depth", "Depth", "%", [0.0, 70.0, 100.0]),
-    log("center", "Center", "Hz", [200.0, 750.0, 3000.0]),
-    linear("feedback", "Feedback", "%", [0.0, 35.0, 90.0]),
+    linear("depth", "Depth", "%", [0.0, 75.0, 100.0]),
+    log("center", "Center", "Hz", [200.0, 700.0, 3000.0]),
+    linear("feedback", "Feedback", "%", [0.0, 60.0, 90.0]),
     linear("spread", "Spread", "deg", [0.0, 60.0, 180.0]),
     linear("mix", "Mix", "%", [0.0, 50.0, 100.0]),
 ];
@@ -40,7 +40,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 
 const STAGES: usize = 6;
 /// Octaves either side of the centre at full depth.
-const SWEEP_OCTAVES: f32 = 1.5;
+const SWEEP_OCTAVES: f32 = 2.0;
 /// The all-passes are in phase at DC, so feedback would boom without this.
 const FEEDBACK_LOW_CUT_HZ: f32 = 150.0;
 
@@ -88,7 +88,10 @@ impl Channel {
 #[inline]
 fn tan_ratio(x: f32) -> (f32, f32) {
     let square = x * x;
-    (x * (15.0 - square), 15.0 - 6.0 * square)
+    (
+        x * (105.0 - 10.0 * square),
+        105.0 - square * (45.0 - square),
+    )
 }
 
 #[derive(Debug)]
@@ -206,7 +209,7 @@ mod tests {
 
     /// The top notch must reach the end of its range once a cycle, not beyond.
     #[test]
-    fn sweep_covers_one_and_a_half_octaves_each_way() {
+    fn sweep_covers_two_octaves_each_way() {
         let quietest = |hz: f32| {
             let settings = [
                 ("depth", 100.0),
@@ -217,7 +220,7 @@ mod tests {
             let (left, _) = run(&mut *build("phaser", &settings), &sine(hz, 96_000));
             left[4800..].chunks(96).map(rms_db).fold(0.0, f32::min)
         };
-        let top = at_phase(500.0 * 1.5_f32.exp2(), 150.0);
+        let top = at_phase(500.0 * 2.0_f32.exp2(), 150.0);
         assert!(quietest(top * 0.97) < -30.0);
         assert!(quietest(top * 1.12) > -30.0);
     }
