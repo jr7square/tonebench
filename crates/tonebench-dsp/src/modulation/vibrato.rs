@@ -12,7 +12,7 @@ use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 5] = [
     log("rate", "Rate", "Hz", [0.3, 4.6, 10.0]),
-    linear("depth", "Depth", "%", [0.0, 35.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 45.0, 100.0]),
     // How far the right side is behind the left, in the cycle.
     linear("spread", "Spread", "°", [0.0, 40.0, 180.0]),
     log("tone", "Tone", "Hz", [1500.0, 9000.0, 16_000.0]),
@@ -30,8 +30,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     create: |rate| Box::new(Vibrato::new(rate)),
 };
 
-/// Frequency ratio minus one at full depth: 55 cents either way.
-const MAX_DETUNE: f32 = 0.032;
+/// Frequency ratio minus one at full depth: 80 cents either way.
+const MAX_DETUNE: f32 = 0.047;
 /// Largest excursion in seconds.
 const MAX_SWING: f32 = 0.006;
 /// Shortest delay in seconds.
@@ -93,6 +93,10 @@ impl Effect for Vibrato {
         self.filters = Default::default();
     }
 
+    fn is_whole_on_the_left(&self) -> bool {
+        true
+    }
+
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (l, r) in left.iter_mut().zip(right) {
             if let Some(values) = self.controls.tick() {
@@ -138,7 +142,7 @@ mod tests {
                 1200.0 * (high / 1000.0).log2(),
                 -1200.0 * (low / 1000.0).log2(),
             ] {
-                assert!((50.0..60.0).contains(&cents), "{rate} Hz: {cents} cents");
+                assert!((74.0..86.0).contains(&cents), "{rate} Hz: {cents} cents");
             }
         }
         let (high, low) = pitches(5.0, 0.0);

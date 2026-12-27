@@ -17,11 +17,11 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.05, 0.25, 5.0]),
-    linear("depth", "Depth", "%", [0.0, 65.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 75.0, 100.0]),
     log("delay", "Delay", "ms", [0.5, 1.6, 6.0]),
     linear("feedback", "Feedback", "%", [-95.0, 45.0, 95.0]),
     linear("spread", "Spread", "deg", [0.0, 90.0, 180.0]),
-    linear("mix", "Mix", "%", [0.0, 45.0, 100.0]),
+    linear("mix", "Mix", "%", [0.0, 50.0, 100.0]),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -101,6 +101,10 @@ impl Effect for Flanger {
         self.lfo = Lfo::default();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.filters = Default::default();
+    }
+
+    fn is_whole_on_the_left(&self) -> bool {
+        true
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {

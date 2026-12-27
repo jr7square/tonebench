@@ -13,7 +13,7 @@ use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 6] = [
     log("rate", "Rate", "Hz", [0.08, 0.45, 3.0]),
-    linear("depth", "Depth", "%", [0.0, 55.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 65.0, 100.0]),
     linear("shimmer", "Shimmer", "%", [0.0, 20.0, 100.0]),
     log("tone", "Tone", "Hz", [1500.0, 8000.0, 14_000.0]),
     linear("width", "Width", "%", [0.0, 100.0, 100.0]),

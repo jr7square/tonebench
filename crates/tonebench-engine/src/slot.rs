@@ -467,9 +467,13 @@ impl Slot {
         // Until it has its place in the chain, it must not be heard.
         let hold = moment.hold || (moment.still && !self.running);
         let mut width = self.width;
-        narrow([&mut *left, &mut *right], &mut width, hold);
+        narrow([&mut *left, &mut *right], &mut width, 0.5, hold);
         self.play(held, [&mut *left, &mut *right], gate, scratch, moment);
-        narrow([left, right], &mut self.width, hold);
+        let share = match &self.body {
+            Body::Effect(voice) if voice.unit.effect.is_whole_on_the_left() => 1.0,
+            _ => 0.5,
+        };
+        narrow([left, right], &mut self.width, share, hold);
     }
 
     fn play(
@@ -672,14 +676,15 @@ pub(crate) fn multiply([left, right]: Stereo, gains: &[f32]) {
     }
 }
 
-/// Averages both sides as far as `width` is below one.
-fn narrow([left, right]: Stereo, width: &mut Ramp, hold: bool) {
+/// Joins both sides as far as `width` is below one. `share` of the result is from the
+/// left.
+fn narrow([left, right]: Stereo, width: &mut Ramp, share: f32, hold: bool) {
     if is_one(width) {
         return;
     }
     for (l, r) in left.iter_mut().zip(right) {
-        let (mid, side) = (0.5 * (*l + *r), 0.5 * (*l - *r) * advance(width, hold));
-        (*l, *r) = (mid + side, mid - side);
+        let (mono, width) = (*r + share * (*l - *r), advance(width, hold));
+        (*l, *r) = (mono + width * (*l - mono), mono + width * (*r - mono));
     }
 }
 

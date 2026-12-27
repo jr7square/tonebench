@@ -15,8 +15,8 @@ use crate::shaper::{Shaper, ShaperState};
 use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 6] = [
-    linear("wow", "Wow", "%", [0.0, 35.0, 100.0]),
-    linear("flutter", "Flutter", "%", [0.0, 25.0, 100.0]),
+    linear("wow", "Wow", "%", [0.0, 50.0, 100.0]),
+    linear("flutter", "Flutter", "%", [0.0, 35.0, 100.0]),
     linear("warmth", "Warmth", "%", [0.0, 40.0, 100.0]),
     linear("wear", "Wear", "%", [0.0, 25.0, 100.0]),
     linear("spread", "Spread", "%", [0.0, 40.0, 100.0]),
@@ -35,7 +35,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 };
 
 /// Rate and largest excursion in seconds.
-const WOW: (f32, f32) = (0.62, 0.0030);
+const WOW: (f32, f32) = (0.62, 0.0045);
 const FLUTTER: (f32, f32) = (7.1, 0.000_11);
 /// Excursion of the random drift, relative to the wow.
 const WANDER: f32 = 0.8;
@@ -156,6 +156,10 @@ impl Effect for Cassette {
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.magnet = self.curve.state(0.0);
         self.filters = Default::default();
+    }
+
+    fn is_whole_on_the_left(&self) -> bool {
+        true
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {

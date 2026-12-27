@@ -20,10 +20,10 @@ use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 5] = [
     log("rate", "Rate", "Hz", [0.1, 0.7, 8.0]),
-    linear("depth", "Depth", "%", [0.0, 45.0, 100.0]),
+    linear("depth", "Depth", "%", [0.0, 60.0, 100.0]),
     log("tone", "Tone", "Hz", [1500.0, 6500.0, 12_000.0]),
     linear("width", "Width", "%", [0.0, 100.0, 100.0]),
-    linear("mix", "Mix", "%", [0.0, 40.0, 100.0]),
+    linear("mix", "Mix", "%", [0.0, 50.0, 100.0]),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -112,6 +112,10 @@ impl Effect for Chorus {
         self.lfos = Default::default();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.filters = Default::default();
+    }
+
+    fn is_whole_on_the_left(&self) -> bool {
+        true
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {

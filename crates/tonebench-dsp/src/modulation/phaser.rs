@@ -148,6 +148,10 @@ impl Effect for Phaser {
         self.channels = Default::default();
     }
 
+    fn is_whole_on_the_left(&self) -> bool {
+        true
+    }
+
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (l, r) in left.iter_mut().zip(right) {
             if let Some(values) = self.controls.tick() {

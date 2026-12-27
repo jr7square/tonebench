@@ -145,6 +145,8 @@ impl OnePole {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::TAU;
+
     use super::testing::{RATE, build, filter, guitar, mono, rms_db, run, sine};
     use super::*;
     use crate::Coefficients;
@@ -163,6 +165,59 @@ mod tests {
                 assert!(change.abs() < 1.5, "{}: {change} dB", effect.id);
             }
         }
+    }
+
+    /// Most in dB by which a steady chord's level, in any octave, moves in mono. An amp
+    /// evens out much of it, so little here is nothing there.
+    fn movement(id: &str, settings: &[(&str, f32)]) -> f32 {
+        let chord: Vec<f32> = (0..480_000)
+            .map(|n| {
+                let notes = [110.0, 164.8, 220.0, 277.2, 329.6];
+                let partials = notes
+                    .iter()
+                    .flat_map(|hz| (1..12).map(move |k| hz * k as f32));
+                let time = n as f64 / f64::from(RATE);
+                partials
+                    .map(|hz| (TAU * (f64::from(hz) * time).fract() as f32).sin() / hz)
+                    .sum()
+            })
+            .collect();
+        let mut fx = build(id, settings);
+        let whole = fx.is_whole_on_the_left();
+        let (left, right) = run(&mut *fx, &chord);
+        let output = if whole { left } else { mono(&left, &right) };
+        let mut most = 0.0_f32;
+        for hz in [200.0, 400.0, 800.0, 1600.0, 3200.0] {
+            let low = Coefficients::high_pass(hz * 0.707, 0.707, RATE);
+            let high = Coefficients::low_pass(hz * 1.414, 0.707, RATE);
+            let levels = |signal: &[f32]| -> Vec<f32> {
+                let band = filter(&filter(signal, &low, 2), &high, 2);
+                band[48_000..].chunks(960).map(rms_db).collect()
+            };
+            let (dry, wet) = (levels(&chord), levels(&output));
+            let mut change: Vec<f32> = wet.iter().zip(&dry).map(|(w, d)| w - d).collect();
+            change.sort_by(f32::total_cmp);
+            most = most.max(change[change.len() * 19 / 20] - change[change.len() / 20]);
+        }
+        most
+    }
+
+    #[test]
+    fn effects_are_easy_to_hear_in_mono() {
+        for (id, least) in [
+            ("tremolo", 12.0),
+            ("chorus", 4.0),
+            ("ensemble", 4.0),
+            ("phaser", 6.0),
+            ("flanger", 4.0),
+            ("rotary", 4.0),
+        ] {
+            let start = movement(id, &[]);
+            println!("{id}: {start:.1} dB");
+            assert!(start > least, "{id}: {start} dB");
+        }
+        let noon = movement("tremolo", &[("depth", 50.0)]);
+        assert!((9.0..14.0).contains(&noon), "{noon} dB");
     }
 
     #[test]

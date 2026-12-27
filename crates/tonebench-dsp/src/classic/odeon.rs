@@ -54,7 +54,7 @@ static PARAMS: [ParamSpec; 4] = [
         default: 180.0,
         taper: Taper::Log,
     },
-    knob("mix", "Mix", 3.0),
+    knob("mix", "Mix", 3.3),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

@@ -121,6 +121,13 @@ pub trait Effect: Send {
         0
     }
 
+    /// Whether the left side is the whole effect. In mono, that is then what is heard.
+    /// Effects whose sides move at different moments need this, because their average
+    /// would move less, or sound like something else.
+    fn is_whole_on_the_left(&self) -> bool {
+        false
+    }
+
     /// Processes two channels of equal length in place.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]);
 }

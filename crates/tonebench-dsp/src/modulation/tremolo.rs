@@ -85,12 +85,15 @@ impl Tremolo {
         let square = self.drive * self.drive;
         self.normalize = (1.0 + square).sqrt() / self.drive;
 
-        let half = depth * 0.005;
+        // The ear counts in decibels, and an amp evens out small changes. So half of
+        // the depth takes away 12 dB, and all of it everything.
+        let trough = (1.0 - depth * 0.01).powi(2);
+        let half = 0.5 * (1.0 - trough);
         // Mean square of the shaped LFO, integrated over a cycle.
         let lfo_power = self.normalize * self.normalize * (1.0 - (1.0 + square).sqrt().recip());
         let power = (1.0 - half) * (1.0 - half) + half * half * lfo_power;
-        // Loudness follows peaks as well as power, so make up half the loss in dB.
-        let make_up = power.powf(-0.25);
+        // Loudness follows peaks as well as power, so make up most of the loss in dB.
+        let make_up = power.powf(-0.35);
         self.middle = (1.0 - half) * make_up;
         self.swing = half * make_up;
         self.high_direction = 1.0 - harmonic * 0.02;
@@ -107,6 +110,10 @@ impl Effect for Tremolo {
         self.controls.snap();
         self.lfo = Lfo::default();
         self.low_bands = Default::default();
+    }
+
+    fn is_whole_on_the_left(&self) -> bool {
+        true
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -158,7 +165,7 @@ mod tests {
             assert!(range(&gain).0.abs() < 1e-3);
             let (gain, _) = gains(&[("depth", 50.0), ("shape", shape)]);
             let (min, max) = range(&gain);
-            assert!((min / max - 0.5).abs() < 1e-3);
+            assert!((min / max - 0.25).abs() < 1e-3);
         }
     }
 

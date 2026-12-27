@@ -44,7 +44,7 @@ static REVERB_VOICE: Voice = Voice {
         percent("modulation", "Modulation", 100.0, 35.0),
         // Of the reverb alone: 0 is mono, and above 100 the sides are raised.
         percent("width", "Width", 150.0, 100.0),
-        percent("mix", "Mix", 100.0, 25.0),
+        percent("mix", "Mix", 100.0, 32.0),
     ],
     line_ms: [
         38.9, 44.3, 51.1, 58.7, 66.1, 74.9, 82.7, 91.3, 100.9, 110.3, 121.1, 132.7, 144.1, 157.3,
@@ -69,13 +69,13 @@ pub(super) const REVERB: Descriptor = Descriptor {
 
 static ROOM_VOICE: Voice = Voice {
     params: &[
-        log("decay", "Decay", "s", [0.2, 0.8, 2.5]),
+        log("decay", "Decay", "s", [0.2, 1.1, 2.5]),
         percent("size", "Size", 100.0, 50.0),
         pre_delay(100.0, 4.0),
         percent("early", "Early", 100.0, 60.0),
         low_cut(110.0),
         tone(7500.0),
-        percent("mix", "Mix", 100.0, 30.0),
+        percent("mix", "Mix", 100.0, 42.0),
     ],
     // Some are longer than such a room is wide, for the sake of modes: a loop has as
     // many per hertz as its delays add up to in seconds. A room stops ringing once
@@ -189,7 +189,7 @@ static PLATE_VOICE: Voice = Voice {
         low_cut(180.0),
         tone(8000.0),
         percent("modulation", "Modulation", 100.0, 15.0),
-        percent("mix", "Mix", 100.0, 28.0),
+        percent("mix", "Mix", 100.0, 35.0),
     ],
     line_ms: [
         31.7, 36.1, 41.9, 47.9, 53.3, 60.1, 66.7, 74.1, 81.1, 89.3, 97.3, 106.7, 115.9, 126.1,

@@ -36,7 +36,7 @@ static PARAMS: [ParamSpec; 2] = [
         default: 0.7,
         taper: Taper::Log,
     },
-    knob("depth", "Depth", 5.0),
+    knob("depth", "Depth", 7.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {

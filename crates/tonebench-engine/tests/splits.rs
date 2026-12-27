@@ -582,3 +582,26 @@ fn mono_blocks_join_the_sides_without_a_click() {
         assert_eq!(left[9000..] == right[9000..], !stereo);
     }
 }
+
+/// The average of two sides that move at different moments would hardly move.
+#[test]
+fn in_mono_a_tremolo_pulses_as_deeply_as_on_one_side() {
+    let (mut c, mut p) = tonebench_engine::engine(48_000.0, 64);
+    let id = c.insert("tremolo", 0).unwrap();
+    c.set_param(id, "spread", 180.0).unwrap();
+    let mut pulse = || {
+        let (mut left, mut right) = (vec![0.25; 96_000], vec![0.25; 96_000]);
+        p.process(&mut left, &mut right);
+        let part = &left[24_000..];
+        let least = part.iter().copied().fold(f32::MAX, f32::min);
+        let most = part.iter().copied().fold(0.0, f32::max);
+        (least / most, left[24_000..] == right[24_000..])
+    };
+    let (mono, same) = pulse();
+    assert!(same);
+    c.set_stereo(id, true).unwrap();
+    let (stereo, same) = pulse();
+    assert!(!same);
+    assert!(mono < 0.2, "{mono}");
+    assert!((mono - stereo).abs() < 1e-3, "{mono} {stereo}");
+}

@@ -36,7 +36,7 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
         parts: amplifier,
         output: 9,
     }],
-    gain: 0.508,
+    gain: 1.0,
 };
 
 const TL061: Chip = Chip {
