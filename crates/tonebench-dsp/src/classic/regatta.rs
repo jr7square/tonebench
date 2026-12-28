@@ -33,10 +33,10 @@ static PARAMS: [ParamSpec; 2] = [
         unit: "Hz",
         min: 0.32,
         max: 3.56,
-        default: 0.7,
+        default: 1.1,
         taper: Taper::Log,
     },
-    knob("depth", "Depth", 7.0),
+    knob("depth", "Depth", 9.2),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -69,7 +69,7 @@ const SWING: f64 = 3.5 * 33.0 / 47.0;
 const SMOOTHING_SECONDS: f64 = 220e3 * 10e-9;
 
 /// Makes the pedal as loud as the bypassed signal.
-const MAKEUP: f64 = 0.99;
+const MAKEUP: f64 = 0.95;
 
 /// The filter on either side, around a transistor, with the 33 nF that lead to
 /// it into some resistor.

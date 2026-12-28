@@ -19,10 +19,12 @@
 //! (music-electronics-forum.com, "Ampeg Jet J-12 tremolo problem", read in December
 //! 2026). It loses its charge carriers in pairs, the law for such cells, at the speed
 //! that makes 100k in 80 ms as Silonex says of the NSL-32SR2 (qsl.net/wa1ion/vactrol/
-//! vactrol.pdf, read in December 2026). The same law then gives the 5 ms with
-//! which that data sheet has it light up.
+//! vactrol.pdf, read in December 2026). That data sheet has it light up in 5 ms, and
+//! by the same law a cell does so if it goes down to 8k. This one does, rather than to
+//! the 14k of the one that was measured: the original pulses behind its preamp, and a
+//! pedal in front of an amplifier needs all the depth it can have.
 //!
-//! Assumed: that the 14k were measured at about 1 mA, that the lamp strikes at 85 V
+//! Assumed: that the resistance is that at about 1 mA, that the lamp strikes at 85 V
 //! and holds 60 V, and controls with a usual reverse logarithmic taper, 10 % in the
 //! middle. Left out: the tubes' distortion, the rest of the amplifier, and the ticking of the
 //! lamp that Fender's 10M resistor is there to prevent. Left and right share the lamp.
@@ -37,7 +39,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
     knob("speed", "Speed", 3.5),
-    knob("intensity", "Intensity", 8.0),
+    knob("intensity", "Intensity", 9.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -76,7 +78,7 @@ pub fn firefly_speed(hertz: f32) -> Option<f32> {
 }
 
 /// Siemens at 1 mA and in the dark.
-const LIT: f64 = 1.0 / 14e3;
+const LIT: f64 = 1.0 / 8e3;
 const DARK: f64 = 1e-7;
 /// Ohms per second by which the resistance rises in the dark.
 const FADE: f64 = 100e3 / 80e-3;
@@ -403,7 +405,7 @@ mod tests {
             cell.tick(1.0, 1e-4);
             steps += 1;
         }
-        assert!((50..100).contains(&steps), "{steps}");
+        assert!((40..60).contains(&steps), "{steps}");
         // Any size of step gives the same.
         let [mut one, mut many] = [Cell(1e-5); 2];
         one.tick(0.7, 0.01);
@@ -432,7 +434,7 @@ mod tests {
             let load = load(1.0, 1.0 / ohms);
             db((load / (load + SOURCE)) as f32)
         };
-        let deepest = share(11.5e3) - share(200e3);
+        let deepest = share(6.6e3) - share(200e3);
         for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let [loud, quiet] = swing(1_000.0, rate, 10.0);
             println!("{rate}: {loud:.2} to {quiet:.2} dB, {deepest:.2} dB");

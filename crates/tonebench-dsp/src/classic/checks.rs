@@ -81,6 +81,23 @@ fn silence_stays_silent_and_tails_end() {
     }
 }
 
+/// The repeats of a delay may only run away when the knob for it is turned far up.
+#[test]
+fn repeats_die_away_in_every_mode() {
+    for mode in 1..=7_u8 {
+        let mut fx = effect(
+            "parabola",
+            RATE,
+            &[("mode", f32::from(mode)), ("intensity", 7.0)],
+        );
+        run(&mut *fx, &chord(0.3, RATE));
+        let tail = run(&mut *fx, &vec![0.0; 48_000 * 12]);
+        let [early, late] = [1, 10].map(|second| db(peak(&tail[48_000 * second..][..48_000])));
+        println!("mode {mode}: {early:.0} to {late:.0} dB");
+        assert!(late < early - 6.0, "mode {mode}: {early} to {late} dB");
+    }
+}
+
 #[test]
 fn all_are_as_loud_as_the_input_by_default() {
     for rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
@@ -89,7 +106,10 @@ fn all_are_as_loud_as_the_input_by_default() {
             let output = run(&mut *effect(id, rate, &[]), &input);
             let change = loudness(&output, rate) - loudness(&input, rate);
             println!("{id} at {rate}: {change:.2} dB");
-            assert!(change.abs() < 1.0, "{id} at {rate}: {change} dB");
+            // A reverb leaves the note as it is, and what it adds has to be heard.
+            let reverb = find_effect(id).unwrap().kind == crate::Kind::Reverb;
+            let limit = if reverb { 1.6 } else { 1.0 };
+            assert!(change.abs() < limit, "{id} at {rate}: {change} dB");
         }
     }
 }

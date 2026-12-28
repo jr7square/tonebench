@@ -24,8 +24,8 @@ use crate::oversample::Frame;
 use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
-    knob("reduction", "Peak Reduction", 5.0),
-    knob("gain", "Gain", 2.35),
+    knob("reduction", "Peak Reduction", 7.0),
+    knob("gain", "Gain", 2.9),
     knob("emphasis", "Emphasis", 2.0),
 ];
 

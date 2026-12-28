@@ -13,7 +13,8 @@
 //! voltages of the patent. Its base loss is a diode here, and its leakage part of the
 //! reverse gain. Left out:
 //! the Early effect, the resistance of the junctions and high injection. The pot at
-//! the output has an assumed audio taper.
+//! the output has an assumed audio taper, and so has Attack, whose upper half would do
+//! nothing otherwise.
 
 use super::{Bipolar, Junction};
 use crate::live::{self, Schematic, Stage, audio, pot};
@@ -23,7 +24,7 @@ use crate::{Descriptor, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 2] = [
     knob("volume", "Volume", 4.0),
-    knob("attack", "Attack", 7.0),
+    knob("attack", "Attack", 8.5),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -77,7 +78,7 @@ fn circuit(knobs: &[f64], parts: &mut Vec<Part>) {
     parts.extend(transistor(2, 4, 5));
     parts.extend([R(5, 0, 10e3), C(5, 6, 20e-6), R(6, 2, 470e3)]);
     parts.extend([R(6, 7, 2.2e3), R(7, 0, 22e3)]);
-    parts.push(R(7, 0, 5e3 * knobs[1] + 1.0));
+    parts.push(R(7, 0, 50e3 * audio(knobs[1]) + 1.0));
     parts.extend(transistor(8, 6, 0));
     parts.extend([R(8, 2, 1.5e3), C(8, 9, 20e-6), R(9, 0, 10e3)]);
     parts.extend(transistor(10, 9, 0));

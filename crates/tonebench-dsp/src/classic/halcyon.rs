@@ -28,7 +28,7 @@ use crate::oversample::Oversampler;
 use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
-    knob("gain", "Gain", 4.0),
+    knob("gain", "Gain", 6.0),
     knob("treble", "Treble", 4.0),
     knob("output", "Output", 5.0),
 ];

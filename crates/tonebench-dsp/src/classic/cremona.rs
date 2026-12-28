@@ -41,7 +41,7 @@ static PARAMS: [ParamSpec; 5] = [
         unit: "Hz",
         min: 0.41,
         max: 3.13,
-        default: 0.8,
+        default: 1.2,
         taper: Taper::Linear,
     },
     knob("depth", "Depth", 6.0),

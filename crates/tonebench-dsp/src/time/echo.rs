@@ -288,6 +288,11 @@ impl Effect for Echo {
         self.rumble = Frame::default();
     }
 
+    /// Its sides drift apart, and their average would be a comb that moves.
+    fn is_whole_on_the_left(&self) -> bool {
+        self.voice.route == Route::Straight
+    }
+
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let (mut pan, mut near, mut far) = (f32::NAN, 0.0, 0.0);
         for (l, r) in left.iter_mut().zip(right) {

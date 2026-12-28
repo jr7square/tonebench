@@ -13,7 +13,7 @@ use crate::control::Controls;
 use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 static PARAMS: [ParamSpec; 6] = [
-    db("threshold", "Threshold", -50.0, 0.0, -26.0),
+    db("threshold", "Threshold", -50.0, 0.0, -32.0),
     ParamSpec {
         id: "ratio",
         name: "Ratio",
@@ -25,7 +25,7 @@ static PARAMS: [ParamSpec; 6] = [
     },
     ms("attack", "Attack", 0.5, 100.0, 12.0),
     ms("release", "Release", 30.0, 1000.0, 150.0),
-    db("makeup", "Make-up", 0.0, 30.0, 8.0),
+    db("makeup", "Make-up", 0.0, 30.0, 11.0),
     ParamSpec {
         id: "blend",
         name: "Blend",

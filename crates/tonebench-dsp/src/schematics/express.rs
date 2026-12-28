@@ -8,7 +8,8 @@
 //! (<https://www.electrosmash.com/posts/marshall-guvnor-analysis/>, read in December
 //! 2026). It gives the diodes 1.8 to 2 V; their curve is assumed to have an ideality
 //! factor of two, as is usual for red ones. The tapers of the pots are not published:
-//! level is assumed to be logarithmic and all others linear. The bias is a fixed
+//! level and middle are assumed to be logarithmic, middle because its upper half would
+//! do next to nothing otherwise, and all others linear. The bias is a fixed
 //! voltage here, and footswitch and effects loop are left out.
 
 use super::{Junction, TL072};
@@ -20,7 +21,7 @@ use crate::{Descriptor, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 5] = [
     knob("gain", "Gain", 5.0),
     knob("bass", "Bass", 5.0),
-    knob("middle", "Middle", 6.0),
+    knob("middle", "Middle", 8.0),
     knob("treble", "Treble", 5.0),
     knob("level", "Level", 6.0),
 ];
@@ -75,12 +76,12 @@ fn amplifier(knobs: &[f64], parts: &mut Vec<Part>) {
 }
 
 fn tone(knobs: &[f64], parts: &mut Vec<Part>) {
-    let [bass, middle, treble] = [1, 2, 3].map(|n| knobs[n] / 10.0);
+    let [bass, treble] = [1, 3].map(|n| knobs[n] / 10.0);
     parts.extend([Input(1), C(1, 2, 220e-9), R(2, 3, 1e3)]);
     parts.extend(RED.pair(3, 0));
     parts.extend([R(3, 4, 1.5e3), C(3, 5, 4.7e-9), C(5, 6, 10e-9)]);
     parts.push(R(6, 7, 100.0));
-    parts.extend(pot(7, 8, 0, 10e3, middle));
+    parts.extend(pot(7, 8, 0, 10e3, audio(knobs[2])));
     parts.extend([C(4, 8, 220e-9), R(4, 9, 680.0), C(9, 0, 68e-9)]);
     // Turned up, the wiper is at the grounded end.
     parts.extend(pot(9, 11, 0, 10e3, 1.0 - bass));

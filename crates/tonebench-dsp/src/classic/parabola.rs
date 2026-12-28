@@ -50,7 +50,7 @@ static PARAMS: [ParamSpec; 7] = [
         taper: Taper::Linear,
     },
     time("Repeat Rate", [RANGE[0], 420.0, RANGE[1]]),
-    knob("intensity", "Intensity", 3.0),
+    knob("intensity", "Intensity", 6.0),
     knob("echo", "Echo Volume", 2.0),
     knob("bass", "Bass", 5.0),
     knob("treble", "Treble", 5.0),
@@ -82,7 +82,8 @@ const DRIFT: f32 = 0.0012;
 /// The capstan and the pinch wheel.
 const WHEELS: [(f32, f32); 2] = [(1.8, 0.0006), (14.0, 0.0004)];
 const PIVOT_HZ: f32 = 750.0;
-/// The loop's gain for each head with Intensity all the way up.
+/// The loop's gain for a single head with Intensity all the way up. Several share it,
+/// so that echoes only build up by themselves in the last part of the knob in any mode.
 const LOOP: f32 = 1.1;
 /// Volts that almost saturate the tape.
 const TAPE: f32 = 0.9;
@@ -103,11 +104,12 @@ fn coefficients(p: [f32; 7]) -> [f32; 8] {
     let share = mode - 1.0 - before as f32;
     let heads: [f32; 3] =
         std::array::from_fn(|i| MODES[before][i] * (1.0 - share) + MODES[before + 1][i] * share);
+    let sum: f32 = heads.iter().sum();
     [
         heads[0],
         heads[1],
         heads[2],
-        LOOP * intensity / 10.0,
+        LOOP * intensity / 10.0 / sum.max(1.0),
         echo / 5.0,
         tone(bass),
         tone(treble),

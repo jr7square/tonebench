@@ -94,20 +94,23 @@ impl Row {
         };
     }
 
+    /// What sounds, and the sum of the pieces' levels.
     #[inline]
-    fn play(&mut self, memory: &Memory<Frame>) -> Frame {
+    fn play(&mut self, memory: &Memory<Frame>) -> (Frame, f32) {
         let mut out = Frame::default();
+        let mut sum = 0.0;
         for piece in &mut self.pieces {
             let level = piece.level();
             if level > 0.0 {
                 let mut cell = [Frame::default()];
                 memory.read(0, 2 * piece.age + 1, &mut cell);
+                sum += level;
                 out[0] += level * cell[0][0];
                 out[1] += level * cell[0][1];
             }
             piece.age += 1;
         }
-        out
+        (out, sum)
     }
 }
 
@@ -124,8 +127,9 @@ struct Reverse {
     spread: Ramp,
     mix: Mix,
     bass: f32,
-    low: Frame,
-    rumble: Frame,
+    /// Of the filters: left, right on the beat, and right half a piece later.
+    low: [f32; 3],
+    rumble: [f32; 3],
 }
 
 impl Reverse {
@@ -147,8 +151,8 @@ impl Reverse {
             spread: Ramp::new(PARAMS[4].default / 100.0, ticks),
             mix: Mix::new(PARAMS[5].default, ticks),
             bass: one_pole(RUMBLE_HZ, rate),
-            low: Frame::default(),
-            rumble: Frame::default(),
+            low: [0.0; 3],
+            rumble: [0.0; 3],
         };
         reverse.reset();
         reverse
@@ -202,22 +206,22 @@ impl Effect for Reverse {
         self.treble.snap();
         self.spread.snap();
         self.mix.snap();
-        self.low = Frame::default();
-        self.rumble = Frame::default();
+        self.low = [0.0; 3];
+        self.rumble = [0.0; 3];
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (l, r) in left.iter_mut().zip(right) {
             self.advance_rows();
-            let on = self.rows[0].play(&self.memory);
-            let off = self.rows[1].play(&self.memory);
+            let (on, sum) = self.rows[0].play(&self.memory);
+            let (off, _) = self.rows[1].play(&self.memory);
             let spread = self.spread.tick();
             let (late, early) = if spread == 0.0 {
                 (0.0, 1.0)
             } else {
                 (FRAC_PI_2 * spread).sin_cos()
             };
-            let mut wet = [on[0], early * on[1] + late * off[1]];
+            let mut wet = [on[0], on[1], off[1]];
             let treble = self.treble.tick();
             for (channel, x) in wet.iter_mut().enumerate() {
                 let low = &mut self.low[channel];
@@ -226,13 +230,16 @@ impl Effect for Reverse {
                 *rumble = flush(*rumble + (*low - *rumble) * self.bass);
                 *x = *low - *rumble;
             }
-            let feedback = self.feedback.tick();
+            // Pieces that overlap may be alike and add up to more than either. With their
+            // sum taken back, no round is ever louder than the one before.
+            let feedback = self.feedback.tick() / sum.max(1.0);
+            // The later pieces are heard but do not go round again.
             let input = [*l + feedback * wet[0], *r + feedback * wet[1]];
             self.memory.write(0, &[input.map(|x| flush(limit(x)))]);
             self.memory.advance(1);
             let (dry, level) = self.mix.tick();
             *l = dry * *l + level * wet[0];
-            *r = dry * *r + level * wet[1];
+            *r = dry * *r + level * (early * wet[1] + late * wet[2]);
         }
     }
 }

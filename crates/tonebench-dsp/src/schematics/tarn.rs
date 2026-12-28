@@ -28,7 +28,7 @@ use crate::live::{self, Schematic, Stage, audio, pot};
 use crate::part::Part::{self, Capacitor as C, Input, Jfet, Resistor as R, Supply};
 use crate::{Descriptor, Kind, ParamSpec};
 
-static PARAMS: [ParamSpec; 1] = [knob("volume", "Volume", 7.0)];
+static PARAMS: [ParamSpec; 1] = [knob("volume", "Volume", 8.5)];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "tarn",
@@ -115,6 +115,7 @@ mod tests {
             assert!(rise > 0.5, "{rise} dB after {}", (step + 1) as f32 / 4.0);
         }
         assert!(levels[39] > 9.0, "{} dB at the top", levels[39]);
-        assert!(levels[27].abs() < 1.0, "{} dB by default", levels[27]);
+        assert!(levels[27].abs() < 1.0, "{} dB at 7", levels[27]);
+        assert!(levels[33] > 4.0, "{} dB by default", levels[33]);
     }
 }

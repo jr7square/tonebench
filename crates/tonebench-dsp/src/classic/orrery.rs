@@ -9,11 +9,11 @@
 //! gives the pedal its slight growl. Their current is a difference of two
 //! squares, so each stage is solved exactly with one square root.
 //!
-//! JFET parameters and the bias point, which is set by hand with a trimmer in
-//! every pedal: R. Giampiccolo et al., "Wave Digital Model of the MXR Phase 90
+//! Models of the JFET: R. Giampiccolo et al., "Wave Digital Model of the MXR Phase 90
 //! Based on a Time-Varying Resistor Approximation of JFET Elements", DAFx-24.
 //! F. Eichas et al., "Physical Modeling of the MXR Phase 90 Guitar Effect
-//! Pedal", DAFx-14, measured a pedal whose notches stay lower, up to 3 kHz.
+//! Pedal", DAFx-14, measured how far the notches of a real one go. The bias point,
+//! which is set by hand with a trimmer in every pedal, follows theirs.
 //!
 //! The original inverts the signal and this does not, so that it can be mixed
 //! with an untreated one. Left and right share one oscillator.
@@ -69,14 +69,19 @@ const STAGE_SECONDS: f64 = 4.0 * 2.0 / (std::f64::consts::TAU * 1e6);
 
 const STAGE_CAPACITOR: f64 = 47e-9;
 const STAGE_RESISTOR: f64 = 24e3;
-/// 2N5952: pinched off at -2.021 V, 5.367 mA at zero gate voltage.
-const PINCH_OFF: f64 = -2.021;
-const BETA: f64 = 5.367e-3 / (PINCH_OFF * PINCH_OFF);
-/// Gate voltage, relative to the reference, halfway through the slow sweep.
-const BIAS: f64 = 3.25 - REFERENCE;
+/// 2N5952, which its data sheet lets pinch off anywhere from -1.3 to -3.5 V, with 4 to
+/// 8 mA at zero gate voltage. Within that, these and [`BIAS`] are a fit to the sweep
+/// that Eichas et al. measured (figure 8): the upper notch goes from about 0.5 to
+/// 3.2 kHz and does not rest at the bottom.
+const PINCH_OFF: f64 = -2.7;
+const BETA: f64 = 4.8e-3 / (PINCH_OFF * PINCH_OFF);
+/// Gate voltage, relative to the reference, halfway through the slow sweep. The one
+/// that Giampiccolo et al. give for their transistor keeps the upper notch above
+/// 1.5 kHz and the lower one above 250 Hz, where a guitar hardly shows them.
+const BIAS: f64 = 2.52 - REFERENCE;
 
 /// Makes the pedal as loud as the bypassed signal.
-const MAKEUP: f32 = 0.743;
+const MAKEUP: f32 = 0.87;
 
 /// Frames between calculations of the oscillator, which is far slower.
 const INTERVAL: u32 = 16;
@@ -514,7 +519,7 @@ mod tests {
     fn oscillator(speed_resistor: f64, seconds: f64) -> (f64, Vec<f64>) {
         const RATE: f64 = 8_000.0;
         let middle = REFERENCE + MIDDLE;
-        let gate = 3.25;
+        let gate = REFERENCE + BIAS;
         let parts = [
             Part::Supply(1, REFERENCE),
             // The trimmer's voltage.
@@ -574,6 +579,36 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The upper notch of the measured pedal goes from about 0.4 to 3.2 kHz.
+    #[test]
+    fn the_notches_sweep_through_the_guitar() {
+        let mut sweep = Sweep::new();
+        let notches: Vec<f64> = (0..20 * RATE as usize)
+            .map(|_| {
+                let open = sweep.tick(0.2, RATE).max(0.0);
+                let conductance = 2.0 * BETA * open + 1.0 / STAGE_RESISTOR;
+                // Four stages together turn by three half turns there.
+                let corner = conductance / (std::f64::consts::TAU * STAGE_CAPACITOR);
+                corner * (1.0 + 2.0_f64.sqrt())
+            })
+            .skip(5 * RATE as usize)
+            .collect();
+        let low = notches.iter().copied().fold(f64::MAX, f64::min);
+        let high = notches.iter().copied().fold(0.0, f64::max);
+        println!("{low:.0} to {high:.0} Hz");
+        assert!(
+            low < 500.0 && (2800.0..4200.0).contains(&high),
+            "{low} {high}"
+        );
+        // It does not rest at the bottom for long.
+        let resting = notches.iter().filter(|hz| **hz < low * 1.05).count();
+        assert!(
+            resting * 4 < notches.len(),
+            "{resting} of {}",
+            notches.len()
+        );
     }
 
     #[test]

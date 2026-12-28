@@ -64,6 +64,9 @@ struct Flanger {
     spread: f32,
     dry: f32,
     wet: f32,
+    /// On its way to one, or to minus one with negative feedback: added upright, a loop
+    /// that inverts would take back the very comb it makes.
+    polarity: f32,
 }
 
 impl Flanger {
@@ -85,6 +88,7 @@ impl Flanger {
             spread: 0.0,
             dry: 1.0,
             wet: 0.0,
+            polarity: 1.0,
         }
     }
 
@@ -111,6 +115,7 @@ impl Effect for Flanger {
         }
         self.controls.changed = true;
         self.delay = self.target;
+        self.polarity = 1.0_f32.copysign(self.feedback);
         self.lfo = Lfo::default();
         self.lines.iter_mut().for_each(DelayLine::clear);
         self.filters = Default::default();
@@ -126,6 +131,8 @@ impl Effect for Flanger {
                 self.update(values);
             }
             self.delay += self.glide * (self.target - self.delay);
+            let sign = 1.0_f32.copysign(self.feedback);
+            self.polarity += self.glide * (sign - self.polarity);
             self.lfo.tick(self.rate, self.sample_rate);
             for (((x, line), filter), offset) in [l, r]
                 .into_iter()
@@ -138,7 +145,7 @@ impl Effect for Flanger {
                 let wet = line.read(delay - 1.0);
                 let feedback = wet - filter.low_pass(self.low_cut, wet);
                 line.push(flush(*x + self.feedback * soft_limit(feedback)));
-                *x = self.dry * *x + self.wet * wet;
+                *x = self.dry * *x + self.polarity * self.wet * wet;
             }
         }
     }

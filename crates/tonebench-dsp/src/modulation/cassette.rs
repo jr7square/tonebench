@@ -16,7 +16,7 @@ use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 6] = [
     linear("wow", "Wow", "%", [0.0, 50.0, 100.0]),
-    linear("flutter", "Flutter", "%", [0.0, 35.0, 100.0]),
+    linear("flutter", "Flutter", "%", [0.0, 45.0, 100.0]),
     linear("warmth", "Warmth", "%", [0.0, 40.0, 100.0]),
     linear("wear", "Wear", "%", [0.0, 25.0, 100.0]),
     linear("spread", "Spread", "%", [0.0, 40.0, 100.0]),
@@ -36,7 +36,7 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 
 /// Rate and largest excursion in seconds.
 const WOW: (f32, f32) = (0.62, 0.0045);
-const FLUTTER: (f32, f32) = (7.1, 0.000_11);
+const FLUTTER: (f32, f32) = (7.1, 0.000_2);
 /// Excursion of the random drift, relative to the wow.
 const WANDER: f32 = 0.8;
 const NEAREST: f32 = 0.0005;

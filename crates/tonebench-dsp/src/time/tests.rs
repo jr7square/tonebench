@@ -795,6 +795,25 @@ fn ducking_lets_go_when_the_guitar_stops() {
 }
 
 #[test]
+fn reverse_delay_never_runs_away() {
+    for spread in [0.0, 40.0, 100.0] {
+        let settings = [("feedback", 95.0), ("spread", spread), ("time", 300.0)];
+        let mut rig = Rig::new("reverse", RATE, &settings);
+        let mut input = sine(220.0, 0.2, 48_000);
+        input.resize(48_000 * 25, 0.0);
+        let [left, right] = rig.run(&input);
+        let level = |second: usize| {
+            let part =
+                |x: &[f32]| -> f32 { x[48_000 * second..][..96_000].iter().map(|x| x * x).sum() };
+            10.0 * (part(&left) + part(&right)).log10()
+        };
+        let (early, late) = (level(3), level(22));
+        println!("spread {spread}: {early:.1} to {late:.1} dB");
+        assert!(late < early - 1.0, "spread {spread}: {early} to {late} dB");
+    }
+}
+
+#[test]
 fn reverse_delay_plays_backwards() {
     // A note that dies away comes back growing.
     let mut input: Vec<f32> = sine(500.0, 0.5, 9600)

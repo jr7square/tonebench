@@ -6,7 +6,7 @@
 //! sheet of steel of 2 by 1 m, 0.5 mm thick, with a driver and two pickups.
 //! - Bending waves get faster with the square root of their frequency, so that a click
 //!   arrives as a very fast downward chirp. A chain of all-pass filters does that.
-//! - Heat flow damps the plate most above 120 Hz, the formula of its section 3.3.
+//! - Heat flow damps the plate towards high frequencies, as in its section 3.3.
 //! - The damper is a porous panel. The closer it gets, the more it takes below about
 //!   1 kHz, as in the thesis's figure 3.6.
 //!
@@ -14,8 +14,12 @@
 //! of them, 1.27 per hertz everywhere, with the same damping. That makes the same
 //! dense tail without the plate's exact pitches.
 //!
-//! Assumed: a rest of damping from the plate's suspension, how the damper's figure goes
-//! on between its two distances, and the shape of Low Cut. Left out: radiation, which
+//! How long it rings follows the real one: about 5 s at 500 Hz with the damper away
+//! (soundtoys.com/wp-content/uploads/Little-Plate-Manual.pdf) and about 1 s with it
+//! close (vintagedigital.com.au/?p=144376, both read in December 2026). The thesis's own
+//! figures for a bare plate end sooner.
+//!
+//! Assumed: how that goes on at other frequencies and between the damper's ends, and the shape of Low Cut. Left out: radiation, which
 //! the thesis finds small below 10 kHz, and the amplifiers. As in the original one
 //! driver gets the sum of left and right, and both pickups together make it wide.
 
@@ -74,12 +78,13 @@ const LONGEST: f32 = 0.131;
 /// Amplitude lost per second, in nepers, to heat, at high frequencies: R1 C1 / 2 H² of
 /// the thesis.
 const HEAT: f32 = 3.59;
-/// Where half of it is lost: C1 / 2 pi H².
-const HEAT_HZ: f32 = 118.0;
-/// To the suspension.
-const REST: f32 = 0.4;
-/// To the damper at its closest, 11 mm, and the corner of its fall.
-const POROUS: f32 = 2.6;
+/// Where half of it is lost. The thesis's 118 Hz would end every tail within 2 s, but
+/// the EMT 140 is known for 5 s at 500 Hz.
+const HEAT_HZ: f32 = 2500.0;
+/// To everything else, which makes up those 5 s.
+const REST: f32 = 1.25;
+/// To the damper at its closest, for 1 s at 500 Hz, and the corner of its fall.
+const POROUS: f32 = 6.3;
 const POROUS_HZ: f32 = 1300.0;
 /// Metres from the driver to the pickups.
 const PATH: f32 = 0.5;
@@ -309,10 +314,19 @@ mod tests {
             for damper in [0.0, 10.0] {
                 let [left, right] = click(rate, damper);
                 for hz in [125.0, 250.0, 500.0, 1000.0, 4000.0] {
-                    let heat = HEAT * hz * hz / (hz * hz + HEAT_HZ * HEAT_HZ);
-                    let porous =
-                        POROUS / (1.0 + (hz / POROUS_HZ).powi(2)) * (damper / 10.0).powi(2);
-                    let expected = 6.908 / (heat + porous + REST);
+                    let lost = |seconds: f32| {
+                        // What the two one-pole filters let through.
+                        let heat = ((hz / HEAT_HZ).powi(2), (-HEAT * seconds).exp());
+                        let heat = (1.0 + heat.1 * heat.1 * heat.0) / (1.0 + heat.0);
+                        let close = (damper / 10.0).powi(2);
+                        let left = (-POROUS * close * seconds).exp();
+                        let turn = (hz / POROUS_HZ).powi(2);
+                        let porous = (left * left + turn) / (1.0 + turn);
+                        REST * seconds - 0.5 * (heat * porous).ln()
+                    };
+                    let whole: f32 = (0..LINES).map(seconds).sum();
+                    let expected =
+                        6.908 * whole / (0..LINES).map(|i| lost(seconds(i))).sum::<f32>();
                     let (a, b) = (octave(&left, hz, rate), octave(&right, hz, rate));
                     let level = |from: f32| {
                         let start = (from * rate) as usize;
