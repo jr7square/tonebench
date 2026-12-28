@@ -178,11 +178,11 @@ const LOUDEST: [(&str, &[(&str, f32)]); 1] = [(
     &[("distortion", 10.0), ("filter", 0.0), ("volume", 10.0)],
 )];
 
-/// Full-scale input at the top of the neck.
+/// Full-scale input at the top of the neck, and as high as picking gets.
 #[test]
 fn aliases_are_60_db_below_the_note() {
     for rate in [44_100.0, 48_000.0] {
-        for hz in [659.3, 1318.5] {
+        for hz in [659.3, 1318.5, 2637.0, 4186.0] {
             let input = sine(hz, 1.0, rate, 40_000);
             for (id, settings) in LOUDEST {
                 let output = run(&mut *effect(id, rate, settings), &input);

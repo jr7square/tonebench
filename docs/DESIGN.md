@@ -114,7 +114,7 @@ and delay, with our knobs at the marks of the real ones, or within one and a hal
 | Ours | Real | Compared with | Same marks | Knobs fitted |
 |---|---|---|---|---|
 | Emerald | TS808HW Tube Screamer | recording | 0.6 % | 0.5 % |
-| Meridian | Boss BD-2 | recording | 0.8 % | 0.7 % |
+| Meridian | Boss BD-2 | recording | 0.5 % | 0.4 % |
 | Escapement | Fulltone OCD 1.3 | recording | 0.7 % | 0.4 % |
 | Halcyon | Klon KTR | recording | 0.5 % | 0.3 % |
 | Monolith | Pro Co RAT2 | recording | 0.8 % | 0.9 % |

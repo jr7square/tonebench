@@ -16,8 +16,8 @@
 //! one-way output of the transistors. A test compares them with the transistors: from
 //! quiet notes to hard clipping they stay within 7 %. The rest is as in the schematic.
 //!
-//! The travel of the gain knob and the losses of the resonance follow recordings of a
-//! real pedal: the pOD-set (<https://zenodo.org/records/15389653>, Dal Rì, Stefani,
+//! The travel of the gain knob, the losses of the resonance and the last capacitor follow
+//! recordings of a real pedal: the pOD-set (<https://zenodo.org/records/15389653>, Dal Rì, Stefani,
 //! Turchet and Conci, DAFx 2025).
 //!
 //! The data of the transistors is not in either source. The junction FETs are assumed to have
@@ -78,7 +78,6 @@ pub(super) static SCHEMATIC: Schematic = Schematic {
 
 const SUPPLY: f64 = 8.0;
 const BIAS: f64 = 4.0;
-
 
 fn fet(drain: Node, gate: Node, source: Node) -> Part {
     SaturatedJfet {
@@ -191,8 +190,10 @@ fn resonance(_knobs: &[f64], parts: &mut Vec<Part>) {
     let ideal = (470e3 - 1.2e3) * 1.2e3 * 56e-9;
     parts.extend([C(4, 6, 56e-9), R(6, 7, 1.2e3), R(7, 2, 88e3)]);
     parts.push(Inductor(7, 2, 0.89 * ideal));
-    // Into the output stage.
-    parts.extend([C(5, 3, 10e-6), R(3, 0, 100e3)]);
+    // Into the output stage. 10 uF in the schematic. The smaller one gives a corner of 8 Hz
+    // and stands for the coupling capacitors of the switches and the follower, which are
+    // left out. One recorded BD-2 asks for 20 Hz here and another for less than 8.
+    parts.extend([C(5, 3, 0.2e-6), R(3, 0, 100e3)]);
 }
 
 #[cfg(test)]

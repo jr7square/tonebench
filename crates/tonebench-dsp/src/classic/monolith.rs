@@ -103,6 +103,10 @@ const OUTPUT_CAPACITOR: f64 = 0.25e-6;
 /// Makes the default settings about as loud as the bypassed signal.
 const OUTPUT: f32 = 2.85;
 
+/// Steps for each one of the oversampler. The diodes turn the op-amp's ramps into edges
+/// of a few microseconds, which would alias at its rate.
+const FINER: usize = 4;
+
 /// The parts of the schematic that never change.
 struct Fixed {
     op_amp: OpAmp,
@@ -211,12 +215,14 @@ struct Monolith {
     fixed: Fixed,
     pots: Pots,
     state: State,
+    /// The oversampler's last input.
+    last: Two,
 }
 
 impl Monolith {
     fn new(rate: f32) -> Self {
         let oversampler = Oversampler::new(rate);
-        let fixed = Fixed::new(f64::from(rate * oversampler.factor()));
+        let fixed = Fixed::new(f64::from(rate * oversampler.factor()) * FINER as f64);
         let controls = Controls::new(&PARAMS, rate, coefficients);
         let &[distortion, filter, _] = controls.current();
         Self {
@@ -226,6 +232,7 @@ impl Monolith {
             pots: Pots::new(&fixed, distortion, filter),
             fixed,
             state: State::resting(),
+            last: Two::default(),
         }
     }
 }
@@ -314,6 +321,7 @@ impl Effect for Monolith {
         self.pots = Pots::new(&self.fixed, distortion, filter);
         self.oversampler.reset();
         self.state = State::resting();
+        self.last = Two::default();
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -324,14 +332,22 @@ impl Effect for Monolith {
             }
             let input = [*l, *r].map(|x| x * VOLTS * INPUT_GAIN);
             let output = self.oversampler.process(input, |x| {
-                step(
-                    &self.fixed,
-                    &self.pots,
-                    &self.omega,
-                    &mut self.state,
-                    x.into(),
-                )
-                .frame()
+                // The input moves evenly in between, and the mean goes on.
+                let x = Two::from(x);
+                let rise = (x - self.last) * (1.0 / FINER as f64);
+                let mut sum = Two::default();
+                for _ in 0..FINER {
+                    self.last += rise;
+                    sum += step(
+                        &self.fixed,
+                        &self.pots,
+                        &self.omega,
+                        &mut self.state,
+                        self.last,
+                    );
+                }
+                self.last = x;
+                (sum * (1.0 / FINER as f64)).frame()
             });
             [*l, *r] = output.map(|x| x * volume);
         }
