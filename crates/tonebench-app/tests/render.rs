@@ -533,15 +533,20 @@ fn art_painted_in_the_background_is_never_missing_and_looks_the_same() {
 
     // The very first picture has the stand-in, here plain green, on the pedal.
     let green: tonebench_app::render::StandIn = ("", |_| Some(([1, 1], vec![0, 255, 0, 255])));
-    let mut renderer = gpu.renderer(LINEAR);
-    renderer.paint_in_background(&gpu.device, &gpu.queue, []);
-    let [bare, last] = drawn_in_background(&gpu, &mut renderer, &scene);
-    assert!(last.difference(&direct) <= 1);
+    // Only once, since it takes minutes without a graphics card.
     let mut renderer = gpu.renderer(LINEAR);
     renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, green)]);
     let [first, last] = drawn_in_background(&gpu, &mut renderer, &scene);
     assert!(last.difference(&direct) <= 1);
-    assert!(first.difference(&bare) > 50);
+    let greens = |picture: &Picture| {
+        let pixels = picture.0.chunks(4);
+        pixels
+            .filter(|p| p[1] > 30 && p[1] / 2 > p[0].max(p[2]))
+            .count()
+    };
+    let (green, before) = (greens(&first), greens(&direct));
+    println!("{green} green pixels, {before} in the real art");
+    assert!(green > before + 1000, "{green} {before}");
 }
 
 /// Once its shader is there, new gear has its real art in the frame in which it comes.
@@ -570,7 +575,11 @@ fn art_prepared_ahead_is_there_at_once() {
     let bare = average(&gpu.draw(&mut bare, LINEAR, &scene));
     let mut renderer = gpu.renderer(LINEAR);
     renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, none)]);
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    let start = std::time::Instant::now();
+    while !renderer.is_prepared() {
+        assert!(start.elapsed().as_secs() < 600, "never prepared");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     let [first, last] = drawn_in_background(&gpu, &mut renderer, &scene);
     assert!(last.difference(&direct) <= 1);
     let sketch = average(&first);

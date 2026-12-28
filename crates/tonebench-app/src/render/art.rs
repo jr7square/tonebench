@@ -202,6 +202,14 @@ impl Gallery {
             .unwrap_or(&self.blank)
     }
 
+    /// Whether other threads have compiled everything that was asked of them so far.
+    pub fn is_prepared(&self) -> bool {
+        self.workshop.as_ref().is_none_or(|workshop| {
+            let done = workshop.done.lock().unwrap_or_else(PoisonError::into_inner);
+            done.len() == workshop.ordered.len()
+        })
+    }
+
     /// Whether some art that is on the board is not finished.
     pub fn is_busy(&self) -> bool {
         let awaits = |workshop: &Workshop| !workshop.awaited.is_empty();

@@ -208,6 +208,12 @@ impl Renderer {
         self.draft
     }
 
+    /// Whether the shaders of all gear that was announced are compiled.
+    #[must_use]
+    pub fn is_prepared(&self) -> bool {
+        self.gallery.is_prepared()
+    }
+
     /// Whether artwork is still being painted, so that another frame should
     /// follow soon.
     #[must_use]
