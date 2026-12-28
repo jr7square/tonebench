@@ -10,11 +10,12 @@ captures and cabinet impulse responses.
 See [the design and roadmap](docs/DESIGN.md).
 
 - Forty-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
-- Twenty of them follow classics. The six drives, from the Tube Screamer to the RAT,
-  were matched with recordings of the real pedals and differ from them by less than
-  1 % on guitar playing. The plate reverb was fitted to recordings of a real
-  EMT 140. The other echoes, reverbs and modulation, from the Space Echo to the Uni-Vibe,
-  follow published circuits. The names and looks are ours
+- Twenty of them follow classics. The six drives, from the Tube Screamer to the RAT, were
+  matched with recordings of the real pedals and differ from them by less than 1 % on
+  average over many clips of guitar playing, more with the gain all the way up. The plate
+  reverb was fitted to recordings of a real EMT 140. The other echoes, reverbs and
+  modulation, from the Space Echo to the Uni-Vibe, follow published circuits. The names
+  and looks are ours
 - Ambience for worship and post-rock: room, hall, plate, shimmer and nimbus reverbs,
   digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
 - A gear drawer sorted by type: pick a section and its gear opens right beside the list,
