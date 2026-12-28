@@ -780,9 +780,9 @@ impl Session {
         }
     }
 
-    /// Replaces the chain with a preset and starts a new history. Nothing
-    /// changes on error.
-    pub fn load(&mut self, preset: &Preset) -> Result<(), Error> {
+    /// Replaces the chain with a preset and starts a new history. Leaves out pedals
+    /// that Tonebench no longer has and returns their names. Nothing changes on error.
+    pub fn load(&mut self, preset: &Preset) -> Result<Vec<&'static str>, Error> {
         let mut chain = Vec::new();
         let tempo = preset.tempo.map_or(DEFAULT_TEMPO, sane_tempo);
         self.read_lane(&preset.blocks, Lane::Main, tempo, &mut chain)?;
@@ -792,7 +792,9 @@ impl Session {
         self.undo.clear();
         self.redo.clear();
         self.reload = true;
-        Ok(())
+        let mut gone = Vec::new();
+        list_retired(&preset.blocks, &mut gone);
+        Ok(gone)
     }
 
     fn read_lane(
@@ -802,7 +804,7 @@ impl Session {
         tempo: f32,
         chain: &mut Vec<Block>,
     ) -> Result<(), Error> {
-        for source in sources {
+        for source in sources.iter().filter(|source| !is_retired(source)) {
             if chain.len() == MAX_BLOCKS {
                 return Err(Error::ChainFull);
             }
@@ -1134,4 +1136,19 @@ fn sane_tempo(tempo: f32) -> f32 {
 
 fn invalid(problem: String) -> Error {
     PresetError::from(toml::de::Error::custom(problem)).into()
+}
+
+/// Whether Tonebench used to have this pedal.
+fn is_retired(block: &PresetBlock) -> bool {
+    tonebench_dsp::retired(&block.effect).is_some()
+}
+
+/// Adds the names of all such pedals, each once.
+fn list_retired(blocks: &[PresetBlock], names: &mut Vec<&'static str>) {
+    for block in blocks {
+        let name = tonebench_dsp::retired(&block.effect);
+        names.extend(name.filter(|name| !names.contains(name)));
+        list_retired(&block.a, names);
+        list_retired(&block.b, names);
+    }
 }

@@ -442,6 +442,31 @@ fn a_bad_preset_leaves_the_chain_alone() {
     }
 }
 
+#[test]
+fn an_old_preset_opens_without_pedals_that_are_gone() {
+    let (mut session, _processor) = session();
+    let block = |effect: &str| PresetBlock {
+        effect: effect.to_owned(),
+        params: [("sustain".to_owned(), 5.0)].into(),
+        ..PresetBlock::default()
+    };
+    let known = |effect: &str| PresetBlock {
+        params: [].into(),
+        ..block(effect)
+    };
+    let split = PresetBlock {
+        a: vec![block("mammoth"), known("delay")],
+        b: vec![block("polder")],
+        ..known("split")
+    };
+    let blocks = vec![known("gain"), block("mammoth"), split];
+    let gone = session.load(&Preset::new("old", blocks)).unwrap();
+    assert_eq!(gone, ["Mammoth", "Polder"]);
+    let left: Vec<_> = session.chain().iter().map(|b| b.effect.id).collect();
+    assert_eq!(left, ["gain", "split", "delay"]);
+    assert!(!session.is_modified());
+}
+
 /// `gain [split: eq | delay wah] reverb`
 fn split_chain(session: &mut Session) -> [BlockId; 6] {
     let gain = add(session, "gain");

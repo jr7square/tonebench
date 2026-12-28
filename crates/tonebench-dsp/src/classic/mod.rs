@@ -7,7 +7,6 @@
 
 mod analog;
 mod bucket;
-mod candela;
 mod capstan;
 #[cfg(test)]
 mod checks;
@@ -17,12 +16,8 @@ mod emerald;
 mod firefly;
 mod galilean;
 mod glasshouse;
-mod governor;
 mod grotto;
 mod halcyon;
-mod honeycomb;
-mod keystone;
-mod mammoth;
 mod medium;
 mod monolith;
 mod moonrise;
@@ -39,10 +34,8 @@ mod schematic;
 mod springs;
 mod stages;
 mod stillwater;
-mod summit;
 #[cfg(test)]
 mod testing;
-mod toucan;
 mod waterlily;
 
 pub use firefly::firefly_speed;
@@ -50,14 +43,9 @@ pub use firefly::firefly_speed;
 use crate::{Descriptor, ParamSpec, Taper};
 
 pub(crate) static EFFECTS: &[Descriptor] = &[
-    keystone::DESCRIPTOR,
     emerald::DESCRIPTOR,
     halcyon::DESCRIPTOR,
     monolith::DESCRIPTOR,
-    summit::DESCRIPTOR,
-    toucan::DESCRIPTOR,
-    mammoth::DESCRIPTOR,
-    honeycomb::DESCRIPTOR,
     orrery::DESCRIPTOR,
     moonrise::DESCRIPTOR,
     glasshouse::DESCRIPTOR,
@@ -69,8 +57,6 @@ pub(crate) static EFFECTS: &[Descriptor] = &[
     capstan::DESCRIPTOR,
     parabola::DESCRIPTOR,
     ridgeline::DESCRIPTOR,
-    candela::DESCRIPTOR,
-    governor::DESCRIPTOR,
     odeon::DESCRIPTOR,
     grotto::DESCRIPTOR,
     stillwater::DESCRIPTOR,

@@ -15,16 +15,6 @@ const FREQUENCIES: [f32; 8] = [80.0, 150.0, 300.0, 600.0, 1200.0, 2400.0, 4000.0
 /// Harmonics weaker than this against the fundamental are not compared.
 const FLOOR: f32 = -50.0;
 
-/// A silicon signal diode, the same as in `diode.rs`.
-pub(super) fn diode(from: Node, to: Node) -> Part {
-    Part::Diode {
-        from,
-        to,
-        saturation: 2.52e-9,
-        ideality: 0.0453 / crate::circuit::VT,
-    }
-}
-
 /// A resistor from `a` to `middle` and a capacitor from there to `b`.
 pub(super) fn series(a: Node, middle: Node, b: Node, (ohms, farads): (f64, f64)) -> [Part; 2] {
     [
@@ -183,13 +173,10 @@ pub(super) fn survey(references: impl Iterator<Item = Reference>) {
 }
 
 /// Our models with everything turned up that makes aliases.
-const LOUDEST: [(&str, &[(&str, f32)]); 2] = [
-    (
-        "monolith",
-        &[("distortion", 10.0), ("filter", 0.0), ("volume", 10.0)],
-    ),
-    ("summit", &[("dist", 10.0), ("tone", 10.0), ("level", 10.0)]),
-];
+const LOUDEST: [(&str, &[(&str, f32)]); 1] = [(
+    "monolith",
+    &[("distortion", 10.0), ("filter", 0.0), ("volume", 10.0)],
+)];
 
 /// Full-scale input at the top of the neck.
 #[test]

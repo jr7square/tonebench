@@ -9,10 +9,11 @@ captures and cabinet impulse responses.
 **Status: alpha.** Presets may still change, and live audio on Windows and macOS is new.
 See [the design and roadmap](docs/DESIGN.md).
 
-- Seventy-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
-- Fifty of them follow classics, from the Rangemaster and the Fuzz Face to the
-  Space Echo and the LA-2A. Drives and fuzzes are played from their schematics and
-  checked against a circuit simulator; the names and looks are ours
+- Forty-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
+- Twenty of them follow classics. The six drives, from the Tube Screamer to the RAT,
+  were matched with recordings of the real pedals and differ from them by less than
+  1 % on guitar playing. Echoes, reverbs and modulation, from the Space Echo to the
+  Uni-Vibe, follow published circuits. The names and looks are ours
 - Ambience for worship and post-rock: room, hall, plate, shimmer and cloud reverbs,
   digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
 - A gear drawer sorted by type: pick a section and its gear opens right beside the list,

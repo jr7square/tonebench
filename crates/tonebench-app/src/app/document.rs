@@ -381,12 +381,18 @@ impl Shell {
         document: Document,
     ) -> Result<(), Error> {
         let unsaved = self.unsaved();
-        self.session.load(preset)?;
+        let gone = self.session.load(preset)?;
         let old = std::mem::replace(&mut self.document, document);
+        // There is only room for one message.
+        let gone = (!gone.is_empty())
+            .then(|| format!("Opened without {}, no longer in Tonebench", gone.join(", ")));
         if let Some(draft) = unsaved {
             let id = self.set_aside(draft, old.draft);
-            let text = format!("Your edits to {} were kept", old.name);
+            let kept = format!("Your edits to {} were kept", old.name);
+            let text = gone.map_or(kept.clone(), |gone| format!("{gone}. {kept}"));
             self.notify_with(ctx, text, NoticeAction::BringBack(id));
+        } else if let Some(gone) = gone {
+            self.notify(ctx, gone);
         }
         self.selected = None;
         self.editing = None;

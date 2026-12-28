@@ -1,4 +1,4 @@
-//! Tests that go for the echoes, reverbs and levelling amplifiers alike.
+//! Tests that go for the echoes and reverbs alike.
 
 use crate::measure::{alias_level, chord, db, effect, loudness, run, sine};
 use crate::{Coefficients, Descriptor, Kind, Svf, find_effect};
@@ -7,13 +7,12 @@ const RATE: f32 = 48_000.0;
 /// Those whose output is wide although both inputs are the same.
 const WIDE: &[&str] = &["grotto", "odeon", "parabola"];
 
-/// All of these kinds, so that a new one cannot be forgotten. Keystone is a pedal, which
-/// its own module compares with its schematic.
+/// All of these kinds, so that a new one cannot be forgotten.
 fn all() -> impl Iterator<Item = &'static Descriptor> {
-    let kinds = [Kind::Delay, Kind::Reverb, Kind::Compressor];
+    let kinds = [Kind::Delay, Kind::Reverb];
     super::EFFECTS
         .iter()
-        .filter(move |effect| kinds.contains(&effect.kind) && effect.id != "keystone")
+        .filter(move |effect| kinds.contains(&effect.kind))
 }
 
 fn peak(x: &[f32]) -> f32 {
@@ -127,17 +126,10 @@ fn moving_controls_is_smooth() {
     }
     for id in all().map(|effect| effect.id) {
         let descriptor = find_effect(id).unwrap();
-        // Amplifiers with 80 dB of gain clip anything louder.
-        let scale = if descriptor.kind == Kind::Compressor {
-            0.1
-        } else {
-            1.0
-        };
-        let input: Vec<f32> = note.iter().map(|x| scale * x).collect();
         for (index, param) in descriptor.params.iter().enumerate() {
             let mut fx = effect(id, RATE, &[(param.id, param.min)]);
             let mut output = Vec::new();
-            for (i, block) in input.chunks(STEP).enumerate() {
+            for (i, block) in note.chunks(STEP).enumerate() {
                 fx.set_param(index, param.from_travel(i as f32 / 30.0));
                 output.extend(run(&mut *fx, block));
             }
@@ -199,8 +191,6 @@ fn aliases_stay_low() {
         ("capstan", &[("volume", 0.0)]),
         ("grotto", &[("dwell", 10.0), ("mixer", 10.0)]),
         ("parabola", &[("echo", 0.0), ("reverb", 10.0)]),
-        ("candela", &[("gain", 10.0), ("reduction", 0.0)]),
-        ("governor", &[]),
         ("odeon", &[]),
     ];
     for effect in all() {

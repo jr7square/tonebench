@@ -108,13 +108,6 @@ impl Branch {
     }
 }
 
-/// Conductance over a step of a capacitor by the backward Euler rule, which
-/// cannot ring when a conducting junction short-circuits it. Its `past` is just
-/// its last voltage.
-pub(super) fn damped(farads: f64, rate: f64) -> f64 {
-    farads * rate
-}
-
 /// One pole, slew limited, clipping at its supply rails.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct OpAmp {

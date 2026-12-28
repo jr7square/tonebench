@@ -152,12 +152,13 @@ fn all_sections_stay_in_sight_and_in_place_whatever_is_open() {
 #[test]
 fn each_section_scrolls_on_its_own_and_remembers_how_far() {
     let mut harness = drawer(USUAL, &[]);
-    click_section(&mut harness, Kind::Overdrive);
+    click_section(&mut harness, Kind::Delay);
+    let first = listed(&harness)[0].clone();
     let list = section_rect(&harness, Kind::Reverb);
     let top = |h: &Harness, name: &str| rect(node(h, name).unwrap()).top();
-    let start = top(&harness, "Overdrive");
+    let start = top(&harness, &first);
     wheel(&mut harness, over_rows(USUAL), -5.0);
-    let scrolled = top(&harness, "Overdrive");
+    let scrolled = top(&harness, &first);
     assert!(scrolled < start - 100.0, "{scrolled} {start}");
     assert_eq!(section_rect(&harness, Kind::Reverb), list);
 
@@ -167,12 +168,12 @@ fn each_section_scrolls_on_its_own_and_remembers_how_far() {
         start,
         "another one starts at its top"
     );
-    click_section(&mut harness, Kind::Overdrive);
-    assert_eq!(top(&harness, "Overdrive"), scrolled);
+    click_section(&mut harness, Kind::Delay);
+    assert_eq!(top(&harness, &first), scrolled);
     // Also when nothing was open in between.
-    click_section(&mut harness, Kind::Overdrive);
-    click_section(&mut harness, Kind::Overdrive);
-    assert_eq!(top(&harness, "Overdrive"), scrolled);
+    click_section(&mut harness, Kind::Delay);
+    click_section(&mut harness, Kind::Delay);
+    assert_eq!(top(&harness, &first), scrolled);
 }
 
 #[test]
@@ -282,7 +283,7 @@ fn gear_is_dragged_out_of_the_second_panel() {
 fn a_swap_goes_straight_to_the_section_of_the_block() {
     for size in [USUAL, SMALLEST] {
         let mut harness = drawer(size, &["reverb"]);
-        click_section(&mut harness, Kind::Boost);
+        click_section(&mut harness, Kind::Wah);
         key(&mut harness, Key::S);
         find(&harness, "Replaces Reverb");
         // In sight, however far down the list it is.
@@ -323,12 +324,12 @@ fn a_narrow_window_keeps_the_sections_as_icons() {
     assert!(pedal.right() < SMALLEST[0] as f32);
 
     // Swaps, and both ways back.
-    click_section(&mut harness, Kind::Boost);
-    assert_eq!(listed(&harness).len(), names_of(Kind::Boost));
+    click_section(&mut harness, Kind::Wah);
+    assert_eq!(listed(&harness).len(), names_of(Kind::Wah));
     click(&mut harness, "Close section");
     assert_eq!(section_rect(&harness, Kind::Amp), full);
-    click_section(&mut harness, Kind::Boost);
-    click_section(&mut harness, Kind::Boost);
+    click_section(&mut harness, Kind::Wah);
+    click_section(&mut harness, Kind::Wah);
     assert_eq!(section_rect(&harness, Kind::Amp), full);
 
     // The search moves over to the results while it is being typed.
@@ -350,18 +351,15 @@ fn sections_and_gear_are_reached_from_the_keyboard() {
         let mut harness = drawer(size, &[]);
         click(&mut harness, "Search gear");
         // On from the search: the first section, then the one below it.
-        let boosts = 1 + kinds()
-            .iter()
-            .position(|kind| *kind == Kind::Boost)
-            .unwrap();
-        for _ in 0..boosts {
+        let wahs = 1 + kinds().iter().position(|kind| *kind == Kind::Wah).unwrap();
+        for _ in 0..wahs {
             key(&mut harness, Key::Tab);
         }
         key(&mut harness, Key::Enter);
-        assert!(is_marked(&harness, Kind::Boost));
+        assert!(is_marked(&harness, Kind::Wah));
         // It still has the keyboard, so the same key closes it.
         key(&mut harness, Key::Enter);
-        assert!(!is_marked(&harness, Kind::Boost));
+        assert!(!is_marked(&harness, Kind::Wah));
         key(&mut harness, Key::Enter);
         let mut presses = 0;
         while chain(&harness).is_empty() {
@@ -444,7 +442,7 @@ fn a_new_model_and_the_one_in_use_are_scrolled_to() {
 #[test]
 fn it_opens_in_a_moment_and_then_rests() {
     let mut harness = drawer(ROOMY, &[]);
-    let at = section_rect(&harness, Kind::Boost).center();
+    let at = section_rect(&harness, Kind::Wah).center();
     let open = |harness: &mut Harness| {
         press(harness, at);
         harness.button(at, false);
@@ -462,7 +460,7 @@ fn it_opens_in_a_moment_and_then_rests() {
     }
     assert_eq!(harness.repaint, Duration::MAX);
     release(&mut harness, at);
-    click_section(&mut harness, Kind::Boost);
+    click_section(&mut harness, Kind::Wah);
     harness.shell.stage.set_reduced_motion(true);
     let (first, last) = open(&mut harness);
     assert_eq!(first, last);

@@ -30,7 +30,6 @@ mod smooth;
 mod svf;
 mod table;
 mod time;
-mod wide;
 
 pub use classic::firefly_speed;
 pub use pitch::{Pitch, PitchDetector};
@@ -140,7 +139,6 @@ pub enum Kind {
     Amp,
     AmpCab,
     Cab,
-    Boost,
     Overdrive,
     Distortion,
     Fuzz,
@@ -165,7 +163,6 @@ impl Kind {
             Self::Amp => "Amps",
             Self::AmpCab => "Amp + Cab",
             Self::Cab => "Cabs",
-            Self::Boost => "Boosts",
             Self::Overdrive => "Overdrives",
             Self::Distortion => "Distortions",
             Self::Fuzz => "Fuzzes",
@@ -224,6 +221,49 @@ pub fn effects() -> impl Iterator<Item = &'static Descriptor> {
 #[must_use]
 pub fn find_effect(id: &str) -> Option<&'static Descriptor> {
     effects().find(|effect| effect.id == id)
+}
+
+/// Names of effects that were taken out, because there was no recording of the real
+/// pedal to check them against. Their identifiers are the same in lower case. Presets
+/// from before may still have them.
+static RETIRED: [&str; 30] = [
+    "Beacon",
+    "Branchline",
+    "Breaker",
+    "Candela",
+    "Cascade",
+    "Cicada",
+    "Clerestory",
+    "Clipper",
+    "Comet",
+    "Diapason",
+    "Evergreen",
+    "Express",
+    "Governor",
+    "Honeycomb",
+    "Humpback",
+    "Keystone",
+    "Luna",
+    "Mammoth",
+    "Metropolis",
+    "Narrows",
+    "Nautilus",
+    "Polder",
+    "Reef",
+    "Rotunda",
+    "Sandstone",
+    "Skylark",
+    "Summit",
+    "Tarn",
+    "Toucan",
+    "Updraft",
+];
+
+/// The name of an effect that there used to be.
+#[must_use]
+pub fn retired(id: &str) -> Option<&'static str> {
+    let found = RETIRED.iter().find(|name| name.to_lowercase() == id);
+    found.copied()
 }
 
 /// Converts decibels to linear amplitude.

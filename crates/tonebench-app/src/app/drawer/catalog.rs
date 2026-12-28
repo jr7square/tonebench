@@ -146,7 +146,9 @@ mod tests {
         // Kinds come first, and in each the plain effect before the classics.
         let fuzzes = names("fuzz");
         assert_eq!(fuzzes[0], "fuzz");
-        assert!(fuzzes.contains(&"honeycomb") && fuzzes.contains(&"mammoth"));
+        let drives = names("overdrive");
+        assert_eq!(drives[0], "overdrive");
+        assert!(drives.contains(&"emerald") && drives.contains(&"halcyon"));
         // Classics are found by the pedal they follow.
         assert_eq!(names("tube screamer")[0], "emerald");
         // All but the two that are listed by their files.

@@ -600,7 +600,7 @@ fn pictures() {
         "reverb",
         "eq",
         "gate",
-        "cascade",
+        "escapement",
         "hall",
     ];
     let split = ["compressor", "eq", "gate", "split", "emerald", "nam", "cab"];

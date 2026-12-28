@@ -76,18 +76,22 @@ choice existed are all stereo, as they were heard.
 
 Pedals that follow well-known ones are made in one of two ways.
 
-- Boosts, drives, fuzzes and filters are lists of parts in
+- Escapement, Meridian and Turbine are lists of parts in
   `tonebench-dsp/src/schematics`, played in real time by `live.rs` with the nodal
   DK method. Everything linear is solved when a knob moves; only the nonlinear
   parts are solved at every step, at about 384 kHz. A circuit is cut into stages at
   op-amp outputs, where that changes nothing.
-- Pedals with oscillators, delay chips, tape or lamps, and the first eight, are
+- Pedals with oscillators, delay chips or tape, and the other three drives, are
   written by hand in `tonebench-dsp/src/classic`.
 
 Each cites the published schematic or analysis it follows and says what it leaves
 out or assumes. `circuit.rs` is a separate, slow simulator that tests compare the
-circuits with. Seven were compared with recordings of the real pedals, and the spring
-reverb with one of a real tank (see below). Names and looks are ours. The description
+circuits with. The drives were also compared with recordings of the real pedals, and the
+spring reverb with one of a real tank (see below). A drive, fuzz, compressor or wah that
+follows a real pedal is only offered if there is a recording to check it against and it
+passes; thirty that had none, or failed, were taken out. The echoes, reverbs and
+modulation have not been checked like that yet. Presets from before open without the
+missing pedals, and the app names them. Names and looks are ours. The description
 names the pedal that one was inspired by, which says where the circuit comes from and nothing more: Tonebench is
 not affiliated with or endorsed by any maker.
 
@@ -103,7 +107,7 @@ not affiliated with or endorsed by any maker.
 
 ### Compared with real gear
 
-Seven pedals were fitted to recordings or captures of the real ones. Their sources say
+Six pedals were fitted to recordings or captures of the real ones. Their sources say
 which part values are not the printed ones. The error is the share of the power that is different after the best gain
 and delay, with our knobs at the marks of the real ones, or within one and a half of them:
 
@@ -115,10 +119,8 @@ and delay, with our knobs at the marks of the real ones, or within one and a hal
 | Halcyon | Klon KTR | recording | 0.5 % | 0.3 % |
 | Monolith | Pro Co RAT2 | recording | 0.8 % | 0.9 % |
 | Turbine | Boss HM-2 | captures | 0.7 % | 0.8 % |
-| Summit | Boss DS-1 | captures | 11 % | 5.5 % |
 
-The two captures of the DS-1 disagree about its tone knob and do not state their own
-error. The RAT2 was only recorded at one setting.
+The RAT2 was only recorded at one setting.
 
 Clean and processed recordings come from the pOD-set (zenodo.org/records/15389653),
 EGFxSet (zenodo.org/records/7044411) and a set of the TS808HW; the captures from

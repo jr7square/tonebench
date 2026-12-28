@@ -348,10 +348,8 @@ mod tests {
                         let is_filter = spec.name.ends_with(" Cut")
                             || spec.name.ends_with(" Freq")
                             || spec.name == "Tone";
-                        let is_drive = matches!(
-                            kind,
-                            Kind::Boost | Kind::Overdrive | Kind::Distortion | Kind::Fuzz
-                        );
+                        let is_drive =
+                            matches!(kind, Kind::Overdrive | Kind::Distortion | Kind::Fuzz);
                         let limit = if unit == "Hz" { 1000.0 } else { 20.1 };
                         is_filter && !is_drive && number.parse::<f32>().unwrap() < limit
                     }
@@ -360,9 +358,6 @@ mod tests {
                     }
                     ("pan_a" | "pan_b", None) => text == "Center",
                     ("pan_a" | "pan_b", Some((number, "L" | "R"))) => number.parse::<u8>().is_ok(),
-                    ("mode", None) if effect == "toucan" => {
-                        ["LP", "BP", "HP"].contains(&text.as_str())
-                    }
                     ("mode", None) => text.parse::<u8>().is_ok(),
                     _ if is_switch(spec) => text == "Off" || text == "On",
                     (_, None) => one_decimal(&text) && text.parse::<f32>().unwrap() <= 10.0,
@@ -389,7 +384,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert!(count > 10);
+        assert!(count > 0);
     }
 
     #[test]

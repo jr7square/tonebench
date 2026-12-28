@@ -60,10 +60,6 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind, color: Color32) {
             ring(12.0, 12.0, 6.0);
             dot(12.0, 12.0, 2.0);
         }
-        Kind::Boost => {
-            line(&[(5.5, 12.0), (12.0, 5.5), (18.5, 12.0)]);
-            line(&[(5.5, 19.0), (12.0, 12.5), (18.5, 19.0)]);
-        }
         Kind::Overdrive => curve(12.0, 7.5, &|x| (2.4 * sine(x)).tanh()),
         Kind::Distortion => line(&[
             (2.5, 12.0),
