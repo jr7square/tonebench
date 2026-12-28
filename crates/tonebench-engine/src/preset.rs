@@ -131,11 +131,18 @@ impl Preset {
         }
         let mut preset: Self = toml::from_str(text)?;
         preset.check()?;
-        if preset.version < 3 {
-            keep_stereo(&mut preset.blocks);
-        }
-        preset.version = VERSION;
+        preset.upgrade();
         Ok(preset)
+    }
+
+    /// Gives a preset from an earlier version the form of this one, sounding the same.
+    /// [`Preset::from_toml`] has done it already.
+    pub fn upgrade(&mut self) {
+        if self.version < 3 {
+            keep_stereo(&mut self.blocks);
+        }
+        give_rates(&mut self.blocks);
+        self.version = VERSION;
     }
 
     /// Checks that lanes are where they can be.
@@ -205,6 +212,22 @@ fn keep_stereo(blocks: &mut [PresetBlock]) {
         block.stereo = switch.flatten().is_none_or(|on| on >= 0.5);
         keep_stereo(&mut block.a);
         keep_stereo(&mut block.b);
+    }
+}
+
+/// The rotary speaker had a switch between two speeds before it had a rate.
+fn give_rates(blocks: &mut [PresetBlock]) {
+    const SPEEDS: [f32; 2] = [0.8, 6.7];
+    for block in blocks {
+        if block.effect == "rotary"
+            && let Some(fast) = block.params.remove("fast")
+        {
+            let [slow, quick] = SPEEDS;
+            let rate = slow + (quick - slow) * fast.clamp(0.0, 1.0);
+            block.params.entry("rate".to_owned()).or_insert(rate);
+        }
+        give_rates(&mut block.a);
+        give_rates(&mut block.b);
     }
 }
 

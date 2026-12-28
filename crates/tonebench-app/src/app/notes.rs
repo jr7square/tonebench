@@ -352,9 +352,9 @@ mod tests {
     #[test]
     fn everything_with_a_beat_can_follow_the_tempo() {
         use tonebench_dsp::Kind;
-        // These have no control for how fast they are: a switch between two speeds, a
-        // choice of four settings, and the unsteadiness of a tape.
-        let steady = ["rotary", "galilean", "cassette"];
+        // These have no control for how fast they are: a choice of four settings, and the
+        // unsteadiness of a tape.
+        let steady = ["galilean", "cassette"];
         for effect in crate::app::effects::all() {
             let has_beat = matches!(
                 effect.kind,

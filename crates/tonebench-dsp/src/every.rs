@@ -73,7 +73,7 @@ const AWAKE: &[(&str, &[(&str, f32)])] = &[
     ("gate", &[("threshold", -30.0), ("range", 60.0)]),
     ("cremona", &[("vibrato", 1.0)]),
 ];
-/// The rotor's speed is not switched here, and Vibrato turns the chorus's own rate off.
+/// The rotor's speed does not change here, and Vibrato turns the chorus's own rate off.
 const ASLEEP: &[(&str, &str)] = &[("rotary", "ramp"), ("cremona", "intensity")];
 
 /// Turning a knob from one end to the other must be heard. Catches knobs that are

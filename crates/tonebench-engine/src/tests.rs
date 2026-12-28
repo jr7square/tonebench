@@ -421,3 +421,24 @@ fn file_status_reads_well() {
     let failed = FileStatus::Failed("bad header".to_owned());
     assert_eq!(failed.to_string(), "cannot load file: bad header");
 }
+
+#[test]
+fn a_rotary_with_a_switch_gets_the_rate_it_had() {
+    let text = "version = 3\nname = 'x'
+        [[blocks]]
+        effect = 'rotary'
+        params = { fast = 1.0, depth = 40.0 }
+        [[blocks]]
+        effect = 'split'
+        [[blocks.b]]
+        effect = 'rotary'
+        params = { fast = 0.0 }";
+    let preset = Preset::from_toml(text).unwrap();
+    let first = &preset.blocks[0].params;
+    assert_eq!(first.get("fast"), None);
+    assert_eq!([first["rate"], first["depth"]], [6.7, 40.0]);
+    assert_eq!(preset.blocks[1].b[0].params["rate"], 0.8);
+    // Its own rate is left alone.
+    let again = Preset::from_toml(&preset.to_toml().unwrap()).unwrap();
+    assert_eq!(again, preset);
+}

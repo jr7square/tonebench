@@ -23,6 +23,9 @@
 //! the other gets longer, so the notches between them wander. At the slow speed, where
 //! there is hardly any Doppler shift, that is most of the swirl.
 //!
+//! The cabinets have two speeds, about 0.8 and 6.7 turns of the horn per second. Rate
+//! covers both, all between, and a little more on either side.
+//!
 //! Left out: the distortion of the valve amplifier.
 //! The latter needs oversampling to stay clean in the treble, and an overdrive in front
 //! of the pedal does it with more control.
@@ -35,7 +38,7 @@ use crate::lfo::Lfo;
 use crate::{Coefficients, Descriptor, Effect, Kind, ParamSpec, Svf};
 
 const PARAMS: [ParamSpec; 6] = [
-    linear("fast", "Fast", "", [0.0, 0.0, 1.0]),
+    log("rate", "Rate", "Hz", [0.5, 2.0, 8.0]),
     log("ramp", "Ramp", "s", [0.2, 1.0, 5.0]),
     linear("horn", "Horn", "%", [0.0, 50.0, 100.0]),
     linear("depth", "Depth", "%", [0.0, 85.0, 100.0]),
@@ -47,8 +50,8 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
     id: "rotary",
     name: "Rotary",
     kind: Kind::Tremolo,
-    about: "The spinning speaker of a church organ. Leave it slow for a gentle swirl, flip \
-            it to fast for a chorus and hear it wind up.",
+    about: "The spinning speaker of a church organ. Keep Rate low for a gentle swirl, turn \
+            it up for a fast shimmer, and Ramp sets how long it takes to get there.",
     inspired_by: None,
     params: &PARAMS,
     create: |rate| Box::new(Rotary::new(rate)),
@@ -66,8 +69,8 @@ const PRESENCE_DB: f32 = 3.0;
 const TOP_HZ: f32 = 6500.0;
 
 struct Make {
-    /// Turns per second, slow and fast.
-    speeds: [f32; 2],
+    /// How fast it turns, relative to the control.
+    gear: f32,
     /// Time to change speed, relative to the control.
     inertia: f32,
     /// Seconds that sound takes from the axis to the mouth.
@@ -79,14 +82,15 @@ struct Make {
 }
 
 const HORN: Make = Make {
-    speeds: [0.8, 6.7],
+    gear: 1.0,
     inertia: 1.0,
     reach: 0.000_55,
     swell: 0.62,
     walls: 1.0,
 };
 const DRUM: Make = Make {
-    speeds: [0.67, 5.8],
+    // Between those of the two speeds, 0.67 and 5.8 turns per second.
+    gear: 0.85,
     inertia: 3.5,
     reach: 0.000_22,
     swell: 0.5,
@@ -106,9 +110,8 @@ struct Rotor {
 }
 
 impl Rotor {
-    fn turn(&mut self, kind: &Make, fast: f32, share: f32, sample_rate: f32) {
-        let [slow, quick] = kind.speeds;
-        let target = slow + (quick - slow) * fast;
+    fn turn(&mut self, kind: &Make, rate: f32, share: f32, sample_rate: f32) {
+        let target = kind.gear * rate;
         self.speed += share / kind.inertia * (target - self.speed);
         self.lfo.tick(self.speed, sample_rate);
     }
@@ -129,7 +132,8 @@ struct Rotary {
     voice: [Coefficients; 2],
     voices: [[Svf; 2]; 2],
     beams: [OnePole; 2],
-    fast: f32,
+    /// Turns of the horn per second that were asked for.
+    rate: f32,
     /// Share of the way to the new speed per sample.
     share: f32,
     /// Levels of drum and horn.
@@ -164,7 +168,7 @@ impl Rotary {
             ],
             voices: Default::default(),
             beams: Default::default(),
-            fast: 0.0,
+            rate: 0.0,
             share: 0.0,
             levels: [1.0; 2],
             depth: 0.0,
@@ -177,8 +181,8 @@ impl Rotary {
         rotary
     }
 
-    fn update(&mut self, [fast, ramp, horn, depth, width, mix]: [f32; PARAMS.len()]) {
-        self.fast = fast;
+    fn update(&mut self, [rate, ramp, horn, depth, width, mix]: [f32; PARAMS.len()]) {
+        self.rate = rate;
         // Nine tenths of the way in the time set.
         self.share = 2.3 / (ramp * self.sample_rate);
         let horn = horn * 0.01;
@@ -212,10 +216,9 @@ impl Effect for Rotary {
         }
         self.controls.changed = true;
         for (rotor, kind) in [(&mut self.horn, &HORN), (&mut self.drum, &DRUM)] {
-            let [slow, quick] = kind.speeds;
             *rotor = Rotor {
                 lfo: Lfo::default(),
-                speed: slow + (quick - slow) * self.fast,
+                speed: kind.gear * self.rate,
             };
         }
         let lines = self.lines.as_flattened_mut();
@@ -235,8 +238,8 @@ impl Effect for Rotary {
                 self.update(values);
             }
             let rate = self.sample_rate;
-            self.horn.turn(&HORN, self.fast, self.share, rate);
-            self.drum.turn(&DRUM, self.fast, self.share, rate);
+            self.horn.turn(&HORN, self.rate, self.share, rate);
+            self.drum.turn(&DRUM, self.rate, self.share, rate);
             for (channel, x) in [l, r].into_iter().enumerate() {
                 let [low, high] = &self.crossover;
                 let [a, b, c, d] = &mut self.split[channel];
@@ -336,12 +339,12 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_winds_the_horn_up_and_down() {
+    fn the_horn_winds_up_to_the_rate() {
         let note = sine(3000.0, 480_000);
-        let mut fx = build("rotary", &[("ramp", 1.0), ("depth", 5.0)]);
+        let mut fx = build("rotary", &[("rate", 0.8), ("ramp", 1.0), ("depth", 5.0)]);
         let slow = turns(&run(&mut *fx, &note).0);
         assert!((0.6..1.0).contains(&slow), "{slow}");
-        fx.set_param(index("rotary", "fast"), 1.0);
+        fx.set_param(index("rotary", "rate"), 6.7);
         let first = turns(&run(&mut *fx, &note[..24_000]).0);
         let later = turns(&run(&mut *fx, &note).0);
         assert!(

@@ -564,7 +564,10 @@ fn read_kept(path: &Path) -> Option<Kept> {
 
 fn read_draft(path: &Path) -> Result<Draft, String> {
     let text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    toml::from_str(&text).map_err(|error| error.message().replace('\n', " "))
+    let mut draft: Draft =
+        toml::from_str(&text).map_err(|error| error.message().replace('\n', " "))?;
+    draft.preset.upgrade();
+    Ok(draft)
 }
 
 fn write_draft(path: &Path, draft: &Draft) -> Result<(), String> {

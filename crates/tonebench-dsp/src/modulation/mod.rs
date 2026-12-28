@@ -281,7 +281,7 @@ mod tests {
     fn a_slow_rotary_swirls() {
         let mut least = f32::MAX;
         for hz in [900.0, 1300.0, 1900.0, 2600.0] {
-            let (left, _) = run(&mut *build("rotary", &[]), &sine(hz, 192_000));
+            let (left, _) = run(&mut *build("rotary", &[("rate", 0.8)]), &sine(hz, 192_000));
             let levels = left[9600..].chunks(960).map(rms_db);
             let (low, high) = levels.fold((f32::MAX, f32::MIN), |(a, b), x| (a.min(x), b.max(x)));
             println!("{hz} Hz: {:.1} dB", high - low);
