@@ -631,7 +631,7 @@ pub fn graphics_setup() -> egui_wgpu::WgpuSetup {
 pub fn install_renderer(state: &egui_wgpu::RenderState, in_background: bool) {
     let mut renderer = Renderer::new(&state.device, &state.queue, state.target_format);
     if in_background {
-        renderer.paint_in_background(&state.device, &state.queue, pictures::stand_ins());
+        renderer.paint_in_background(&state.device, pictures::stand_ins());
     }
     let panel = renderer.sibling(&state.device, &state.queue);
     let renderers = Renderers {

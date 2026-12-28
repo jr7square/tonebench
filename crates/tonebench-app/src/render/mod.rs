@@ -227,13 +227,12 @@ impl Renderer {
     pub fn paint_in_background(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         gear: impl IntoIterator<Item = (&'static Face, StandIn)>,
     ) {
         // A processor that has to do the drawing has no time to spare for that.
         let ahead = device.adapter_info().device_type != wgpu::DeviceType::Cpu;
         let layout = &self.pipelines.art_views;
-        (self.gallery).open_workshop(device, queue, layout, gear, ahead);
+        (self.gallery).open_workshop(device, layout, gear, ahead);
     }
 
     /// Changes how much work is spent on each pixel, from the next frame.
@@ -282,7 +281,7 @@ impl Renderer {
             scale: scene.camera.pixels_per_mm.max(1e-3) * drawn[0] as f32 / size[0] as f32,
             size: drawn,
         };
-        let mut is_new = self.gallery.collect();
+        let mut is_new = self.gallery.collect(queue);
         for item in &scene.items {
             is_new |= (self.gallery).require(device, queue, &self.pipelines.art_views, item.face);
         }

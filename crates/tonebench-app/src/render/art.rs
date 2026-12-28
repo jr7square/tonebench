@@ -9,10 +9,14 @@
 //! compile all of them beforehand. Gear that arrives is then sketched within the same
 //! frame, and painted in full right after. If its shader is not there yet, a small
 //! picture stands in.
+//!
+//! Only the thread that draws the frames may give work to the graphics card: wgpu cannot
+//! resize a window while another one does, and ends the program. So the others hand
+//! theirs in, and it goes out with the next frame.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -33,12 +37,35 @@ const FORMATS: [wgpu::TextureFormat; 3] = [
     wgpu::TextureFormat::Rgba8UnormSrgb,
     wgpu::TextureFormat::Rg8Unorm,
 ];
-/// How long the graphics card may be kept from drawing frames at a time.
-const SLICE: Duration = Duration::from_millis(4);
+/// How long the graphics card may be kept from drawing frames at a time. There is one
+/// slice in a frame, so much shorter ones would leave art blurred for long.
+const SLICE: Duration = Duration::from_millis(8);
 const PRELUDE: &str = include_str!("shaders/art.wgsl");
 
 type Key = (&'static str, [u32; 2]);
 type Program = Arc<Painter>;
+
+/// Work for the graphics card from another thread.
+struct Order {
+    commands: wgpu::CommandBuffer,
+    news: mpsc::Sender<News>,
+}
+
+/// What becomes of an [`Order`].
+enum News {
+    Sent,
+    /// How long it took.
+    Done(Duration),
+}
+
+/// How a painting gets to the graphics card.
+#[derive(Clone, Copy)]
+enum Way<'a> {
+    /// At once, from the thread that draws the frames.
+    Direct(&'a wgpu::Queue),
+    /// From any other, in slices, so that frames can be drawn in between.
+    Orders(&'a mpsc::Sender<Order>),
+}
 
 /// A small picture of finished gear: its name, and what reads it as its size and
 /// pixels of red, green, blue and alpha.
@@ -53,7 +80,10 @@ pub(super) struct Gallery {
     /// Nothing over the bare finish.
     blank: wgpu::BindGroup,
     /// What is being painted on other threads.
-    underway: HashMap<Key, JoinHandle<wgpu::BindGroup>>,
+    underway: HashMap<Key, JoinHandle<Option<wgpu::BindGroup>>>,
+    orders: mpsc::Sender<Order>,
+    /// Nothing when it is all over.
+    inbox: Option<Mutex<mpsc::Receiver<Order>>>,
     workshop: Option<Workshop>,
 }
 
@@ -105,7 +135,7 @@ impl Workshop {
     }
 
     /// Has enough threads work on the queue. They end with it.
-    fn hire(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) {
+    fn hire(&mut self, device: &wgpu::Device, layout: &wgpu::BindGroupLayout) {
         self.threads.retain(|thread| !thread.is_finished());
         let orders = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         let left = orders.len();
@@ -113,7 +143,7 @@ impl Workshop {
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         let most = (cores / 4).clamp(1, 4).min(self.threads.len() + left);
         while self.threads.len() < most {
-            let (device, queue, layout) = (device.clone(), queue.clone(), layout.clone());
+            let (device, layout) = (device.clone(), layout.clone());
             let (orders, done) = (self.queue.clone(), self.done.clone());
             let work = move || {
                 loop {
@@ -122,12 +152,7 @@ impl Workshop {
                         return;
                     };
                     drop(waiting);
-                    let compile = || {
-                        let painter = Painter::new(&device, &layout, (face, art));
-                        // Some drivers leave a part of the work until the first use.
-                        painter.paint(&device, &queue, &layout, SKETCH, true);
-                        Arc::new(painter)
-                    };
+                    let compile = || Arc::new(Painter::new(&device, &layout, (face, art)));
                     let painter = catch_unwind(AssertUnwindSafe(compile)).ok();
                     done.lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -164,7 +189,10 @@ impl Gallery {
             texture(device, "blank", glam::UVec2::ONE, 1, format)
                 .create_view(&wgpu::TextureViewDescriptor::default())
         });
+        let (orders, inbox) = mpsc::channel();
         Self {
+            orders,
+            inbox: Some(Mutex::new(inbox)),
             blank: gpu::bind_views(device, layout, &views),
             painted: HashMap::new(),
             sketches: HashMap::new(),
@@ -179,7 +207,6 @@ impl Gallery {
     pub fn open_workshop(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         gear: impl IntoIterator<Item = (&'static Face, StandIn)>,
         ahead: bool,
@@ -192,7 +219,7 @@ impl Gallery {
                 workshop.order(face, art, false);
             }
         }
-        workshop.hire(device, queue, layout);
+        workshop.hire(device, layout);
         self.workshop = Some(workshop);
     }
 
@@ -216,8 +243,20 @@ impl Gallery {
         !self.underway.is_empty() || self.workshop.as_ref().is_some_and(awaits)
     }
 
-    /// Hangs up what was finished. Returns whether there was anything.
-    pub fn collect(&mut self) -> bool {
+    /// Hangs up what was finished, and sends on what other threads have handed in.
+    /// Returns whether anything was finished.
+    pub fn collect(&mut self, queue: &wgpu::Queue) -> bool {
+        if let Some(inbox) = &self.inbox {
+            let inbox = inbox.lock().unwrap_or_else(PoisonError::into_inner);
+            for Order { commands, news } in inbox.try_iter() {
+                let start = Instant::now();
+                queue.submit([commands]);
+                let _ = news.send(News::Sent);
+                queue.on_submitted_work_done(move || {
+                    let _ = news.send(News::Done(start.elapsed()));
+                });
+            }
+        }
         if let Some(workshop) = &mut self.workshop {
             let done =
                 std::mem::take(&mut *workshop.done.lock().unwrap_or_else(PoisonError::into_inner));
@@ -244,7 +283,7 @@ impl Gallery {
         for key in &done {
             let art = self.underway.remove(key).map(JoinHandle::join);
             let sketch = self.sketches.remove(key);
-            if let Some(art) = art.and_then(Result::ok).or(sketch) {
+            if let Some(art) = art.and_then(Result::ok).flatten().or(sketch) {
                 self.painted.insert(*key, art);
             }
         }
@@ -267,13 +306,14 @@ impl Gallery {
         }
         let Some(workshop) = &mut self.workshop else {
             let painter = Painter::new(device, layout, (face, art));
-            let art = painter.paint(device, queue, layout, DENSITY, false);
-            self.painted.insert(key, art);
+            if let Some(art) = painter.paint(device, queue, layout, DENSITY, Way::Direct(queue)) {
+                self.painted.insert(key, art);
+            }
             return true;
         };
         let Some(painter) = workshop.ready.remove(&key) else {
             workshop.order(face, art, true);
-            workshop.hire(device, queue, layout);
+            workshop.hire(device, layout);
             if self.sketches.contains_key(&key) {
                 return false;
             }
@@ -285,18 +325,19 @@ impl Gallery {
             self.sketches.insert(key, picture);
             return found;
         };
-        let sketch = painter.paint(device, queue, layout, SKETCH, false);
-        self.sketches.insert(key, sketch);
+        if let Some(sketch) = painter.paint(device, queue, layout, SKETCH, Way::Direct(queue)) {
+            self.sketches.insert(key, sketch);
+        }
         let (device_, queue_, layout_) = (device.clone(), queue.clone(), layout.clone());
-        let again = painter.clone();
-        let work = move || again.paint(&device_, &queue_, &layout_, DENSITY, true);
+        let (again, orders) = (painter.clone(), self.orders.clone());
+        let work = move || again.paint(&device_, &queue_, &layout_, DENSITY, Way::Orders(&orders));
         match std::thread::Builder::new().name("art".into()).spawn(work) {
             Ok(thread) => {
                 self.underway.insert(key, thread);
             }
             Err(_) => {
-                let art = painter.paint(device, queue, layout, DENSITY, false);
-                self.painted.insert(key, art);
+                let art = painter.paint(device, queue, layout, DENSITY, Way::Direct(queue));
+                self.painted.extend(art.map(|art| (key, art)));
             }
         }
         true
@@ -305,6 +346,8 @@ impl Gallery {
 
 impl Drop for Gallery {
     fn drop(&mut self) {
+        // Nobody sends on orders any more, and those who wait for that give up.
+        self.inbox = None;
         // As in the workshop.
         for (_, thread) in self.underway.drain() {
             let _ = thread.join();
@@ -435,16 +478,16 @@ impl Painter {
         }
     }
 
-    /// Paints with so many texels per millimetre; `gently` means in slices, so that
-    /// frames can be drawn in between.
+    /// Paints with so many texels per millimetre. Gives nothing if its orders are not
+    /// taken any more.
     fn paint(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         density: f32,
-        gently: bool,
-    ) -> wgpu::BindGroup {
+        way: Way<'_>,
+    ) -> Option<wgpu::BindGroup> {
         let density = density.min(LARGEST / self.size.max_element());
         let size = (self.size * density).as_uvec2().max(glam::UVec2::ONE);
         let levels = size.max_element().ilog2() + 1;
@@ -461,8 +504,11 @@ impl Painter {
                 })
             })
         };
-        // The canvas in slices, then the smaller copies in one go.
-        let mut rows = if gently { 8 } else { size.y };
+        // The canvas, perhaps in slices, and with the last one the smaller copies.
+        let mut rows = match way {
+            Way::Direct(_) => size.y,
+            Way::Orders(_) => 8,
+        };
         let mut top = 0;
         let views = level(0);
         while top < size.y {
@@ -475,26 +521,31 @@ impl Painter {
             pass.set_scissor_rect(0, top, size.x, height);
             pass.draw(0..3, 0..1);
             drop(pass);
-            queue.submit([encoder.finish()]);
             top += height;
-            if gently {
-                let ratio = SLICE.as_secs_f32() / wait(device, queue).as_secs_f32().max(1e-4);
-                rows = ((height as f32 * ratio.clamp(0.25, 2.0)) as u32).max(1);
+            if top == size.y {
+                for index in 1..levels {
+                    let above = gpu::bind_views(device, layout, &level(index - 1));
+                    let mut pass = begin(&mut encoder, &level(index), true);
+                    pass.set_pipeline(&self.halve);
+                    pass.set_bind_group(0, &above, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            match way {
+                Way::Direct(queue) => {
+                    queue.submit([encoder.finish()]);
+                }
+                Way::Orders(orders) => {
+                    let took = carry_out(device, orders, encoder.finish())?;
+                    let ratio = SLICE.as_secs_f32() / took.as_secs_f32().max(1e-4);
+                    rows = ((height as f32 * ratio.clamp(0.25, 4.0)) as u32).max(1);
+                }
             }
         }
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        for index in 1..levels {
-            let above = gpu::bind_views(device, layout, &level(index - 1));
-            let mut pass = begin(&mut encoder, &level(index), true);
-            pass.set_pipeline(&self.halve);
-            pass.set_bind_group(0, &above, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        queue.submit([encoder.finish()]);
         let whole = textures
             .each_ref()
             .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
-        gpu::bind_views(device, layout, &whole)
+        Some(gpu::bind_views(device, layout, &whole))
     }
 }
 
@@ -525,17 +576,26 @@ fn begin<'a>(
     })
 }
 
-/// Waits until everything submitted is drawn, without keeping other threads from
-/// submitting more. Returns how long it took.
-fn wait(device: &wgpu::Device, queue: &wgpu::Queue) -> Duration {
+/// Hands in an order and waits until it is drawn. Returns how long that took, or nothing
+/// if nobody takes orders any more.
+fn carry_out(
+    device: &wgpu::Device,
+    orders: &mpsc::Sender<Order>,
+    commands: wgpu::CommandBuffer,
+) -> Option<Duration> {
+    let (news, result) = mpsc::channel();
+    orders.send(Order { commands, news }).ok()?;
+    // A hidden window draws no frames, so this may take any time.
+    result.recv().ok()?;
     let start = Instant::now();
-    let (done, finished) = std::sync::mpsc::channel();
-    queue.on_submitted_work_done(move || {
-        let _ = done.send(());
-    });
-    while finished.try_recv().is_err() && start.elapsed() < Duration::from_secs(2) {
+    while start.elapsed() < Duration::from_secs(2) {
+        match result.try_recv() {
+            Ok(News::Done(took)) => return Some(took),
+            Err(mpsc::TryRecvError::Disconnected) => break,
+            Ok(News::Sent) | Err(mpsc::TryRecvError::Empty) => {}
+        }
         let _ = device.poll(wgpu::PollType::Poll);
         std::thread::sleep(Duration::from_micros(300));
     }
-    start.elapsed()
+    Some(start.elapsed())
 }

@@ -535,7 +535,7 @@ fn art_painted_in_the_background_is_never_missing_and_looks_the_same() {
     let green: tonebench_app::render::StandIn = ("", |_| Some(([1, 1], vec![0, 255, 0, 255])));
     // Only once, since it takes minutes without a graphics card.
     let mut renderer = gpu.renderer(LINEAR);
-    renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, green)]);
+    renderer.paint_in_background(&gpu.device, [(face, green)]);
     let [first, last] = drawn_in_background(&gpu, &mut renderer, &scene);
     assert!(last.difference(&direct) <= 1);
     let greens = |picture: &Picture| {
@@ -547,6 +547,49 @@ fn art_painted_in_the_background_is_never_missing_and_looks_the_same() {
     let (green, before) = (greens(&first), greens(&direct));
     println!("{green} green pixels, {before} in the real art");
     assert!(green > before + 1000, "{green} {before}");
+}
+
+/// Resizing a window fails, which ends the program, unless the graphics card comes to
+/// rest while the thread that draws the frames waits for it. So no other may keep it busy.
+#[test]
+fn the_graphics_card_rests_between_frames() {
+    let Some(gpu) = Gpu::new() else { return };
+    if gpu.is_software {
+        return;
+    }
+    let none: tonebench_app::render::StandIn = ("", |_| None);
+    let names = [
+        "overdrive",
+        "chorus",
+        "delay",
+        "reverb",
+        "phaser",
+        "flanger",
+    ];
+    let faces = names.map(|name| gear::face(tonebench_dsp::find_effect(name).expect("built in")));
+    let mut scene = Scene::default();
+    for (index, face) in faces.into_iter().enumerate() {
+        let mut item = pedal(index as f32 * 150.0);
+        item.face = face;
+        scene.items.push(item);
+    }
+    let mut renderer = gpu.renderer(LINEAR);
+    renderer.paint_in_background(&gpu.device, faces.map(|face| (face, none)));
+    let start = std::time::Instant::now();
+    let mut waits = 0;
+    while !renderer.is_prepared() || renderer.is_painting() || waits == 0 {
+        assert!(start.elapsed().as_secs() < 600, "never finished");
+        gpu.draw(&mut renderer, LINEAR, &scene);
+        for _ in 0..20 {
+            // What wgpu does before it resizes a window.
+            let rest = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+            let rests = matches!(rest, Ok(wgpu::PollStatus::QueueEmpty));
+            assert!(rests, "{rest:?} after {waits} waits");
+            waits += 1;
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+    }
+    println!("{waits} waits");
 }
 
 /// Once its shader is there, new gear has its real art in the frame in which it comes.
@@ -571,10 +614,10 @@ fn art_prepared_ahead_is_there_at_once() {
         off.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / direct.0.len() as f64
     };
     let mut bare = gpu.renderer(LINEAR);
-    bare.paint_in_background(&gpu.device, &gpu.queue, []);
+    bare.paint_in_background(&gpu.device, []);
     let bare = average(&gpu.draw(&mut bare, LINEAR, &scene));
     let mut renderer = gpu.renderer(LINEAR);
-    renderer.paint_in_background(&gpu.device, &gpu.queue, [(face, none)]);
+    renderer.paint_in_background(&gpu.device, [(face, none)]);
     let start = std::time::Instant::now();
     while !renderer.is_prepared() {
         assert!(start.elapsed().as_secs() < 600, "never prepared");
