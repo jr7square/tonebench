@@ -9,7 +9,8 @@
 //! Not from the schematic: the diodes are the common 1N914 of Yeh's paper in
 //! place of the MA150; the tapers are read off the published curve for the
 //! tone pot and taken as the usual 15 % at half travel for the drive pot; the
-//! op-amp's swing is typical for its type on 9 V. The article calls the level
+//! op-amp's swing is typical for its type on 9 V. Recordings of a TS808HW at every
+//! mark of its tone knob confirm that taper. The article calls the level
 //! pot linear in its parts list and audio taper in its text; it is linear here,
 //! as in the parts list and schematic.
 //!
@@ -145,13 +146,13 @@ fn drive_taper(knob: f64) -> f64 {
 }
 
 /// Share of the tone pot between the op-amp's positive input and the wiper. The
-/// "G" taper is flat in the middle.
+/// "G" taper does most of its work in the middle and little at the ends.
 fn tone_taper(knob: f64) -> f64 {
-    const CURVE: [f64; 11] = [
-        0.0, 0.27, 0.37, 0.41, 0.45, 0.49, 0.53, 0.57, 0.61, 0.71, 1.0,
-    ];
-    let index = (knob as usize).min(9);
-    CURVE[index] + (CURVE[index + 1] - CURVE[index]) * (knob - index as f64)
+    /// Where the knob is at each tenth of the resistance.
+    const MARKS: [f64; 11] = [0.0, 2.7, 3.7, 4.1, 4.5, 4.9, 5.3, 5.7, 6.1, 7.1, 10.0];
+    let index = MARKS[1..10].partition_point(|&mark| mark <= knob);
+    let [from, to] = [MARKS[index], MARKS[index + 1]];
+    (index as f64 + (knob - from) / (to - from)) / 10.0
 }
 
 struct Emerald {
@@ -460,6 +461,20 @@ mod tests {
             ([10.0, 10.0, 2.0], &notes[..]),
         ] {
             compare(knobs, |c| c.check(notes));
+        }
+    }
+
+    /// As fitted to recordings of a TS808HW (<https://zenodo.org/records/24165365>).
+    #[test]
+    fn tone_knob_turns_like_the_real_one() {
+        let real = [
+            0.0, 0.02, 0.05, 0.13, 0.45, 0.55, 0.70, 0.92, 0.96, 0.99, 1.0,
+        ];
+        for (mark, real) in real.into_iter().enumerate() {
+            // The recordings leave the fourth mark open between 0.3 and 0.6.
+            let limit = if mark == 4 { 0.2 } else { 0.08 };
+            let ours = tone_taper(mark as f64);
+            assert!((ours - real).abs() < limit, "{mark}: {ours}");
         }
     }
 

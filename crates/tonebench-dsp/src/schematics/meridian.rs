@@ -2,7 +2,7 @@
 //!
 //! Two amplifiers of three transistors each, both turned up by the same knob, with a
 //! fixed tone stack like that of a valve amp and four diodes between them. A resonance
-//! behind the volume control adds bass at about 120 Hz.
+//! behind the volume control adds bass, broadly around 130 Hz.
 //!
 //! Sources, read in December 2026: the maker's schematic at Experimentalists Anonymous
 //! (<http://www.experimentalistsanonymous.com/diy/Schematics/Distortion%20Boost%20and%20Overdrive/BOSS%20BD-2.gif>)
@@ -15,6 +15,10 @@
 //! The amplifiers are played as op-amps with the gain, bandwidth, slew rate and
 //! one-way output of the transistors. A test compares them with the transistors: from
 //! quiet notes to hard clipping they stay within 7 %. The rest is as in the schematic.
+//!
+//! The travel of the gain knob and the losses of the resonance follow recordings of a
+//! real pedal: the pOD-set (<https://zenodo.org/records/15389653>, Dal Rì, Stefani,
+//! Turchet and Conci, DAFx 2025).
 //!
 //! The data of the transistors is not in either source. The junction FETs are assumed to have
 //! the 15 mS at 3 mA typical of a 2SK184, and those of the PNP transistors are usual
@@ -150,8 +154,15 @@ impl Amplifier {
 /// The base of a transistor, whose voltage the op-amp in front of it makes up for.
 const ONE_WAY: Junction = Junction(1e-14, 1.0);
 
+/// Travel of the gain pot: the usual 15 % half way up, which recordings of a BD-2 bear
+/// out.
+fn gain_taper(knob: f64) -> f64 {
+    const BASE: f64 = 32.1;
+    (BASE.powf(knob / 10.0) - 1.0) / (BASE - 1.0)
+}
+
 fn first(knobs: &[f64], parts: &mut Vec<Part>) {
-    let gain = 22e3 + 250e3 * audio(knobs[0]);
+    let gain = 22e3 + 250e3 * gain_taper(knobs[0]);
     FIRST.parts(gain, parts);
     parts.extend([C(9, 10, 220e-12), R(10, 4, 330e3)]);
     parts.extend([R(9, 11, 100e3), C(11, 4, 100e-9), C(11, 12, 47e-9)]);
@@ -161,7 +172,7 @@ fn first(knobs: &[f64], parts: &mut Vec<Part>) {
 }
 
 fn second(knobs: &[f64], parts: &mut Vec<Part>) {
-    let gain = 33e3 + 250e3 * audio(knobs[0]);
+    let gain = 33e3 + 250e3 * gain_taper(knobs[0]);
     SECOND.parts(gain, parts);
     parts.extend([R(9, 10, 5.6e3), C(9, 10, 5.6e-9), C(10, 0, 5.6e-9)]);
     parts.push(C(10, 11, 18e-9));
@@ -174,11 +185,12 @@ fn second(knobs: &[f64], parts: &mut Vec<Part>) {
 fn resonance(_knobs: &[f64], parts: &mut Vec<Part>) {
     parts.extend([Input(1), Supply(2, BIAS)]);
     parts.extend([M5218.part(1, 4, 5), R(4, 5, 6.8e3), C(4, 5, 2.2e-9)]);
-    // A transistor, 56 nF, 470 k and 1.2 k act like a coil with its resistances, for a
-    // perfect follower exactly like this one.
-    let across = 470e3 - 1.2e3;
-    parts.extend([C(4, 6, 56e-9), R(6, 7, 1.2e3), R(7, 2, across)]);
-    parts.push(Inductor(7, 2, across * 1.2e3 * 56e-9));
+    // A transistor, 56 nF, 470 k and 1.2 k act like a coil with its resistances. For a
+    // perfect follower the coil would be `ideal` with 469 k across it. The real one
+    // loses more: these are fitted to recordings of a BD-2.
+    let ideal = (470e3 - 1.2e3) * 1.2e3 * 56e-9;
+    parts.extend([C(4, 6, 56e-9), R(6, 7, 1.2e3), R(7, 2, 88e3)]);
+    parts.push(Inductor(7, 2, 0.89 * ideal));
     // Into the output stage.
     parts.extend([C(5, 3, 10e-6), R(3, 0, 100e3)]);
 }
@@ -189,13 +201,13 @@ mod tests {
     use super::*;
     use crate::circuit::Circuit;
 
-    /// Near 120 Hz with 56 nF twice, and nothing far away from it.
+    /// As high and as broad as in the recordings, and nothing far away from it.
     #[test]
     fn the_resonance_lifts_the_bass() {
         let level = |hz| gain_within(&SCHEMATIC, 3, &[5.0; 3], hz);
-        let peak = level(119.0);
-        assert!((11.0..12.5).contains(&peak), "{peak}");
-        assert!(level(80.0) < peak - 2.0 && level(180.0) < peak - 2.0);
+        let peak = level(130.0);
+        assert!((5.5..7.0).contains(&peak), "{peak}");
+        assert!(level(60.0) < peak - 2.0 && level(260.0) < peak - 2.0);
         assert!(level(2000.0).abs() < 1.5);
     }
 
