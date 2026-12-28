@@ -1,9 +1,15 @@
-// A globe in its brass meridian stands on a mahogany desk. A sea chart hangs behind.
+// A globe drawn in light hovers above its projector, on a panel of dark glass. The
+// main knob is at its centre, on the meridian that shines brightest.
 
-const GLOBE: vec2f = vec2f(0.0, -26.0);
-const RADIUS: f32 = 26.0;
-const DESK: f32 = 8.0;
+const GLOBE: vec2f = vec2f(0.0, -19.5);
+const RADIUS: f32 = 35.5;
 const TILT: f32 = 0.41;
+const NOD: f32 = 0.30;
+const FACING: f32 = -32.0;
+
+const ICE: vec3f = vec3f(0.62, 0.93, 1.0);
+const CYAN: vec3f = vec3f(0.06, 0.62, 1.0);
+const DEEP: vec3f = vec3f(0.02, 0.16, 0.62);
 
 // Coasts, very roughly: strokes from one longitude and latitude to another.
 struct Stroke { a: vec2f, b: vec2f, width: f32 }
@@ -57,166 +63,189 @@ fn coast(at: vec2f) -> f32 {
     return near;
 }
 
-fn brass(shade: f32) -> Ink {
-    var i = ink(hex(0xE0AE52) * shade);
-    i.foil = 0.85;
-    i.rough = 0.26;
-    i.height = 0.9;
-    return i;
+// Longitude and latitude, in degrees, of a point on the globe seen from the front.
+fn place(n: vec3f) -> vec2f {
+    let lean = rot(TILT) * n.xy;
+    let north = lean.y * cos(NOD) + n.z * sin(NOD);
+    let toward = n.z * cos(NOD) - lean.y * sin(NOD);
+    return vec2f(atan2(lean.x, toward), asin(clamp(north, -1.0, 1.0))) * 180.0 / PI + vec2f(FACING, 0.0);
 }
 
-fn chart(p: vec2f) -> Ink {
-    let stain = fbm(p * 0.045 + 7.0, 5);
-    var c = mix(hex(0xF1DDAE), hex(0xC99E62), smoothstep(0.35, 0.80, stain));
-    c *= 0.93 + 0.12 * fbm(p * vec2f(1.6, 0.5), 3);
-    let pen = hex(0x6B3E22);
-    // An unknown coast with shaded water, and soundings.
-    let shore = 40.0 * (fbm(p * 0.026 + vec2f(3.1, 8.4), 6) - 0.53);
-    let land = fill(-shore);
-    c = mix(c, hex(0xD8B878), 0.55 * land);
-    c = mix(c, pen, 0.75 * line(shore, 0.35));
-    let hatch = line(abs(fract(p.y * 0.9) - 0.5) / 0.9, 0.22);
-    c = mix(c, hex(0x4F7F8C), 0.55 * hatch * (1.0 - land) * smoothstep(-3.0, -0.2, shore));
-    // Rhumb lines leave two roses for every wind.
-    for (var n = 0; n < 2; n++) {
-        let rose = array(vec2f(-37.0, -47.0), vec2f(37.5, -9.0))[n];
-        let v = p - rose;
-        let r = length(v);
-        let wind = atan2(v.y, v.x) / (PI / 8.0);
-        let off = abs(wind - round(wind)) * PI / 8.0 * r;
-        c = mix(c, hex(0xA5472E), 0.5 * line(off, 0.16) * step(7.2, r));
-        // The rose: eight points, light on one side.
-        let point = atan2(v.x, -v.y) / (PI / 4.0);
-        let lean = (point - round(point)) * PI / 4.0;
-        let long = select(4.6, 6.8, abs(fract(round(point) * 0.5)) < 0.25);
-        let leaf = abs(lean) * r - 1.25 * (1.0 - r / long) * smoothstep(0.0, 1.2, r);
-        let dyed = select(hex(0xE9C97C), hex(0x8E2F24), lean > 0.0);
-        c = mix(c, dyed, fill(max(leaf, r - long)));
-        c = mix(c, pen, line(r - 7.1, 0.25));
-        c = mix(c, pen, line(r - 3.4, 0.16) * step(0.0, leaf));
-    }
-    // A scale of degrees along the edge.
-    let edge = min(HALF.x - abs(p.x), p.y + HALF.y);
-    let along = select(p.x, p.y, HALF.x - abs(p.x) < p.y + HALF.y);
-    let checker = step(0.5, fract(along / 8.0));
-    c = mix(c, mix(hex(0xF1DDAE), pen, checker), fill(abs(edge - 3.2) - 0.55));
-    c = mix(c, pen, line(edge - 2.5, 0.2) + line(edge - 4.0, 0.2));
-    var i = ink(c * (0.80 + 0.26 * smoothstep(60.0, 0.0, distance(p, vec2f(-22.0, -40.0)))));
-    i.rough = 0.75;
-    i.height = 0.25 + 0.06 * stain;
-    return i;
+// The reverse: where a longitude and latitude is, with its nearness as z.
+fn project(at: vec2f) -> vec3f {
+    let a = (at - vec2f(FACING, 0.0)) * PI / 180.0;
+    let v = vec3f(sin(a.x) * cos(a.y), sin(a.y), cos(a.x) * cos(a.y));
+    let y = v.y * cos(NOD) - v.z * sin(NOD);
+    let z = v.z * cos(NOD) + v.y * sin(NOD);
+    let flat_ = rot(-TILT) * vec2f(v.x, y);
+    return vec3f(flat_.x, -flat_.y, z);
 }
 
-fn sphere(q: vec2f) -> Ink {
+// A thin line of light with its halo.
+fn ray(d: f32, width: f32) -> f32 {
+    let far = d / (width * 3.2);
+    return line(d, width) + 0.20 * exp(-far * far);
+}
+
+// Lines every fifteen degrees, no thinner at the rim.
+fn mesh(at: vec2f, z: f32) -> f32 {
+    let off = abs(fract(at / 15.0 + 0.5) - 0.5) * 15.0 * PI / 180.0 * RADIUS;
+    let slant = max(z, 0.22);
+    let along = ray(off.x * cos(at.y * PI / 180.0) * slant, 0.17) * step(abs(at.y), 75.5);
+    return max(along, ray(off.y * slant, 0.17));
+}
+
+// The land as rows of little lamps.
+fn lamps(at: vec2f, z: f32) -> vec2f {
+    let row = 3.1;
+    let lat = (floor(at.y / row) + 0.5) * row;
+    let count = max(floor(360.0 * cos(lat * PI / 180.0) / row), 1.0);
+    let pitch = 360.0 / count;
+    let lon = (floor(at.x / pitch) + 0.5) * pitch;
+    let center = vec2f(lon, lat);
+    let gap = (at - center) * vec2f(cos(lat * PI / 180.0), 1.0);
+    let wrapped = vec2f(lon - 360.0 * round(lon / 360.0), lat);
+    let on = step(coast(wrapped), 0.0);
+    let d = length(gap) * PI / 180.0 * RADIUS;
+    let bright = 0.45 + 0.75 * pow(hash21(floor(center * 3.0)), 3.0);
+    return vec2f(smoothstep(0.78, 0.45, d), exp(-d * d * 0.7) * 0.4) * on * bright;
+}
+
+// Light of the globe at `q` from its centre.
+fn globe(q: vec2f) -> vec3f {
     let u = q / RADIUS;
-    let z = sqrt(max(1.0 - dot(u, u), 0.0));
-    let normal = vec3f(u.x, -u.y, z);
-    // The axis leans to the right; the eye is a little north of the equator.
-    let lean = rot(TILT) * normal.xy;
-    let nod = 0.26;
-    let north = lean.y * cos(nod) + z * sin(nod);
-    let toward = z * cos(nod) - lean.y * sin(nod);
-    let at = vec2f(atan2(lean.x, toward) * 180.0 / PI - 27.0, asin(clamp(north, -1.0, 1.0)) * 180.0 / PI);
-    let d = coast(at);
-    let land = smoothstep(0.35, -0.35, d);
-    let hills = fbm(at * 0.14 + 3.0, 5);
-    var sea = mix(hex(0x2D7FA6), hex(0x123F73), smoothstep(0.5, 9.0, d));
-    sea = mix(sea, hex(0x8CC3C4), 0.55 * smoothstep(1.8, 0.2, d));
-    // Dry belts, rain forests, northern woods, ice.
-    let north_or_south = abs(at.y + 6.0 * (hills - 0.5));
-    var soil = mix(hex(0x5B8F45), hex(0xE0B765), smoothstep(8.0, 17.0, north_or_south) * smoothstep(38.0, 29.0, north_or_south));
-    soil = mix(soil, hex(0x8FA259), smoothstep(34.0, 46.0, north_or_south));
-    soil = mix(soil, hex(0xF3F0E4), smoothstep(62.0, 70.0, north_or_south));
-    soil *= 0.72 + 0.55 * hills;
-    var c = mix(sea, soil, land);
-    c = mix(c, hex(0x5A3218), 0.7 * line(d, 0.55));
-    // Meridians and parallels every fifteen degrees.
-    let step_ = abs(fract(at / 15.0 + 0.5) - 0.5) * 15.0;
-    let wide = 0.36 / max(z, 0.35);
-    let mesh = max(smoothstep(wide, 0.5 * wide, step_.x * cos(at.y * PI / 180.0)) * step(abs(at.y), 75.0), smoothstep(wide, 0.5 * wide, step_.y));
-    c = mix(c, hex(0xF0D59A), 0.42 * mesh);
-    c = mix(c, hex(0xD9A548), smoothstep(0.7, 0.3, abs(at.y)));
-    // Lamp from the upper left, with the room in the varnish.
-    let sun = saturate(dot(normal, normalize(vec3f(-0.52, 0.58, 0.63))));
-    c *= 0.20 + 1.02 * sun;
-    c += hex(0x7FB2E0) * 0.16 * pow(1.0 - z, 2.0) * smoothstep(-0.2, 0.9, u.x);
-    c += vec3f(1.0, 0.95, 0.84) * (0.55 * pow(sun, 90.0) + 0.13 * pow(sun, 12.0));
-    var i = ink(min(c, vec3f(1.0)));
-    i.glow = c * hex(0xFFD9A0) * 0.10;
-    i.height = 0.45 + 0.45 * z + 0.04 * land;
-    i.rough = 0.22;
-    return i;
+    let r = length(u);
+    var out = vec3f(0.0);
+    // The air around it, brightest on the side of the morning.
+    let morning = saturate(0.55 + 0.6 * dot(u / max(r, 0.01), vec2f(-0.70, -0.71)));
+    let rim = (r - 1.0) * RADIUS;
+    if r < 1.0 {
+        let z = sqrt(1.0 - r * r);
+        let front = place(vec3f(u.x, -u.y, z));
+        let back = place(vec3f(u.x, -u.y, -z));
+        out += DEEP * (0.16 + 0.55 * pow(1.0 - z, 1.6));
+        out += CYAN * 0.10 * mesh(back, z);
+        out += CYAN * 0.46 * mesh(front, z);
+        let lamp = lamps(front, z) * smoothstep(0.02, 0.35, z);
+        out += mix(CYAN, ICE, 0.62) * lamp.x + CYAN * lamp.y;
+        // The one that gave the pedal its name.
+        let prime = abs(front.x) * PI / 180.0 * RADIUS * cos(front.y * PI / 180.0) * max(z, 0.22);
+        out += ICE * 1.25 * line(prime, 0.42) + CYAN * 0.75 * exp(-prime * prime * 0.35);
+        out += CYAN * (0.25 + 0.95 * morning) * pow(1.0 - z, 3.2);
+    }
+    out += ICE * (0.30 + 0.9 * morning) * line(rim, 0.34);
+    out += CYAN * (0.12 + 0.60 * morning) * exp(-max(rim, 0.0) * 0.42) * step(0.0, rim);
+    return out;
 }
 
-fn desk(p: vec2f) -> Ink {
-    let grain = fbm(vec2f(p.x * 0.035 + 1.5 * fbm(p * 0.05, 3), p.y * 0.75), 5);
-    let fine = noise(vec2f(p.x * 0.35, p.y * 5.0));
-    var c = mix(hex(0x34150C), hex(0x8A4323), smoothstep(0.25, 0.78, grain)) * (0.86 + 0.22 * fine);
-    c *= 1.0 + 0.55 * exp(-abs(p.y - DESK - 6.0) * 0.12) * smoothstep(60.0, 0.0, abs(p.x + 14.0));
+// Signals that leap from town to town.
+fn signals(q: vec2f) -> vec3f {
+    let from_ = array(vec2f(-74.0, 41.0), vec2f(-47.0, -23.0), vec2f(-118.0, 34.0));
+    let to = array(vec2f(0.0, 51.0), vec2f(-9.0, 39.0), vec2f(-74.0, 41.0));
+    var near = 99.0;
+    var bead = 99.0;
+    for (var k = 0; k < 3; k++) {
+        let a = project(from_[k]);
+        let b = project(to[k]);
+        let high = 0.10 + 0.17 * length(a - b);
+        var last = a.xy * RADIUS;
+        for (var n = 1; n <= 18; n++) {
+            let t = f32(n) / 18.0;
+            let v = normalize(mix(a, b, t)) * (1.0 + high * 4.0 * t * (1.0 - t));
+            let next = v.xy * RADIUS;
+            near = min(near, segment(q, last, next));
+            if n == 8 + 2 * k { bead = min(bead, length(q - next)); }
+            last = next;
+        }
+        bead = min(bead, min(length(q - a.xy * RADIUS), length(q - b.xy * RADIUS)));
+    }
+    return ICE * (0.8 * line(near, 0.26) + fill(bead - 0.62)) + CYAN * (0.35 * exp(-near * near * 0.9) + 0.8 * exp(-bead * bead * 0.35));
+}
+
+fn panel(p: vec2f) -> Ink {
+    // Smoked glass over a fine raster, lit from within around the globe.
+    let away = length((p - GLOBE) / vec2f(1.0, 1.1));
+    var c = mix(hex(0x0B1B3A), hex(0x03060F), smoothstep(18.0, 72.0, away));
+    let cell = abs(fract(p / 3.0) - 0.5) * 3.0;
+    let dot_ = length(cell - 1.5 + 0.0);
+    c += hex(0x1C6FC0) * 0.34 * smoothstep(0.42, 0.18, dot_) * smoothstep(78.0, 34.0, away);
+    // A clean sheen across the glass.
+    let sheen = smoothstep(9.0, -9.0, abs(p.x * 0.80 + p.y * 0.60 + 41.0) - 13.0);
+    c += hex(0x2A5CA8) * 0.10 * sheen;
     var i = ink(c);
-    i.rough = 0.3;
-    i.height = 0.3 + 0.05 * grain;
+    i.rough = 0.10;
+    i.height = 0.4;
     return i;
 }
 
 fn paint(p: vec2f) -> Ink {
-    var out = chart(p);
+    var out = panel(p);
     let q = p - GLOBE;
-    // The globe's shadow on the wall.
-    out.color *= 1.0 - 0.55 * smoothstep(9.0, -7.0, length(q - vec2f(7.0, 7.0)) - RADIUS - 3.0);
-    out = over(out, desk(p), fill(DESK - p.y));
-    var rail = brass(0.75 + 0.35 * smoothstep(DESK + 0.8, DESK - 0.6, p.y));
-    out = over(out, rail, fill(abs(p.y - DESK) - 0.55));
-
-    // The foot, turned from the same wood, and its shadow.
-    let foot = p - vec2f(0.0, DESK + 1.2);
-    out.color *= 1.0 - 0.6 * smoothstep(1.25, 0.6, length((foot - vec2f(4.0, 2.2)) / vec2f(19.0, 4.2)));
-    let plate = box(foot, vec2f(15.0, 1.5), 1.4);
-    var wood = ink(mix(hex(0x5E2814), hex(0xB4683A), smoothstep(12.0, -12.0, foot.x + 4.0)) * (1.15 - 0.3 * foot.y));
-    wood.height = 0.8;
-    wood.rough = 0.25;
-    out = over(out, wood, fill(plate));
-    let upper = box(foot + vec2f(0.0, 2.3), vec2f(9.0, 1.1), 1.0);
-    out = over(out, brass(1.1 - 0.04 * abs(foot.x + 3.0)), fill(upper));
-
-    let stem = abs(p.x) - 2.2 - 1.6 * pow(saturate((p.y - DESK + 5.0) / 4.0), 2.0);
-    out = over(out, brass(1.1 - 0.12 * abs(p.x + 0.8)), fill(max(stem, max(p.y - DESK, 1.0 - p.y))));
-
-    // The brass ring that carries the axis, in the plane of the picture.
     let r = length(q);
-    let ring = abs(r - RADIUS - 2.7) - 1.6;
+    var light = vec3f(0.0);
+
+    // Rings of a scale around the globe, open at the bottom for the beam.
     let turn = atan2(q.x, -q.y);
-    let round_ = 1.0 - pow((r - RADIUS - 2.7) / 1.6, 2.0);
-    var hoop = brass(0.62 + 0.42 * saturate(dot(q / max(r, 0.1), vec2f(-0.6, -0.75)) * 0.5 + 0.5) + 0.14 * round_);
-    let mark = turn / (PI / 36.0);
-    let tick = abs(mark - round(mark)) * PI / 36.0 * r - 0.09;
-    let long = select(0.1, 0.75, abs(fract(round(mark) / 3.0)) < 0.1);
-    hoop.color = mix(hoop.color, hex(0x3A2210), 0.85 * fill(max(tick, RADIUS + 2.9 - long - r)));
-    out = over(out, hoop, fill(ring));
+    let open = smoothstep(2.35, 2.20, abs(turn));
+    let mark = turn / (PI / 60.0);
+    let tick = abs(mark - round(mark)) * PI / 60.0 * r;
+    let major = step(abs(fract(round(mark) / 5.0 + 0.5) - 0.5), 0.05);
+    let band = step(38.4, r) * step(r, mix(39.3, 40.4, major));
+    light += CYAN * mix(0.5, 1.1, major) * line(tick, 0.26) * band * open;
+    let sweep = smoothstep(-2.0, 0.4, turn) * step(turn, 0.4);
+    light += mix(CYAN, ICE, sweep) * sweep * ray(r - 41.4, 0.36) * 0.9;
+    light += CYAN * 0.45 * ray(r - 41.4, 0.18) * smoothstep(0.7, 0.9, turn) * open;
 
-    out = over(out, sphere(q), fill(r - RADIUS));
-    out.color *= 1.0 - 0.45 * line(r - RADIUS - 0.4, 1.0);
-    // Pins at the poles.
-    let axis = rot(-TILT) * q;
-    let pin = box(vec2f(axis.x, abs(axis.y) - RADIUS - 2.8), vec2f(1.25, 2.6), 0.8);
-    out = over(out, brass(1.1 - 0.25 * axis.x), fill(pin));
+    // The projector and its beam.
+    let lens = p - vec2f(0.0, 25.0);
+    let up = saturate((25.0 - p.y) / 24.0);
+    let wide = mix(9.0, 27.0, up);
+    let beam = smoothstep(wide, wide * 0.35, abs(p.x)) * step(p.y, 25.0) * pow(1.0 - up, 1.4);
+    light += CYAN * 0.55 * beam;
+    light += globe(q);
+    light += signals(q);
 
-    // Compass dials for the knobs, on little plates of brass.
-    for (var n = 0; n < 3; n++) {
-        let v = p - vec2f(32.0 * (f32(n) - 1.0), 20.5);
-        let len = length(v);
-        let label = box(v - vec2f(0.0, 13.4), vec2f(select(7.0, 7.6, n == 2), 2.5), 1.1);
-        let shape = min(len - 11.6, label);
-        out.color *= 1.0 - 0.5 * smoothstep(1.8, 0.0, shape - 0.3);
-        out = over(out, brass(1.0), fill(shape - 0.45));
-        var dial = ink(hex(0x101D38));
-        dial.height = 0.7;
-        dial.rough = 0.4;
-        out = over(out, dial, fill(shape));
-        let a = atan2(v.x, -v.y) / (PI / 6.0);
-        let hour = abs(a - round(a)) * PI / 6.0 * len - 0.18;
-        let scale = max(hour, abs(len - 10.4) - 0.75);
-        out = over(out, ink(hex(0xFFEBC2)), fill(scale) * step(abs(round(a)), 5.1));
+    let plate = length(lens / vec2f(13.0, 4.2));
+    out.color *= mix(0.35, 1.0, smoothstep(0.9, 1.45, plate));
+    let steel = mix(hex(0x8FA9C4), hex(0x1D2A3C), smoothstep(-3.0, 3.5, lens.y));
+    out = over(out, plated(steel, 0.85, 0.16), fill((plate - 1.0) * 4.2));
+    var glass = ink(hex(0x051228));
+    glass.rough = 0.05;
+    let eye = length(lens / vec2f(10.4, 3.0));
+    light *= 1.0 - fill((plate - 1.0) * 4.2);
+    out = over(out, glass, fill((eye - 1.0) * 3.0));
+    light += ICE * 1.1 * exp(-pow((eye - 0.86) * 9.0, 2.0)) + CYAN * 0.8 * exp(-eye * eye * 2.2);
+
+    // The big knob has the core of the globe to itself.
+    let label = box(q - vec2f(0.0, 17.8), vec2f(7.4, 2.6), 2.6);
+    let clear = smoothstep(15.0, 19.0, r) * smoothstep(-0.2, 1.6, label);
+    light *= mix(0.10, 1.0, clear);
+    let core = r - 17.2;
+    let dark = hex(0x050B18);
+    let silver = hex(0xB9D4EE);
+    out = knob_well(out, q, 13.0, 7.4, dark, silver);
+    light += (ICE * 0.95 * line(core, 0.5) + CYAN * 0.5 * exp(-core * core * 0.20)) * smoothstep(0.0, 0.8, label);
+    for (var n = 0; n < 2; n++) {
+        let v = p - vec2f(33.0 * (2.0 * f32(n) - 1.0), 23.5);
+        let well = min(length(v) - 12.0, box(v - vec2f(0.0, 13.0), vec2f(9.0, 3.6), 2.0));
+        light *= smoothstep(-0.5, 2.0, well);
+        out = knob_well(out, v, 8.0, 7.6, dark, silver);
+        let ring = length(v) - 11.4;
+        let tab = box(v - vec2f(0.0, 12.8), vec2f(7.6, 2.6), 2.6);
+        light += CYAN * (0.8 * line(ring, 0.36) + 0.25 * exp(-ring * ring * 0.5)) * smoothstep(0.0, 0.8, tab);
     }
+
+    // Below, the name stands on clear dark glass, under a line of light.
+    let under = smoothstep(38.5, 40.5, p.y);
+    light *= 1.0 - under;
+    let rule = abs(p.y - 40.8);
+    light += CYAN * 0.55 * line(rule, 0.24) * smoothstep(46.0, 30.0, abs(p.x));
+
+    let edge = -box(p, HALF - 1.6, 5.0);
+    light *= smoothstep(-0.5, 1.5, edge);
+    out = over(out, plated(hex(0x9DB6D0), 0.9, 0.14), line(edge, 0.55));
+    let shown = vec3f(1.0) - exp(-light * 1.15);
+    out.color = max(out.color, vec3f(0.0)) * (1.0 - 0.6 * max(shown.r, max(shown.g, shown.b))) + shown * 0.92;
+    out.glow = shown * 0.55;
     return out;
 }

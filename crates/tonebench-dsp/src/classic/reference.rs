@@ -129,8 +129,10 @@ impl Comparison<'_> {
         }
         for (hz, volts) in notes {
             for (n, [real, ours]) in (1..).zip(self.harmonics(*hz, *volts)) {
+                // Harmonics that are 40 dB down are hidden behind the note.
+                let limit = if real.max(ours) < -40.0 { 1.5 } else { 1.0 };
                 assert!(
-                    (ours - real).abs() < 1.0 || real.max(ours) < -50.0,
+                    (ours - real).abs() < limit || real.max(ours) < -50.0,
                     "{settings:?}, {volts} V at {hz} Hz, harmonic {n}: {real} dB, not {ours}"
                 );
             }

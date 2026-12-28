@@ -86,7 +86,7 @@ Pedals that follow well-known ones are made in one of two ways.
 
 Each cites the published schematic or analysis it follows and says what it leaves
 out or assumes. `circuit.rs` is a separate, slow simulator that tests compare the
-circuits with. Three were compared with recordings of the real pedals, and the spring
+circuits with. Seven were compared with recordings of the real pedals, and the spring
 reverb with one of a real tank (see below). Names and looks are ours. The description
 names the pedal that one was inspired by, which says where the circuit comes from and nothing more: Tonebench is
 not affiliated with or endorsed by any maker.
@@ -103,17 +103,29 @@ not affiliated with or endorsed by any maker.
 
 ### Compared with real gear
 
-Clean notes and the same notes through real pedals come from EGFxSet
-(zenodo.org/records/7044411), notes through a real spring tank and a real plate from
-zenodo.org/records/3746119, both CC BY 4.0. They are not part of this repository. With
-the knobs where they were in the recordings and the best input level, the spectrum of
-the notes in half-octave steps from 140 Hz to 3 kHz differs by (root mean square):
+Seven pedals were fitted to recordings or captures of the real ones. Their sources say
+which part values are not the printed ones. The error is the share of the power that is different after the best gain
+and delay, with our knobs at the marks of the real ones, or within one and a half of them:
 
-| Ours | Real | Difference |
-|---|---|---|
-| Emerald | Ibanez Tube Screamer Mini | 0.5 dB |
-| Meridian | Boss BD-2 | 0.9 dB |
-| Monolith | Pro Co RAT2 | 1.3 dB |
+| Ours | Real | Compared with | Same marks | Knobs fitted |
+|---|---|---|---|---|
+| Emerald | TS808HW Tube Screamer | recording | 0.6 % | 0.5 % |
+| Meridian | Boss BD-2 | recording | 0.8 % | 0.7 % |
+| Escapement | Fulltone OCD 1.3 | recording | 0.7 % | 0.4 % |
+| Halcyon | Klon KTR | recording | 0.5 % | 0.3 % |
+| Monolith | Pro Co RAT2 | recording | 0.8 % | 0.9 % |
+| Turbine | Boss HM-2 | captures | 0.7 % | 0.8 % |
+| Summit | Boss DS-1 | captures | 11 % | 5.5 % |
+
+The two captures of the DS-1 disagree about its tone knob and do not state their own
+error. The RAT2 was only recorded at one setting.
+
+Clean and processed recordings come from the pOD-set (zenodo.org/records/15389653),
+EGFxSet (zenodo.org/records/7044411) and a set of the TS808HW; the captures from
+github.com/pelennor2170/NAM_models. The spring reverb was compared with a real tank
+(zenodo.org/records/3746119). None of them is part of this repository. What such numbers
+do not say: how the pedal behaves at knob positions that nobody recorded, and that other
+units of the same pedal differ from the recorded one by 1 to 2 %.
 
 Default volumes are set so that a guitar with peaks between -9 and -16 dB is about as
 loud with a pedal as without (`measure::boost`).

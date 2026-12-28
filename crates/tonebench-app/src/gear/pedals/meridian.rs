@@ -1,4 +1,4 @@
-//! Meridian: an old globe on a desk, in front of a sea chart.
+//! Meridian: a globe of light above its projector, behind dark glass.
 
 use glam::Vec2;
 use tonebench_dsp::Descriptor;
@@ -17,16 +17,19 @@ const ART: Art = Art {
 pub fn face(effect: &Descriptor) -> Option<Face> {
     let mut builder = Builder::new(Vec2::new(98.0, LENGTH));
     let places = [
-        ("gain", "GAIN", -32.0, 83.0, 8.5),
-        ("tone", "TONE", 0.0, 83.0, 8.5),
-        ("level", "LEVEL", 32.0, 83.0, 8.5),
+        ("gain", "GAIN", 0.0, 43.0, 13.0),
+        ("tone", "TONE", -33.0, 86.0, 8.0),
+        ("level", "LEVEL", 33.0, 86.0, 8.0),
     ];
-    let knob = |_: &str| KnobStyle::Anodized(rgb(0x2458A8));
-    knobs(&mut builder, effect, &places, knob, rgb(0xFFEBC2))?;
-    let title = (Font::CinzelDecorative, Print::Foil, rgb(0xF2CB7C));
-    builder.title((-14.5, 111.0), effect.name, 6.6, title);
-    builder.led(21.2, 111.0, 1.7, rgb(0x6FB4FF));
-    builder.footswitch(36.5, 110.0, 6.3);
-    let finish = Finish::PowderCoat(rgb(0x3A2014));
+    let knob = |id: &str| match id {
+        "gain" => KnobStyle::Anodized(rgb(0x1E7BFF)),
+        _ => KnobStyle::Metal,
+    };
+    knobs(&mut builder, effect, &places, knob, rgb(0xF4FBFF))?;
+    let title = (Font::Michroma, Print::Foil, rgb(0xE2F2FF));
+    builder.title((-14.0, 113.5), effect.name, 6.2, title);
+    builder.led(19.5, 113.5, 1.7, rgb(0x4FC8FF));
+    builder.footswitch(36.0, 113.5, 5.6);
+    let finish = Finish::BrushedMetal(rgb(0x27364C));
     Some(builder.finish_with(THICKNESS, 6.0, finish, ART))
 }

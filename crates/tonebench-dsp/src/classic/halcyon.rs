@@ -9,11 +9,14 @@
 //! also feed the summing amplifier through the clean network, and a little of
 //! the clean signal leaks into the output.
 //!
-//! Not from the schematic: data sheets only bound the voltage of the 1N34A
-//! germanium diodes, and makers differ. These have the 0.35 V that the analysis
-//! gives, taken at the 3 mA the op-amp can push, and an assumed ideality of 1.3.
-//! Op-amps are taken to swing to 1.5 V from their supplies. All pots are linear,
-//! as on the schematic.
+//! The capacitors, the diodes and the first amplifiers' range are not the printed
+//! ones, which the comments give. They were found by comparing the model with
+//! recordings of a real Klon KTR, the maker's own reissue with small parts (pOD-set,
+//! <https://zenodo.org/records/15389653>). The error on guitar playing that was not
+//! used for it went from 6.6 to 0.3 %. They stand for the tolerances of the parts and
+//! for what the schematic leaves out, so a single one of them need not be what that
+//! pedal has inside. The turn of the gain pot is also that of the recordings; the
+//! schematic only says "dual 100 k". The other pots are linear.
 //!
 //! The model's op-amps are infinitely fast. Real ones of 3 MHz take 0.6 dB off
 //! the top octaves at full gain.
@@ -28,7 +31,7 @@ use crate::oversample::Oversampler;
 use crate::{Descriptor, Effect, Kind, ParamSpec};
 
 static PARAMS: [ParamSpec; 3] = [
-    knob("gain", "Gain", 6.0),
+    knob("gain", "Gain", 5.0),
     knob("treble", "Treble", 4.0),
     knob("output", "Output", 5.0),
 ];
@@ -73,32 +76,45 @@ const GAIN: f64 = 100e3;
 const TREBLE: f64 = 10e3;
 const OUTPUT: f64 = 10e3;
 const C1: f64 = 100e-9;
-const C3: f64 = 100e-9;
-const C4: f64 = 68e-9;
-const C5: f64 = 68e-9;
-const C6: f64 = 390e-9;
-const C7: f64 = 82e-9;
-const C8: f64 = 390e-12;
+/// Printed: 100 nF.
+const C3: f64 = 123e-9;
+/// Printed: 68 nF.
+const C4: f64 = 55.4e-9;
+/// Printed: 68 nF.
+const C5: f64 = 51.3e-9;
+/// Printed: 390 nF.
+const C6: f64 = 735e-9;
+/// Printed: 82 nF.
+const C7: f64 = 150e-9;
+/// Printed: 390 pF.
+const C8: f64 = 366e-12;
 const C9: f64 = 1e-6;
 const C10: f64 = 1e-6;
-const C11: f64 = 2.2e-9;
-const C12: f64 = 27e-9;
-const C13: f64 = 820e-12;
+/// Printed: 2.2 nF.
+const C11: f64 = 2.28e-9;
+/// Printed: 27 nF.
+const C12: f64 = 39.1e-9;
+/// Printed: 820 pF.
+const C13: f64 = 696e-12;
 const C14: f64 = 3.9e-9;
-const C15: f64 = 4.7e-6;
-const C16: f64 = 1e-6;
+/// Printed: 4.7 uF.
+const C15: f64 = 0.473e-6;
+/// Printed: 1 uF.
+const C16: f64 = 0.801e-6;
 
-const SATURATION: f64 = 90e-9;
-const THERMAL: f64 = 1.3 * 0.02585;
+/// The germanium diodes: 0.25 V at 1 mA.
+const SATURATION: f64 = 1.46e-6;
+const IDEALITY: f64 = 1.5;
+const THERMAL: f64 = IDEALITY * 0.02585;
 
 /// Lowest and highest op-amp outputs, from the bias of 4.5 V. The first two
 /// amplifiers run on 9 V.
-const LOW_SUPPLY: Rails = Rails(-3.0, 3.0);
+const LOW_SUPPLY: Rails = Rails(-2.8, 3.0);
 /// The last two run on the charge pump's -8.6 and 16.2 V.
 const PUMPED_SUPPLY: Rails = Rails(-11.6, 10.2);
 
 /// Makes a strummed chord as loud as the bypassed signal with the default
-/// settings: gain and treble at 4, output at 5.
+/// settings.
 const OUTPUT_GAIN: f64 = 0.362;
 
 /// What depends on the knobs, mostly weights with which known voltages add up
@@ -309,8 +325,20 @@ impl Fixed {
     }
 }
 
+/// Where the gain pot's wipers are: close to an end for the first and the last fifth of
+/// the turn, and quick in between.
+fn gain_taper(knob: f64) -> f64 {
+    /// At every second mark of the knob.
+    const TRAVEL: [f64; 6] = [0.0, 0.035, 0.39, 0.73, 0.96, 1.0];
+    let place = (knob / 2.0).clamp(0.0, 5.0);
+    let index = (place as usize).min(4);
+    let [from, to] = [TRAVEL[index], TRAVEL[index + 1]];
+    from + (to - from) * (place - index as f64)
+}
+
 fn settings(knobs: [f32; 3], caps: &Caps, fixed: &Fixed) -> Settings {
-    let [gain, treble, output] = knobs.map(|knob| f64::from(knob) / 10.0);
+    let [_, treble, output] = knobs.map(|knob| f64::from(knob) / 10.0);
+    let gain = gain_taper(f64::from(knobs[0]));
     // Never quite zero ohms, like the ends of real pots.
     let end = 1.0;
 
@@ -588,7 +616,8 @@ mod tests {
 
     /// The whole schematic, and the node of its output.
     fn schematic(knobs: [f32; 3]) -> (Vec<Part>, usize) {
-        let [gain, treble, output] = knobs.map(|knob| f64::from(knob) / 10.0);
+        let [_, treble, output] = knobs.map(|knob| f64::from(knob) / 10.0);
+        let gain = gain_taper(f64::from(knobs[0]));
         let pot = |a, b, ohms: f64| R(a, b, ohms.max(1.0));
         let op_amp = |plus, minus, out, Rails(low, high)| OpAmp {
             plus,
@@ -603,7 +632,7 @@ mod tests {
             from,
             to,
             saturation: SATURATION,
-            ideality: 1.3,
+            ideality: IDEALITY,
         };
         // Node 2 is the bias of 4.5 V, 5 the input buffer's output.
         let parts = vec![
@@ -699,15 +728,16 @@ mod tests {
         }
     }
 
-    /// The published analysis: 40 dB around 1 kHz at full gain.
+    /// The published analysis has 40 dB around 1 kHz at full gain, and the fitted
+    /// capacitors add 2.
     #[test]
-    fn schematic_has_the_published_gain() {
+    fn schematic_has_about_the_published_gain() {
         let gain = |hz| {
             let (parts, _) = schematic([10.0, 5.0, 5.0]);
             // First op-amp only.
             gain_between(&parts, (8, 12), hz)
         };
-        assert!((gain(960.0) - 40.0).abs() < 1.0, "{} dB", gain(960.0));
+        assert!((gain(960.0) - 42.0).abs() < 1.0, "{} dB", gain(960.0));
         assert!(gain(80.0) < gain(960.0) - 6.0);
         assert!(gain(8000.0) < gain(960.0) - 6.0);
     }

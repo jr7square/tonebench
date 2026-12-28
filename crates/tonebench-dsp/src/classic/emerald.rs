@@ -20,7 +20,7 @@
 use super::parts::{Capacitor, Coupling, Pair, Rails};
 use crate::control::Controls;
 use crate::diode::{DiodePair, Omega, conduction};
-use crate::drive::{VOLTS, knob};
+use crate::drive::{VOLTS, g_taper, knob};
 use crate::oversample::Oversampler;
 use crate::shaper::Shaper;
 use crate::{Descriptor, Effect, Kind, ParamSpec};
@@ -145,16 +145,6 @@ fn drive_taper(knob: f64) -> f64 {
     (BASE.powf(knob / 10.0) - 1.0) / (BASE - 1.0)
 }
 
-/// Share of the tone pot between the op-amp's positive input and the wiper. The
-/// "G" taper does most of its work in the middle and little at the ends.
-fn tone_taper(knob: f64) -> f64 {
-    /// Where the knob is at each tenth of the resistance.
-    const MARKS: [f64; 11] = [0.0, 2.7, 3.7, 4.1, 4.5, 4.9, 5.3, 5.7, 6.1, 7.1, 10.0];
-    let index = MARKS[1..10].partition_point(|&mark| mark <= knob);
-    let [from, to] = [MARKS[index], MARKS[index + 1]];
-    (index as f64 + (knob - from) / (to - from)) / 10.0
-}
-
 struct Emerald {
     controls: Controls<3, 3>,
     oversampler: Oversampler,
@@ -237,7 +227,7 @@ impl Circuit {
 
         // Both ends of the tone pot are at the same voltage, as the op-amp sees
         // to it, so it is one resistance to its wiper that splits the current.
-        let wiper = tone_taper(tone);
+        let wiper = g_taper(tone);
         let branch = 1.0 / (TONE * wiper * (1.0 - wiper) + R10 + self.c6.z);
         let from_plus = (1.0 - wiper) * branch;
         let node = 1.0 / (1.0 / R8 + 1.0 / R9 + 1.0 / self.c5.z + from_plus);
@@ -372,7 +362,7 @@ mod tests {
     /// The whole schematic, and the node of its output.
     fn schematic([drive, tone, level]: [f32; 3]) -> (Vec<Part>, usize) {
         let drive = DRIVE * drive_taper(f64::from(drive));
-        let tone = tone_taper(f64::from(tone));
+        let tone = g_taper(f64::from(tone));
         let level = f64::from(level) / 10.0;
         let transistor = |base, emitter| Part::Transistor {
             collector: 2,
@@ -473,7 +463,7 @@ mod tests {
         for (mark, real) in real.into_iter().enumerate() {
             // The recordings leave the fourth mark open between 0.3 and 0.6.
             let limit = if mark == 4 { 0.2 } else { 0.08 };
-            let ours = tone_taper(mark as f64);
+            let ours = g_taper(mark as f64);
             assert!((ours - real).abs() < limit, "{mark}: {ours}");
         }
     }

@@ -58,6 +58,16 @@ fn calibration<const N: usize>(points: &[f32; N], knob: f32) -> f32 {
     points[index] + (points[index + 1] - points[index]) * (position - index as f32)
 }
 
+/// Travel of a pot with a "G" taper at a 0 to 10 knob, as the tone pots of several
+/// Japanese pedals have: most of its work is in the middle, and little at the ends.
+pub(crate) fn g_taper(knob: f64) -> f64 {
+    /// Where the knob is at each tenth of the resistance.
+    const MARKS: [f64; 11] = [0.0, 2.7, 3.7, 4.1, 4.5, 4.9, 5.3, 5.7, 6.1, 7.1, 10.0];
+    let index = MARKS[1..10].partition_point(|&mark| mark <= knob);
+    let [from, to] = [MARKS[index], MARKS[index + 1]];
+    (index as f64 + (knob - from) / (to - from)) / 10.0
+}
+
 #[cfg(test)]
 mod tests {
     use crate::measure::{

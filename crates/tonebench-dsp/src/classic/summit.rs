@@ -17,6 +17,15 @@
 //! the gain stage (Yeh: 250 pF and 1 µF, ElectroSmash: 100 pF and 0.47 µF) the
 //! values are ElectroSmash's, which belong to this version. Op-amp figures are
 //! from the data sheet of New Japan Radio's NJM2904.
+//!
+//! Most values below are not the printed ones, which the comments give. They were found
+//! by comparing the model with two captures of a real pedal, neural networks that do not
+//! state their own error (DS-1 by Keith B,
+//! <https://github.com/pelennor2170/NAM_models>). The error on guitar playing that was
+//! not used for it went from 25 to 3 %, half of it above 12 kHz, where such captures
+//! are least to be trusted. The values stand for the tolerances of the parts and for
+//! what the schematic leaves out, so a single one of them need not be what that pedal
+//! has inside.
 
 use std::array::from_fn;
 
@@ -32,7 +41,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec};
 static PARAMS: [ParamSpec; 3] = [
     knob("tone", "Tone", 5.0),
     knob("level", "Level", 3.25),
-    knob("dist", "Dist", 5.0),
+    knob("dist", "Dist", 4.0),
 ];
 
 pub(super) const DESCRIPTOR: Descriptor = Descriptor {
@@ -46,49 +55,55 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 };
 
 const SUPPLY: f64 = 9.0;
-/// The virtual ground of everything after the transistor.
-const BIAS: f64 = 4.5;
+/// The virtual ground of everything after the transistor. 4.5 V printed.
+const BIAS: f64 = 6.17;
 
 /// Input capacitor (47 nF) with the bias resistor (470 kΩ) and the follower.
 const INPUT_HZ: f32 = 8.8;
-/// Gain and output resistance of the input follower.
+/// Gain and output resistance of the input follower. 92 ohms by the data sheet.
 const FOLLOWER_GAIN: f32 = 0.991;
-const FOLLOWER_RESISTANCE: f64 = 92.0;
+const FOLLOWER_RESISTANCE: f64 = 329.0;
 
 /// Two capacitors in series lead to the transistor, with a resistor to the bias
-/// between them that only matters below 10 Hz.
-const COUPLING: [f64; 2] = [0.47e-6, 47e-9];
+/// between them that only matters below 10 Hz. 0.47 uF and 47 nF printed.
+const COUPLING: [f64; 2] = [0.47e-6, 34.3e-9];
 const COUPLING_HZ: f32 = 3.4;
 const BASE_RESISTOR: f64 = 100e3;
-const SHUNT: (f64, f64) = (470e3, 250e-12);
-const COLLECTOR_RESISTOR: f64 = 10e3;
-const EMITTER_RESISTOR: f64 = 22.0;
-const SATURATION: f64 = 6.734e-15;
-const FORWARD: f64 = 200.0;
+/// Printed: 470 kilohms and 250 pF, 10 kilohms, and 22 ohms.
+const SHUNT: (f64, f64) = (679e3, 255e-12);
+const COLLECTOR_RESISTOR: f64 = 8.49e3;
+const EMITTER_RESISTOR: f64 = 14.0;
+const SATURATION: f64 = 1.27e-14;
+const FORWARD: f64 = 129.0;
 const REVERSE: f64 = 0.1;
 const THERMAL: f64 = 0.02585;
 
-const NEXT: (f64, f64) = (100e3, 68e-9);
+/// Printed: 100 kilohms and 68 nF.
+const NEXT: (f64, f64) = (210e3, 72.7e-9);
 /// In series with a diode that keeps the op-amp's input above ground. Its
-/// current charges the capacitor, which makes loud notes more lopsided.
-const PROTECTION: f64 = 47e3;
+/// current charges the capacitor, which makes loud notes more lopsided. 47 kilohms printed.
+const PROTECTION: f64 = 53.8e3;
 
 const POT: f64 = 100e3;
 const POT_END: f64 = 10.0;
-const FEEDBACK_CAPACITOR: f64 = 100e-12;
-const LEG: (f64, f64) = (4.7e3, 0.47e-6);
-const BANDWIDTH: f64 = 0.6e6;
-const SLEW: f64 = 0.5e6;
-/// The output reaches ground but stops 1.5 V below the supply.
-const RAILS: [f64; 2] = [-BIAS, SUPPLY - 1.5 - BIAS];
+/// Printed: 100 pF, then 4.7 kilohms and 0.47 uF.
+const FEEDBACK_CAPACITOR: f64 = 45.1e-12;
+const LEG: (f64, f64) = (2.67e3, 595e-9);
+/// By the data sheet: 0.6 MHz and 0.5 V/us.
+const BANDWIDTH: f64 = 863e3;
+const SLEW: f64 = 1.05e6;
+/// How far the output swings around the virtual ground.
+const RAILS: [f64; 2] = [-3.28, 3.88];
 
-const CLIPPER: (f64, f64) = (2.2e3, 0.47e-6);
-const CLIPPER_CAPACITOR: f64 = 10e-9;
+/// Printed: 2.2 kilohms and 0.47 uF, then 10 nF.
+const CLIPPER: (f64, f64) = (4.28e3, 242e-9);
+const CLIPPER_CAPACITOR: f64 = 17.6e-9;
 
-const TREBLE: (f64, f64) = (2.2e3, 22e-9);
-const TREBLE_LOAD: f64 = 6.8e3;
-const BASS_RESISTOR: f64 = 6.8e3;
-const BASS_CAPACITOR: f64 = 0.1e-6;
+/// Printed: 2.2 kilohms and 22 nF, twice 6.8 kilohms, and 0.1 uF.
+const TREBLE: (f64, f64) = (3.12e3, 20.9e-9);
+const TREBLE_LOAD: f64 = 8.58e3;
+const BASS_RESISTOR: f64 = 6.24e3;
+const BASS_CAPACITOR: f64 = 110e-9;
 const TONE_POT: f64 = 20e3;
 
 /// Bias resistors of the output follower with its base, and the 10k before it.
@@ -99,7 +114,7 @@ const OUTPUT_HZ: f32 = 8.4;
 const OUTPUT_GAIN: f64 = 0.992 * 100.0 / 101.0;
 
 /// Makes the default settings about as loud as the bypassed signal.
-const OUTPUT: f32 = 3.53;
+const OUTPUT: f32 = 3.9;
 
 /// The booster: a common-emitter transistor with feedback from collector to
 /// base. Voltages are against ground.
@@ -371,6 +386,11 @@ impl Fixed {
     }
 }
 
+/// Travel of the dist pot. The capture with the knob at 6 has it at 0.87.
+fn dist_taper(knob: f64) -> f64 {
+    1.0 - (1.0 - knob / 10.0).powf(2.2)
+}
+
 /// What follows from the positions of the pots.
 struct Pots {
     knobs: [f32; 3],
@@ -391,7 +411,8 @@ struct Pots {
 
 impl Pots {
     fn new(fixed: &Fixed, knobs: [f32; 3]) -> Self {
-        let [tone, level, dist] = knobs.map(|x| f64::from(x) / 10.0);
+        let [tone, level, _] = knobs.map(|x| f64::from(x) / 10.0);
+        let dist = dist_taper(f64::from(knobs[2]));
         let leg = Branch::new(LEG.0 + POT * (1.0 - dist), LEG.1, fixed.ramp_rate);
         let feedback = 1.0 / (POT * dist + POT_END) + fixed.feedback;
         let minus = 1.0 / (feedback + leg.g);
@@ -606,14 +627,14 @@ mod tests {
             out,
             bandwidth: BANDWIDTH,
             slew: SLEW,
-            low: 0.0,
-            high: SUPPLY - 1.5,
+            low: BIAS + RAILS[0],
+            high: BIAS + RAILS[1],
         }
     }
 
     fn schematic([tone, level, dist]: [f32; 3]) -> Reference {
         let pot = |knob: f32| (f64::from(knob) / 10.0).clamp(1e-6, 1.0 - 1e-6);
-        let (t, l, d) = (pot(tone), pot(level), f64::from(dist) / 10.0);
+        let (t, l, d) = (pot(tone), pot(level), dist_taper(f64::from(dist)));
         let mut parts = vec![
             Part::Supply(1, SUPPLY),
             Part::Supply(2, BIAS),
@@ -635,7 +656,7 @@ mod tests {
             Part::Resistor(10, 0, EMITTER_RESISTOR),
             Part::Capacitor(9, 11, NEXT.1),
             Part::Resistor(11, 2, NEXT.0),
-            Part::Resistor(11, 12, 47e3),
+            Part::Resistor(11, 12, PROTECTION),
             diode(0, 12),
             op_amp(12, 13, 13),
             op_amp(13, 14, 15),
@@ -677,21 +698,22 @@ mod tests {
     }
 
     #[test]
-    fn schematic_has_the_published_response() {
-        // Yeh: 36 dB in the booster with a pole at 600 Hz. The buffer and the
-        // coupling capacitors take off a little.
+    fn schematic_has_about_the_published_response() {
+        // Yeh: 36 dB in the booster with a pole at 600 Hz. The fitted parts make 2 dB
+        // less of it.
         let boosted = Reference {
             output: 9,
             ..schematic([5.0, 5.0, 0.0])
         };
         let [low, corner, high] = [100.0, 600.0, 5000.0].map(|hz| boosted.response(&[hz])[0]);
-        assert!((high - 35.5).abs() < 1.0, "{high}");
+        assert!((high - 33.5).abs() < 1.0, "{high}");
         assert!((high - corner - 3.0).abs() < 1.0, "{corner}");
         assert!(high - low > 12.0, "{low}");
         // The collector rests half way.
         let rest = Circuit::new(&boosted.parts, 48e3).voltage(9);
         assert!((rest - Booster::rest()[1]).abs() < 0.01, "{rest}");
-        // ElectroSmash: up to 26.5 dB in the gain stage.
+        // ElectroSmash: up to 26.5 dB in the gain stage; 1 + 100k over the fitted 2.67k
+        // is 31.7.
         let [none, full] = [0.0, 10.0].map(|dist| {
             let all = Reference {
                 output: 15,
@@ -699,7 +721,7 @@ mod tests {
             };
             all.response(&[1000.0])[0]
         });
-        assert!((full - none - 26.5).abs() < 0.5, "{none} {full}");
+        assert!((full - none - 31.7).abs() < 0.5, "{none} {full}");
         // ElectroSmash's plot of the tone control in the middle: a dip near
         // 570 Hz, 6.7 dB below the bass.
         let at = |output| {

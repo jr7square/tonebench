@@ -20,7 +20,7 @@ use crate::wide::Wide;
 /// Saturation current of a small-signal silicon diode, in amps.
 const SATURATION: f64 = 2.52e-9;
 /// Thermal voltage times ideality factor of the same diode, in volts.
-const THERMAL: f64 = 0.0453;
+pub(crate) const THERMAL: f64 = 0.0453;
 
 /// The Wright omega function, tabulated.
 #[derive(Clone, Debug)]
@@ -139,18 +139,32 @@ pub(crate) struct DiodePair {
     pub(crate) offset: f64,
     /// Is / (g Vt).
     pub(crate) leak: f64,
+    /// Thermal voltage times ideality factor.
+    pub(crate) thermal: f64,
 }
 
 impl DiodePair {
     pub(crate) fn new(resistance: f64, capacitance: f64, rate: f64) -> Self {
+        Self::of((SATURATION, THERMAL), resistance, capacitance, rate)
+    }
+
+    /// The same with other diodes, given by their saturation current and by their
+    /// thermal voltage times ideality factor.
+    pub(crate) fn of(
+        (saturation, thermal): (f64, f64),
+        resistance: f64,
+        capacitance: f64,
+        rate: f64,
+    ) -> Self {
         let capacitor = capacitance * rate;
-        let scale = 1.0 / ((capacitor + 1.0 / resistance) * THERMAL);
-        let leak = SATURATION * scale;
+        let scale = 1.0 / ((capacitor + 1.0 / resistance) * thermal);
+        let leak = saturation * scale;
         Self {
             capacitor,
             scale,
             offset: leak.ln(),
             leak,
+            thermal,
         }
     }
 
@@ -160,7 +174,7 @@ impl DiodePair {
     pub(crate) fn settle(&self, omega: &Omega, current: [f64; 2]) -> [f64; 2] {
         let p = current.map(|i| i.abs() * self.scale + self.leak);
         let w = omega.up_to_max(p.map(|p| self.offset + p));
-        from_fn(|i| THERMAL * (p[i] - w[i]).copysign(current[i]))
+        from_fn(|i| self.thermal * (p[i] - w[i]).copysign(current[i]))
     }
 
     /// Advances left and right `voltage` one step with `current` flowing in.
@@ -169,7 +183,7 @@ impl DiodePair {
         let total: [f64; 2] = from_fn(|i| current[i] + self.capacitor * voltage[i]);
         let p = total.map(|i| i.abs() * self.scale + self.leak);
         let w = omega.get(p.map(|p| self.offset + p));
-        *voltage = from_fn(|i| THERMAL * (p[i] - w[i]).copysign(total[i]));
+        *voltage = from_fn(|i| self.thermal * (p[i] - w[i]).copysign(total[i]));
     }
 }
 

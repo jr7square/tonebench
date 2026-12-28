@@ -8,7 +8,7 @@
 
 use super::{DC_BLOCK_HZ, LEVEL, VOLTS, calibration, knob, sweep};
 use crate::control::Controls;
-use crate::diode::{DiodePair, Omega};
+use crate::diode::{DiodePair, Omega, THERMAL};
 use crate::one_pole::OnePole;
 use crate::oversample::Oversampler;
 use crate::{Descriptor, Effect, Kind, ParamSpec, db_to_gain};
@@ -111,6 +111,7 @@ impl Effect for Overdrive {
                 scale: f64::from(scale),
                 offset: f64::from(offset),
                 leak: f64::from(leak),
+                thermal: THERMAL,
             };
             let input = [*l * VOLTS, *r * VOLTS];
             let current = self.gain_leg.high(leg, input).map(|v| v / GAIN_LEG);

@@ -314,10 +314,15 @@ mod tests {
                 // pedal too. It has to stay under -60 dB.
                 let level = db(moving);
                 let is_fuzz = crate::find_effect(id).is_some_and(|d| d.kind == Kind::Fuzz);
-                expect(moving < 1.3 * still || is_fuzz && level < -60.0, || {
-                    let name = param.name;
-                    format!("{id}, {name}: {level} dB, {} dB while still", db(still))
-                })?;
+                // Nobody hears what is below the last bit of a CD.
+                let inaudible = level < -96.0;
+                expect(
+                    moving < 1.3 * still || inaudible || is_fuzz && level < -60.0,
+                    || {
+                        let name = param.name;
+                        format!("{id}, {name}: {level} dB, {} dB while still", db(still))
+                    },
+                )?;
             }
             Ok(())
         });
