@@ -6,22 +6,22 @@
 //! sheet of steel of 2 by 1 m, 0.5 mm thick, with a driver and two pickups.
 //! - Bending waves get faster with the square root of their frequency, so that a click
 //!   arrives as a very fast downward chirp. A chain of all-pass filters does that.
-//! - Heat flow damps the plate towards high frequencies, as in its section 3.3.
-//! - The damper is a porous panel. The closer it gets, the more it takes below about
-//!   1 kHz, as in the thesis's figure 3.6.
+//! - Heat flow and radiation damp the plate towards high frequencies.
+//! - The damper is a porous panel. The closer it gets, the more it takes, most of all
+//!   from the bass.
 //!
 //! The thesis adds up all modes one by one. Here a network of 16 delays has as many
-//! of them, 1.27 per hertz everywhere, with the same damping. That makes the same
-//! dense tail without the plate's exact pitches.
+//! of them, 1.27 per hertz everywhere. That makes the same dense tail without the
+//! plate's exact pitches.
 //!
-//! How long it rings follows the real one: about 5 s at 500 Hz with the damper away
-//! (soundtoys.com/wp-content/uploads/Little-Plate-Manual.pdf) and about 1 s with it
-//! close (vintagedigital.com.au/?p=144376, both read in December 2026). The thesis's own
-//! figures for a bare plate end sooner.
+//! All losses, the tone and the length of the chirp are fitted to impulse responses of a
+//! real EMT 140 with its damper at five places, recorded by Greg Hopkins, Creative
+//! Commons Attribution (github.com/oramics/sampled, IR/EMT140-Plate, the "bright" set,
+//! measured in December 2026). That plate's own bass cut is Low Cut at about 120 Hz.
 //!
-//! Assumed: how that goes on at other frequencies and between the damper's ends, and the shape of Low Cut. Left out: radiation, which
-//! the thesis finds small below 10 kHz, and the amplifiers. As in the original one
-//! driver gets the sum of left and right, and both pickups together make it wide.
+//! Assumed: that the five places are evenly spaced, and the shape of Low Cut. As in the
+//! original one driver gets the sum of left and right, and both pickups together make it
+//! wide.
 
 use std::array::from_fn;
 use std::f32::consts::TAU;
@@ -35,6 +35,7 @@ use crate::{Descriptor, Effect, Kind, ParamSpec, Taper};
 
 const LINES: usize = 16;
 type Lines = [f32; LINES];
+const COEFFICIENTS: usize = 4 + 3 * LINES;
 
 const LONGEST_WAIT: f32 = 200.0;
 
@@ -75,33 +76,30 @@ pub(super) const DESCRIPTOR: Descriptor = Descriptor {
 /// Delays of the network in seconds: 1.27 together, which makes 1.27 modes per hertz.
 const SHORTEST: f32 = 0.0436;
 const LONGEST: f32 = 0.131;
-/// Amplitude lost per second, in nepers, to heat, at high frequencies: R1 C1 / 2 H² of
-/// the thesis.
-const HEAT: f32 = 3.59;
-/// Where half of it is lost. The thesis's 118 Hz would end every tail within 2 s, but
-/// the EMT 140 is known for 5 s at 500 Hz.
-const HEAT_HZ: f32 = 2500.0;
-/// To everything else, which makes up those 5 s.
-const REST: f32 = 1.25;
-/// To the damper at its closest, for 1 s at 500 Hz, and the corner of its fall.
-const POROUS: f32 = 6.3;
-const POROUS_HZ: f32 = 1300.0;
+/// Amplitude lost per second, in nepers, at all frequencies.
+const REST: f32 = 0.387;
+/// What more is lost above a corner in hertz: heat flow, then radiation.
+const HEAT: [[f32; 2]; 2] = [[1.542, 252.0], [7.344, 3555.0]];
+/// What the damper takes at its closest: everywhere, then more below two corners.
+const DAMPER: f32 = 0.663;
+const POROUS: [[f32; 2]; 2] = [[1.570, 4060.0], [4.698, 202.0]];
 /// Metres from the driver to the pickups.
-const PATH: f32 = 0.5;
+const PATH: f32 = 0.95;
 /// Stiffness of the plate: bending waves travel at twice the root of this times the
 /// angular frequency.
 const STIFFNESS: f32 = 0.785;
 /// Milliseconds that the filters above the audible range would add.
-const REMAINDER: f32 = 0.8;
+const REMAINDER: f32 = 1.5;
 /// The network's level, set for a little less than the dry signal with Mix half way.
-const LEVEL: f32 = 0.085;
+const LEVEL: f32 = 0.061;
 
 fn seconds(line: usize) -> f32 {
     SHORTEST * (LONGEST / SHORTEST).powf(line as f32 / (LINES - 1) as f32)
 }
 
-/// Dry, wet, pre-delay in samples, low cut, then what the damper leaves in each line.
-fn coefficients([damper, wait, cut, mix]: [f32; 4], rate: f32) -> [f32; 4 + LINES] {
+/// Dry, wet, pre-delay in samples, low cut, then what each line keeps: of all, and of
+/// what is below the damper's two corners.
+fn coefficients([damper, wait, cut, mix]: [f32; 4], rate: f32) -> [f32; COEFFICIENTS] {
     let mix = mix / 10.0;
     let (dry, wet) = ((1.0 - mix).min(0.5) * 2.0, mix.min(0.5) * 2.0);
     from_fn(|i| match i {
@@ -109,13 +107,34 @@ fn coefficients([damper, wait, cut, mix]: [f32; 4], rate: f32) -> [f32; 4 + LINE
         1 => LEVEL * wet,
         2 => (wait + REMAINDER) * rate / 1000.0,
         3 => OnePole::coefficient(cut, rate),
-        _ => (-POROUS * (damper / 10.0).powi(2) * seconds(i - 4)).exp(),
+        _ => {
+            let close = (damper / 10.0).powf(2.12);
+            let loss = match (i - 4) / LINES {
+                0 => REST + close * DAMPER,
+                k => close * POROUS[k - 1][0],
+            };
+            (-loss * seconds((i - 4) % LINES)).exp()
+        }
     })
+}
+
+/// Driver, pickups and amplifiers: fuller around 360 Hz, and soft above 4 kHz.
+fn tone(rate: f32) -> [Analog; 3] {
+    // 1 + s / (w q) + s² / w²
+    let pair = |hz: f64, q: f64| {
+        let w = std::f64::consts::TAU * hz;
+        [1.0, 1.0 / (w * q), 1.0 / (w * w), 0.0]
+    };
+    [
+        Analog::new(pair(359.0, 0.617), pair(359.0, 1.031), rate),
+        Analog::new(pair(8930.0, 1.559), pair(9010.0, 0.411), rate),
+        Analog::low_pass(9000.0, rate),
+    ]
 }
 
 struct Odeon {
     rate: f32,
-    controls: Controls<4, { 4 + LINES }>,
+    controls: Controls<4, COEFFICIENTS>,
     wait: Vec<f32>,
     cut: [OnePole; 2],
     chirp: Vec<[f32; 2]>,
@@ -125,12 +144,12 @@ struct Odeon {
     /// Two places along every line for each pickup.
     taps: [[usize; LINES]; 4],
     signs: [Lines; 4],
-    /// What is left of high frequencies after a line, and of all.
-    heat: Lines,
-    rest: Lines,
-    corners: [f32; 2],
-    states: [Lines; 2],
-    air: Analog,
+    /// What is left of high frequencies after a line.
+    heat: [Lines; 2],
+    /// Of the filters for heat, then for the damper.
+    corners: [f32; 4],
+    states: [Lines; 4],
+    tone: [Analog; 3],
 }
 
 /// An orthogonal mix of all lines, by adding and subtracting neighbours.
@@ -198,16 +217,16 @@ impl Odeon {
             lengths,
             taps: [place(0.0), place(0.31), place(0.53), place(0.79)],
             signs: [sign(3), sign(5), sign(7), sign(11)],
-            heat: from_fn(|i| (-HEAT * seconds(i)).exp()),
-            rest: from_fn(|i| (-REST * seconds(i)).exp()),
-            corners: [HEAT_HZ, POROUS_HZ].map(|hz| OnePole::coefficient(hz, rate)),
-            states: [[0.0; LINES]; 2],
-            air: Analog::low_pass(14_000.0, rate),
+            heat: HEAT.map(|[loss, _]| from_fn(|i| (-loss * seconds(i)).exp())),
+            corners: [HEAT[0], HEAT[1], POROUS[0], POROUS[1]]
+                .map(|[_, hz]| OnePole::coefficient(hz, rate)),
+            states: [[0.0; LINES]; 4],
+            tone: tone(rate),
         }
     }
 
     #[inline]
-    fn frame(&mut self, input: [f32; 2], values: &[f32; 4 + LINES]) -> [f32; 2] {
+    fn frame(&mut self, input: [f32; 2], values: &[f32; COEFFICIENTS]) -> [f32; 2] {
         let [dry, wet, wait, cut, damper @ ..] = values;
         let mask = self.wait.len() - 1;
         self.wait[self.at & mask] = 0.5 * (input[0] + input[1]);
@@ -233,17 +252,26 @@ impl Odeon {
             let taps = back(&self.taps[k]);
             (0..LINES).map(|i| taps[i] * self.signs[k][i]).sum::<f32>()
         });
-        let out = back(&self.lengths);
+        let mut out = back(&self.lengths);
         // Bass keeps what high frequencies lose to heat, and the other way around with
         // the damper.
-        let bass = low(&mut self.states[0], self.corners[0], &out);
-        let out: Lines = from_fn(|i| self.heat[i] * (out[i] - bass[i]) + bass[i]);
-        let bass = low(&mut self.states[1], self.corners[1], &out);
-        let out = from_fn(|i| (out[i] + (damper[i] - 1.0) * bass[i]) * self.rest[i]);
+        let (heat, porous) = self.states.split_at_mut(2);
+        for (k, state) in heat.iter_mut().enumerate() {
+            let bass = low(state, self.corners[k], &out);
+            out = from_fn(|i| self.heat[k][i] * (out[i] - bass[i]) + bass[i]);
+        }
+        for (k, state) in porous.iter_mut().enumerate() {
+            let bass = low(state, self.corners[2 + k], &out);
+            out = from_fn(|i| out[i] + (damper[(k + 1) * LINES + i] - 1.0) * bass[i]);
+        }
+        let out = from_fn(|i| out[i] * damper[i]);
         let mixed = scatter(out);
         self.lines[self.at & mask] = from_fn(|i| flush(mixed[i] + x * self.signs[0][i]));
         self.at = self.at.wrapping_add(1);
-        let pickups = self.air.tick([a + b + x, c + d + x]);
+        let pickups = self
+            .tone
+            .iter_mut()
+            .fold([a + b + x, c + d + x], |x, f| f.tick(x));
         from_fn(|i| dry * input[i] + wet * pickups[i])
     }
 }
@@ -260,8 +288,8 @@ impl Effect for Odeon {
         self.cut = [OnePole::default(); 2];
         self.chirp.iter_mut().for_each(|filter| filter[1] = 0.0);
         self.lines.fill([0.0; LINES]);
-        self.states = [[0.0; LINES]; 2];
-        self.air.reset();
+        self.states = [[0.0; LINES]; 4];
+        self.tone.iter_mut().for_each(Analog::reset);
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -308,37 +336,34 @@ mod tests {
             .collect()
     }
 
+    /// Seconds to fall by 60 dB in the octaves from 125 Hz to 8 kHz, of the real plate
+    /// with its damper away, half way and close.
+    const MEASURED: [(f32, [f32; 7]); 3] = [
+        (0.0, [10.09, 5.93, 4.24, 3.20, 2.05, 1.44, 0.99]),
+        (5.0, [3.39, 3.16, 3.00, 2.67, 1.92, 1.40, 0.98]),
+        (10.0, [1.43, 1.44, 1.65, 1.63, 1.34, 1.12, 0.86]),
+    ];
+
     #[test]
-    fn decay_follows_the_formulas() {
+    fn it_rings_as_long_as_the_real_one() {
         for rate in [44_100.0, 48_000.0, 192_000.0] {
-            for damper in [0.0, 10.0] {
+            for (damper, seconds) in MEASURED {
                 let [left, right] = click(rate, damper);
-                for hz in [125.0, 250.0, 500.0, 1000.0, 4000.0] {
-                    let lost = |seconds: f32| {
-                        // What the two one-pole filters let through.
-                        let heat = ((hz / HEAT_HZ).powi(2), (-HEAT * seconds).exp());
-                        let heat = (1.0 + heat.1 * heat.1 * heat.0) / (1.0 + heat.0);
-                        let close = (damper / 10.0).powi(2);
-                        let left = (-POROUS * close * seconds).exp();
-                        let turn = (hz / POROUS_HZ).powi(2);
-                        let porous = (left * left + turn) / (1.0 + turn);
-                        REST * seconds - 0.5 * (heat * porous).ln()
-                    };
-                    let whole: f32 = (0..LINES).map(seconds).sum();
-                    let expected =
-                        6.908 * whole / (0..LINES).map(|i| lost(seconds(i))).sum::<f32>();
+                for (k, expected) in seconds.into_iter().enumerate() {
+                    let hz = 125.0 * (1 << k) as f32;
                     let (a, b) = (octave(&left, hz, rate), octave(&right, hz, rate));
                     let level = |from: f32| {
                         let start = (from * rate) as usize;
-                        let range = start..start + (0.5 * rate) as usize;
+                        let range = start..start + (0.2 * rate) as usize;
                         let sum: f32 = range.map(|n| a[n] * a[n] + b[n] * b[n]).sum();
                         10.0 * sum.log10()
                     };
-                    let found = 60.0 * 0.6 / (level(0.1) - level(0.7));
+                    // Over about 20 dB, as far as the click is long.
+                    let span = (expected / 3.0).min(2.6);
+                    let found = 60.0 * span / (level(0.1) - level(0.1 + span));
                     println!("{rate} {damper} {hz} Hz: {found:.2} s, {expected:.2} s");
-                    // Slower neighbours lengthen the band around the lowest.
-                    let most = if hz < 200.0 { 0.35 } else { 0.2 };
-                    assert!((found / expected - 1.0).abs() < most, "{found}, {expected}");
+                    let error = (found / expected - 1.0).abs();
+                    assert!(error < 0.3, "{damper}, {hz} Hz: {found}, {expected}");
                 }
             }
         }

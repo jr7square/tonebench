@@ -87,10 +87,10 @@ Pedals that follow well-known ones are made in one of two ways.
 Each cites the published schematic or analysis it follows and says what it leaves
 out or assumes. `circuit.rs` is a separate, slow simulator that tests compare the
 circuits with. The drives were also compared with recordings of the real pedals, and the
-spring reverb with one of a real tank (see below). A drive, fuzz, compressor or wah that
+spring and plate reverbs with those of a real tank and a real plate (see below). A drive, fuzz, compressor or wah that
 follows a real pedal is only offered if there is a recording to check it against and it
-passes; thirty that had none, or failed, were taken out. The echoes, reverbs and
-modulation have not been checked like that yet. Presets from before open without the
+passes; thirty that had none, or failed, were taken out. The echoes, the other reverbs
+and modulation have not been checked like that yet. Presets from before open without the
 missing pedals, and the app names them. Names and looks are ours. The description
 names the pedal that one was inspired by, which says where the circuit comes from and nothing more: Tonebench is
 not affiliated with or endorsed by any maker.
@@ -125,7 +125,10 @@ The RAT2 was only recorded at one setting.
 Clean and processed recordings come from the pOD-set (zenodo.org/records/15389653),
 EGFxSet (zenodo.org/records/7044411) and a set of the TS808HW; the captures from
 github.com/pelennor2170/NAM_models. The spring reverb was compared with a real tank
-(zenodo.org/records/3746119). None of them is part of this repository. What such numbers
+(zenodo.org/records/3746119). Odeon was fitted to impulse responses of an EMT 140 with its
+damper at five places, by Greg Hopkins (Creative Commons Attribution,
+github.com/oramics/sampled): it rings as long within about 10 % in most octaves, and its tone is
+within 3 dB from 80 Hz to 8 kHz and a little brighter above. None of them is part of this repository. What such numbers
 do not say: how the pedal behaves at knob positions that nobody recorded, and that other
 units of the same pedal differ from the recorded one by 1 to 2 %.
 

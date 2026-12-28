@@ -1,4 +1,4 @@
-//! Cloud: the sun breaks through towers of cloud, and the big knob is the sun.
+//! Nimbus: the sun breaks through towers of cloud, and the big knob is the sun.
 
 use glam::Vec2;
 use tonebench_dsp::Descriptor;

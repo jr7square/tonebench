@@ -265,7 +265,7 @@ static CLOUD_VOICE: Voice = Voice {
 
 pub(super) const CLOUD: Descriptor = Descriptor {
     id: "cloud",
-    name: "Cloud",
+    name: "Nimbus",
     kind: Kind::Reverb,
     about: "Notes melt into a slow, endless pad. Bloom sets how gently it swells, and Duck \
             holds it back while you play so it fills the gaps.",
