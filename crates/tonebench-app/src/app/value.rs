@@ -18,6 +18,9 @@ pub const COARSE: f32 = 0.05;
 /// Travel of a fine step: the smallest change that can be seen on the dial.
 pub const FINE: f32 = 0.01;
 
+/// Id of the parameter behind the Input and Output knobs of the app.
+pub const APP_LEVEL: &str = "app_level";
+
 /// What the numbers of a parameter mean to the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scale {
@@ -38,6 +41,8 @@ enum Scale {
     Milliseconds,
     /// How long a reverb rings.
     Seconds,
+    /// The input and output of the app, which are set by a meter, with a sign.
+    Decibels,
 }
 
 impl Scale {
@@ -52,6 +57,7 @@ impl Scale {
             }
             ("time" | "time_right" | "pre_delay", "ms") => Self::Milliseconds,
             ("decay", "s") => Self::Seconds,
+            (APP_LEVEL, _) => Self::Decibels,
             _ => Self::Dial,
         }
     }
@@ -69,6 +75,7 @@ impl Scale {
             Self::Percent | Self::Switch | Self::Mode => [1.0, 1.0],
             Self::Pan => [0.2, 1.0],
             Self::Milliseconds => [0.1, 1.0],
+            Self::Decibels => [1.0, 10.0],
         }
     }
 }
@@ -145,6 +152,14 @@ pub fn format(spec: &ParamSpec, value: f32) -> String {
         Scale::Hertz => format!("{:.1} kHz", number / 1000.0),
         Scale::Milliseconds => format!("{number:.0} ms"),
         Scale::Seconds => format!("{number:.1} s"),
+        Scale::Decibels => {
+            let sign = match number {
+                number if number > 0.0 => "+",
+                number if number < 0.0 => "\u{2212}",
+                _ => "",
+            };
+            format!("{sign}{:.1} dB", number.abs())
+        }
     }
 }
 
@@ -158,6 +173,9 @@ pub fn step(spec: &ParamSpec, value: f32, up: bool, fine: bool) -> f32 {
     let [coarse_places, fine_places] = scale.places(if up { start } else { start - 0.5 });
     let next = if fine {
         start + sign / fine_places
+    } else if scale == Scale::Decibels {
+        // About one, whatever the range.
+        round(start + sign, coarse_places)
     } else {
         let travel = match scale {
             // The whole range is long, and what is wanted is a small part of it.
@@ -484,6 +502,35 @@ mod tests {
             let next = |fine| format(&blend, step(&blend, half, true, fine));
             assert_eq!([next(false), next(true)], ["55 %", "51 %"]);
         }
+    }
+
+    #[test]
+    fn the_levels_of_the_app_are_in_decibels() {
+        let level = spec(APP_LEVEL, "dB", -60.0, 12.0);
+        for (value, text) in [
+            (-60.0, "\u{2212}60.0 dB"),
+            (-0.04, "0.0 dB"),
+            (0.0, "0.0 dB"),
+            (3.25, "+3.3 dB"),
+            (12.0, "+12.0 dB"),
+        ] {
+            assert_eq!(format(&level, value), text);
+            assert!(
+                (parse(&level, text).unwrap() - value).abs() < 0.051,
+                "{text}"
+            );
+        }
+        for text in ["-6", "\u{2212}6", "-6 dB", "-6,0db"] {
+            assert_eq!(parse(&level, text), Some(-6.0), "{text}");
+        }
+        assert_eq!(parse(&level, "90"), Some(12.0));
+        let next = |up, fine| step(&level, -6.0, up, fine);
+        assert_eq!([next(true, false), next(false, false)], [-5.0, -7.0]);
+        assert_eq!([next(true, true), next(false, true)], [-5.9, -6.1]);
+        assert_eq!(step(&level, 7.4, true, false), 8.0);
+        assert_eq!(step(&level, 7.4, false, false), 6.0);
+        assert_eq!(step(&level, 12.0, true, false), 12.0);
+        assert_eq!(step(&level, -60.0, false, false), -60.0);
     }
 
     #[test]

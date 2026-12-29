@@ -318,7 +318,8 @@ points, so 5.0 is the middle, and on an EQ that is neither more nor less. Only w
 says something to a player reads otherwise: delay times and pre-delay in whole
 milliseconds, reverb decay in seconds, mix and blend as a percentage, pan as left or
 right, and modes and switches by name. Low cuts, high cuts, EQ bands and those tone
-knobs that are a plain filter are in hertz, on everything but drives. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
+knobs that are a plain filter are in hertz, on everything but drives. The Input and
+Output of the app are in decibels. The rule is in `app/value.rs`, and a test holds all gear to it. A value can still be
 typed with its unit, such as `3.5k` or `-6 dB`. Presets, the command line and the effects
 use the real values, which are never rounded for being shown.
 

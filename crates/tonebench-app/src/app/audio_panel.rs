@@ -223,7 +223,7 @@ impl Shell {
             State::Failed(reason) => reason,
         };
         let clicked = response.on_hover_text(hint).clicked();
-        ui.add_space(10.0);
+        ui.add_space(6.0);
         self.levels(ui);
         if clicked {
             self.open_audio_panel(ui.ctx());
@@ -258,7 +258,7 @@ impl Shell {
             hint: "How loud everything is",
         };
         let mut done = output.show(ui);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
         if let Some(width) = width {
             meters::show(ui, "Input", &self.meters.input, width, true).on_hover_text(advice);
             ui.add_space(4.0);

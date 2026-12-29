@@ -173,7 +173,7 @@ pub struct Knob<'a> {
 /// Size of a level knob with its name and value.
 pub const KNOB_SIZE: Vec2 = vec2(46.0 + FIELD, 44.0);
 /// Width of the name and the value.
-const FIELD: f32 = 44.0;
+const FIELD: f32 = 60.0;
 /// Pointer travel from one end to the other.
 const TRAVEL: f32 = 220.0;
 /// Half of the angle a knob turns through, in radians.
@@ -200,12 +200,12 @@ impl Knob<'_> {
             let column = Layout::top_down(Align::Min);
             let field = ui.allocate_ui_with_layout(vec2(FIELD, 36.0), column, |ui| {
                 ui.label(RichText::new(self.name).size(11.0).color(style::MUTED));
-                ui.spacing_mut().button_padding = vec2(4.0, 0.0);
+                ui.spacing_mut().button_padding = vec2(2.0, 0.0);
                 ui.spacing_mut().interact_size = vec2(FIELD - 2.0, 19.0);
                 field(ui, &spec, &mut *self.gain)
                     .on_hover_cursor(CursorIcon::ResizeHorizontal)
                     .on_hover_text("Click to type a level")
-                    .accessible_name(format!("{} level, from 0 to 10", self.name))
+                    .accessible_name(format!("{} level in decibels", self.name))
             });
             let knob = knob
                 .on_hover_cursor(CursorIcon::ResizeVertical)
@@ -215,10 +215,10 @@ impl Knob<'_> {
         inner.inner
     }
 
-    /// The gain as a parameter, which is shown like those of the gear.
+    /// The gain as a parameter, which is shown in decibels.
     fn spec(&self) -> ParamSpec {
         ParamSpec {
-            id: "level",
+            id: value::APP_LEVEL,
             name: self.name,
             unit: "dB",
             min: *self.range.start(),
@@ -298,8 +298,8 @@ fn field(ui: &mut Ui, spec: &ParamSpec, gain: &mut f32) -> Response {
     let first = number;
     let typed = Cell::new(None);
     let widget = DragValue::new(&mut number)
-        .range(0.0..=10.0)
-        .speed(0.1)
+        .range(spec.min..=spec.max)
+        .speed(0.2)
         // The first digit alone could be much louder.
         .update_while_editing(false)
         .custom_formatter(|number, _| value::format(spec, value::from_number(spec, number as f32)))

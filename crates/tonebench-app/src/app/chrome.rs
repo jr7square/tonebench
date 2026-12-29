@@ -17,7 +17,7 @@ const NARROW: f32 = 900.0;
 /// Below this width, it also leaves out what has a key.
 const TIGHT: f32 = 700.0;
 /// Width that the level knobs take from the rest, and their meters.
-const LEVELS: f32 = 240.0;
+const LEVELS: f32 = 268.0;
 const METERS: f32 = 60.0;
 /// Height of the top bar.
 pub const BAR_HEIGHT: f32 = 50.0;
