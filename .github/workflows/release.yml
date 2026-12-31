@@ -80,9 +80,8 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: |
-          CPAL_ASIO_DIR=$(packaging/asio-sdk.sh "$(cygpath -m "$RUNNER_TEMP")/asio")
-          export CPAL_ASIO_DIR
-          export LIBCLANG_PATH='C:\Program Files\LLVM\bin'
+          variables=$(packaging/asio-sdk.sh "$(cygpath -m "$RUNNER_TEMP")/asio")
+          export LIBCLANG_PATH='C:\Program Files\LLVM\bin' ${variables?}
           cargo +stable build --release --locked -p tonebench-app -p tonebench-cli --features tonebench-app/asio
 
       - name: Package (Unix)

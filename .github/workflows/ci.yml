@@ -53,8 +53,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          sdk=$(packaging/asio-sdk.sh "$(cygpath -m "$RUNNER_TEMP")/asio")
-          echo "CPAL_ASIO_DIR=$sdk" >> "$GITHUB_ENV"
+          folder=$(cygpath -m "$RUNNER_TEMP")/asio
+          packaging/asio-sdk.sh "$folder" >> "$GITHUB_ENV"
+          sdk=$folder/ASIOSDK
           echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
           cmake -S "$sdk" -B "$sdk/build" -A x64
           cmake --build "$sdk/build" --config Release --target asiosample
