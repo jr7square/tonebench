@@ -11,5 +11,6 @@ to=${1:?usage: asio-sdk.sh FOLDER}
 mkdir -p "$to"
 curl --fail --silent --show-error --location --retry 3 --output "$to/asio-sdk.zip" "$url"
 echo "$sum  $to/asio-sdk.zip" | sha256sum --check --quiet
-unzip -q -o "$to/asio-sdk.zip" -d "$to"
+# Git for Windows has no unzip, but CMake can do it.
+(cd "$to" && cmake -E tar xf asio-sdk.zip)
 echo "$to/ASIOSDK"
