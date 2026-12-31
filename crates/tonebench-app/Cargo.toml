@@ -8,11 +8,22 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Devices with an ASIO driver, on Windows only. The program may then only be
+# distributed under the GPLv3, see packaging/WINDOWS-LICENSE.txt.
+asio = ["tonebench-audio/asio"]
+
 [dependencies]
 anyhow = "1.0.105"
 bytemuck = "1.25.2"
 clap = { version = "4.6.10", features = ["derive"] }
-eframe = { version = "0.38.1", features = ["wgpu"] }
+# All that is on by default but `default_fonts`: Inter is enough, and one of them has
+# a license that does not go with the GPLv3.
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit", "clipboard", "links", "system_fonts", "wayland", "web_screen_reader", "wgpu", "x11",
+] }
+# Only for its features, which `eframe` turns on by default but not one by one.
+winit = "0.30.13"
 glam = "0.34.4"
 png = "0.18.1"
 pollster = "1.0.3"

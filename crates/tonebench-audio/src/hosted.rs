@@ -13,7 +13,7 @@ use crate::{Callback, Config, Error, Event, Format, Ports, Stats};
 #[path = "coreaudio.rs"]
 mod system;
 #[cfg(windows)]
-#[path = "wasapi.rs"]
+#[path = "windows.rs"]
 mod system;
 
 pub(crate) use system::ports;

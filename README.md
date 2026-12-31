@@ -48,7 +48,7 @@ See [the design and roadmap](docs/DESIGN.md).
 - A tuner as simple as the one on your floor: play a string, turn the peg until the
   display is green. It knows every note, so any tuning works
 - Live audio on Windows, macOS and Linux (JACK or PipeWire), from an audio interface
-  or a microphone
+  or a microphone. On Windows also through ASIO® drivers, which is new and experimental
 
 ## Try it
 
@@ -83,8 +83,11 @@ not to presets.
 A smaller buffer makes the sound follow your hands more quickly, but may crackle:
 
 - On Windows, how small it can be depends on the driver of your device. The panel says
-  so if it needs more than you chose. ASIO is not supported. If no input works, allow
-  desktop apps to use the microphone in the privacy settings of Windows.
+  so if it needs more than you chose. If no input works, allow desktop apps to use the
+  microphone in the privacy settings of Windows.
+- If your interface has an ASIO driver, it is in the same lists, after the other devices,
+  and usually has the shortest delay. Input and output are then both on that interface.
+  Many drivers have a window of their own to set the buffer, which then counts.
 - macOS asks once whether Tonebench may use the microphone, which means every input. If
   you said no, change it in System Settings under Privacy & Security.
 - On Linux, the app asks PipeWire for a 128-sample buffer by restarting itself once with
@@ -124,7 +127,16 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
 
 ## License
 
-[MIT](LICENSE). The bundled fonts are under the SIL Open Font License 1.1;
+The source code is under the [MIT license](LICENSE), and so are the downloads for Linux
+and macOS. The download for Windows contains parts of Steinberg's ASIO SDK and is
+therefore under the [GPLv3](packaging/GPL-3.0.txt), see
+[its license note](packaging/WINDOWS-LICENSE.txt).
+
+<img src="docs/asio-compatible.png" alt="ASIO compatible" width="110">
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
+
+The bundled fonts are under the SIL Open Font License 1.1;
 their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
 Product names in the descriptions of pedals belong to their owners. They only say
 which circuit inspired a pedal. Tonebench is not affiliated with or endorsed by them.

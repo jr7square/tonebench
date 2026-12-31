@@ -8,6 +8,11 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Devices with an ASIO driver, on Windows only. This compiles Steinberg's ASIO SDK
+# into the program, which then may only be distributed under the GPLv3.
+asio = ["dep:cpal", "cpal/asio"]
+
 [dependencies]
 thiserror = "2.0.24"
 
@@ -17,6 +22,7 @@ jack = "0.14.0"
 # Shared mode with small buffers and without the sound "improvements" meant for
 # calls, neither of which cpal can ask for.
 [target.'cfg(windows)'.dependencies]
+cpal = { version = "0.18.2", optional = true }
 rtrb = "0.4.1"
 thread-priority = "3.1.1"
 wasapi = "0.28.0"

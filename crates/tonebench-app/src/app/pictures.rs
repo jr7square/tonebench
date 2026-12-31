@@ -203,7 +203,7 @@ fn texture(ctx: &egui::Context, id: &'static str) -> Option<TextureHandle> {
     Some(texture)
 }
 
-fn decode(file: &[u8]) -> Option<ColorImage> {
+pub(super) fn decode(file: &[u8]) -> Option<ColorImage> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(file))
         .read_info()
         .ok()?;

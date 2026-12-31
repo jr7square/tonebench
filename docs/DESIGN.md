@@ -15,7 +15,7 @@ out of scope.
 | `tonebench-engine` | exists | Chain, edits, presets |
 | `tonebench-cli` | exists | Offline rendering |
 | `tonebench-app` | exists | Interface |
-| `tonebench-audio` | exists | Devices: JACK on Linux; `cpal` elsewhere is planned |
+| `tonebench-audio` | exists | Devices: JACK on Linux, WASAPI and ASIO on Windows, Core Audio on macOS |
 | `tonebench-captures` | exists | NAM models and cabinet impulse responses |
 
 The engine has two halves joined by lock-free queues. The `Controller` holds the

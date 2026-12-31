@@ -4,6 +4,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::Instant;
 
+#[cfg(any(test, all(windows, feature = "asio")))]
+use rtrb::RingBuffer;
+use rtrb::{Consumer, Producer};
+
 use crate::bridge::{Reader, Writer, bridge};
 use crate::worker::{Shared, Worker};
 
@@ -49,6 +53,38 @@ pub(crate) fn connect(
         .zip(output_rate)
         .map(|(input, output)| bridge(input, output))
         .unzip();
+    let (target, source) = (writer.map(Target::Bridge), reader.map(Source::Bridge));
+    link(
+        input_rate.zip(Some(target)),
+        output_rate.zip(Some(source)),
+        health,
+    )
+}
+
+/// Connects both sides of one device. They share a clock, and the output is
+/// always asked for right after the input was given, so nothing has to wait.
+#[cfg(any(test, all(windows, feature = "asio")))]
+pub(crate) fn connect_one(rate: u32, health: &Arc<Health>) -> (Recording, Playing) {
+    let (producer, consumer) = RingBuffer::new(rate as usize);
+    let block = Arc::<AtomicU32>::default();
+    let target = Target::Same(producer, Arc::clone(&block));
+    let source = Source::Same(Same {
+        ring: consumer,
+        block,
+        playing: false,
+    });
+    let (input, output) = ((rate, Some(target)), (rate, Some(source)));
+    match link(Some(input), Some(output), health) {
+        (Some(recording), Some(playing)) => (recording, playing),
+        _ => unreachable!("both were asked for"),
+    }
+}
+
+fn link(
+    input: Option<(u32, Option<Target>)>,
+    output: Option<(u32, Option<Source>)>,
+    health: &Arc<Health>,
+) -> (Option<Recording>, Option<Playing>) {
     let started = Instant::now();
     let sound = |rate| Sound {
         worker: Worker(Arc::clone(&health.shared)),
@@ -57,13 +93,13 @@ pub(crate) fn connect(
         left: vec![0.0; LONGEST],
         right: vec![0.0; LONGEST],
     };
-    let recording = input_rate.map(|rate| Recording {
-        to: writer.map_or_else(|| Target::Nowhere(sound(rate)), Target::Bridge),
+    let recording = input.map(|(rate, target)| Recording {
+        to: target.unwrap_or_else(|| Target::Nowhere(sound(rate))),
         started,
         health: Arc::clone(health),
     });
-    let playing = output_rate.map(|rate| Playing {
-        from: reader,
+    let playing = output.map(|(rate, from)| Playing {
+        from,
         sound: sound(rate),
         started,
         health: Arc::clone(health),
@@ -93,8 +129,45 @@ impl Sound {
 
 enum Target {
     Bridge(Writer),
+    /// The other side of the same device, and the size of the latest block.
+    #[cfg_attr(not(any(test, all(windows, feature = "asio"))), expect(dead_code))]
+    Same(Producer<f32>, Arc<AtomicU32>),
     /// Without an output, the input keeps the callback going.
     Nowhere(Sound),
+}
+
+enum Source {
+    Bridge(Reader),
+    #[cfg_attr(not(any(test, all(windows, feature = "asio"))), expect(dead_code))]
+    Same(Same),
+}
+
+/// Takes what the same device has just recorded.
+struct Same {
+    ring: Consumer<f32>,
+    /// Size of the latest block in samples.
+    block: Arc<AtomicU32>,
+    playing: bool,
+}
+
+impl Same {
+    /// Fills a block, and tells whether sound was missing or thrown away.
+    fn read(&mut self, output: &mut [f32]) -> bool {
+        let was_playing = self.playing;
+        let block = self.block.load(Relaxed).max(1) as usize;
+        // Whole blocks that nobody asked for would be heard late ever after.
+        let old = self.ring.slots().saturating_sub(output.len()) / block * block;
+        if let Ok(chunk) = self.ring.read_chunk(old) {
+            chunk.commit_all();
+        }
+        let got = self.ring.slots().min(output.len());
+        let (sound, silence) = output.split_at_mut(got);
+        // There are that many, so this cannot fail.
+        let _ = self.ring.pop_entire_slice(sound);
+        silence.fill(0.0);
+        self.playing |= got > 0;
+        was_playing && (old > 0 || !silence.is_empty())
+    }
 }
 
 /// The thread of the input device. Never allocates, waits or frees.
@@ -117,6 +190,13 @@ impl Recording {
         store(&self.health.input_delay, delay);
         match &mut self.to {
             Target::Bridge(writer) => writer.write(samples, self.started.elapsed()),
+            Target::Same(ring, block) => {
+                block.store(samples.len() as u32, Relaxed);
+                // No room means that nobody listens.
+                if let Ok(chunk) = ring.write_chunk_uninit(samples.len()) {
+                    chunk.fill_from_iter(samples);
+                }
+            }
             Target::Nowhere(sound) => {
                 while samples.len() > 0 {
                     let len = samples.len().min(LONGEST);
@@ -131,7 +211,7 @@ impl Recording {
 
 /// The thread of the output device. Never allocates, waits or frees.
 pub(crate) struct Playing {
-    from: Option<Reader>,
+    from: Option<Source>,
     sound: Sound,
     started: Instant,
     health: Arc<Health>,
@@ -150,11 +230,18 @@ impl Playing {
         let sound = &mut self.sound;
         let len = len.min(LONGEST);
         store(&self.health.output_delay, delay);
-        if let Some(reader) = &mut self.from {
-            if reader.read(&mut sound.input[..len], self.started.elapsed()) {
-                self.health.dropout();
+        let input = &mut sound.input[..len];
+        let dropout = match &mut self.from {
+            Some(Source::Bridge(reader)) => {
+                let dropout = reader.read(input, self.started.elapsed());
+                store(&self.health.waiting_delay, reader.delay());
+                dropout
             }
-            store(&self.health.waiting_delay, reader.delay());
+            Some(Source::Same(same)) => same.read(input),
+            None => false,
+        };
+        if dropout {
+            self.health.dropout();
         }
         sound.run(len);
         (&sound.left[..len], &sound.right[..len])
@@ -190,6 +277,45 @@ mod tests {
         let format = health.shared.format().unwrap();
         assert_eq!((format.sample_rate, format.buffer_size), (44_100, 904));
         assert!((health.delay() - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn one_device_hears_itself_at_once() {
+        let health = Arc::<Health>::default();
+        let (mut recording, mut playing) = connect_one(48_000, &health);
+        health.shared.start(Box::new(|_, right| right.fill(0.5)));
+        let block = |number: u16| [f32::from(number); 64];
+        // The output may be asked first, or join later.
+        assert_eq!(playing.make(64, 0.0).0, [0.0; 64]);
+        for number in 1..=3 {
+            recording.take(block(number).into_iter(), 0.002);
+        }
+        for number in 4..100 {
+            assert_no_alloc(|| {
+                recording.take(block(number).into_iter(), 0.002);
+                let (left, right) = playing.make(64, 0.003);
+                assert_eq!(left, block(number));
+                assert_eq!(right, [0.5; 64]);
+            });
+        }
+        assert_eq!(health.shared.xruns.load(Relaxed), 0);
+        assert!((health.delay() - 0.005).abs() < 1e-6);
+
+        // Missing and surplus blocks are counted, and leave no delay behind.
+        assert_eq!(playing.make(64, 0.003).0, [0.0; 64]);
+        assert_eq!(health.shared.xruns.load(Relaxed), 1);
+        recording.take(block(7).into_iter(), 0.002);
+        recording.take(block(8).into_iter(), 0.002);
+        assert_eq!(playing.make(64, 0.003).0, block(8));
+        assert_eq!(health.shared.xruns.load(Relaxed), 2);
+
+        // A block too long for one go is played in parts.
+        let long: Vec<f32> = (0_u16..8192).map(f32::from).collect();
+        recording.take(long.iter().copied(), 0.002);
+        let first = playing.make(8192, 0.003).0.to_vec();
+        let second = playing.make(8192 - LONGEST, 0.003).0.to_vec();
+        assert_eq!([first, second].concat(), long);
+        assert_eq!(health.shared.xruns.load(Relaxed), 2);
     }
 
     #[test]

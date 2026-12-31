@@ -9,6 +9,7 @@
 //!
 //! Only the ports named in [`Config`] are ever connected. Linux uses JACK,
 //! which `PipeWire` provides, Windows uses WASAPI and macOS uses Core Audio.
+//! With the feature `asio`, Windows can also use ASIO drivers.
 //! On the last two, input and output are often devices with clocks of their own,
 //! which are kept together by resampling. Other platforms return
 //! [`Error::Unsupported`].

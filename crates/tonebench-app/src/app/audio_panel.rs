@@ -56,6 +56,36 @@ impl AudioPanel {
         }
     }
 
+    /// ASIO has input and output on one device, so choosing one of them there, or
+    /// anywhere else instead, takes the other one along.
+    fn keep_together(&mut self, ports: &Ports, chose_input: bool) {
+        let find = |ports: &'_ [Port], id: &String| ports.iter().position(|port| port.id == *id);
+        let Some(output) = &self.output else {
+            return;
+        };
+        let input = (self.input.as_ref()).and_then(|id| find(&ports.inputs, id));
+        let (Some(input), Some(output)) = (input, find(&ports.outputs, &output[0])) else {
+            return;
+        };
+        let (input, output) = (&ports.inputs[input], &ports.outputs[output]);
+        let fits = |a: &Port, b: &Port| {
+            a.is_asio() == b.is_asio() && (!a.is_asio() || a.device == b.device)
+        };
+        if fits(input, output) {
+            return;
+        }
+        if chose_input {
+            let outputs: Vec<_> = ports.outputs.iter().collect();
+            let pair = pairs(&outputs)
+                .into_iter()
+                .find(|(port, ..)| fits(input, port));
+            self.output = pair.map(|(.., pair)| pair);
+        } else {
+            let port = ports.inputs.iter().find(|port| fits(port, output));
+            self.input = port.map(|port| port.id.clone());
+        }
+    }
+
     /// Whether a microphone may hear what is played.
     fn may_howl(&self, ports: &Ports) -> bool {
         let named = |ports: &[Port], id: Option<&String>, words: &[&str]| {
@@ -497,6 +527,7 @@ fn choose_ports(ui: &mut Ui, ports: &Ports, panel: &mut AudioPanel) {
                 let chosen = panel.input.as_ref() == Some(&port.id);
                 if row(ui, &port.channel, &port.device, chosen) {
                     panel.input = Some(port.id.clone());
+                    panel.keep_together(ports, true);
                 }
             }
             if inputs.is_empty() {
@@ -512,6 +543,7 @@ fn choose_ports(ui: &mut Ui, ports: &Ports, panel: &mut AudioPanel) {
                 let chosen = panel.output.as_ref() == Some(&pair);
                 if row(ui, &label, &port.device, chosen) {
                     panel.output = Some(pair);
+                    panel.keep_together(ports, false);
                 }
             }
             if outputs.is_empty() {
@@ -523,12 +555,51 @@ fn choose_ports(ui: &mut Ui, ports: &Ports, panel: &mut AudioPanel) {
             }
         });
     });
+    #[cfg(any(test, feature = "asio"))]
+    if has_asio(ports) {
+        asio_note(ui);
+    }
     if panel.may_howl(ports) {
         ui.add_space(8.0);
         let text = "A microphone near your speakers can howl. Use headphones, or keep the \
                     output low.";
         ui.label(RichText::new(text).size(12.0).color(style::ACCENT));
     }
+}
+
+#[cfg(any(test, feature = "asio"))]
+fn has_asio(ports: &Ports) -> bool {
+    ports.inputs.iter().chain(&ports.outputs).any(Port::is_asio)
+}
+
+/// Says what is special about ASIO. Its owner wants the logo wherever it can be
+/// chosen.
+#[cfg(any(test, feature = "asio"))]
+fn asio_note(ui: &mut Ui) {
+    const LOGO: &[u8] = include_bytes!("../../assets/asio-compatible.png");
+    let key = Id::unique("asio logo");
+    let known = ui.data(|data| data.get_temp::<egui::TextureHandle>(key));
+    let logo = known.or_else(|| {
+        let image = super::pictures::decode(LOGO)?;
+        let options = egui::TextureOptions {
+            mipmap_mode: Some(egui::TextureFilter::Linear),
+            ..egui::TextureOptions::LINEAR
+        };
+        let logo = ui.load_texture("asio logo", image, options);
+        ui.data_mut(|data| data.insert_temp(key, logo.clone()));
+        Some(logo)
+    });
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        if let Some(logo) = logo {
+            let size = logo.resolution_vec2() * (34.0 / logo.resolution_vec2().y);
+            ui.add(egui::Image::new((logo.id(), size)).alt_text("ASIO compatible"));
+        }
+        let text = "ASIO\u{ae} devices have the shortest delay. Input and output are then on the \
+                    same device.\nASIO is a registered trademark of Steinberg Media Technologies \
+                    GmbH.";
+        ui.label(RichText::new(text).size(11.5).color(style::MUTED));
+    });
 }
 
 fn port_list(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
@@ -538,7 +609,7 @@ fn port_list(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
         .inner_margin(6);
     frame.show(ui, |ui| {
         // Leaves room for the rest of the panel in a small window.
-        let height = (ui.ctx().content_rect().height() - 370.0).clamp(110.0, 230.0);
+        let height = (ui.ctx().content_rect().height() - 420.0).clamp(110.0, 230.0);
         ScrollArea::vertical()
             .id_salt(id)
             .max_height(height)
@@ -662,6 +733,58 @@ mod tests {
     }
 
     #[test]
+    fn asio_takes_input_and_output_along() {
+        let ports = Ports {
+            inputs: vec![
+                port("mic:0", "Microphone"),
+                port("asio:A:0", "A"),
+                port("asio:B:0", "B"),
+            ],
+            outputs: vec![
+                port("out:0", "Speakers"),
+                port("out:1", "Speakers"),
+                port("asio:A:0", "A"),
+                port("asio:A:1", "A"),
+                port("asio:B:0", "B"),
+            ],
+        };
+        let mut panel = AudioPanel {
+            first: true,
+            ..AudioPanel::default()
+        };
+        panel.settle(&ports);
+        let now = |panel: &AudioPanel| {
+            let output = panel.output.as_ref().map(|pair| pair.join(" "));
+            (panel.input.clone().unwrap(), output.unwrap_or_default())
+        };
+        let expect = |input: &str, output: &str| (input.to_owned(), output.to_owned());
+        assert_eq!(now(&panel), expect("mic:0", "out:0 out:1"));
+
+        let choose_input = |panel: &mut AudioPanel, id: &str| {
+            panel.input = Some(id.to_owned());
+            panel.keep_together(&ports, true);
+        };
+        let choose_output = |panel: &mut AudioPanel, pair: [&str; 2]| {
+            panel.output = Some(pair.map(str::to_owned));
+            panel.keep_together(&ports, false);
+        };
+        choose_input(&mut panel, "asio:A:0");
+        assert_eq!(now(&panel), expect("asio:A:0", "asio:A:0 asio:A:1"));
+        choose_output(&mut panel, ["asio:B:0"; 2]);
+        assert_eq!(now(&panel), expect("asio:B:0", "asio:B:0 asio:B:0"));
+        choose_output(&mut panel, ["out:0", "out:1"]);
+        assert_eq!(now(&panel), expect("mic:0", "out:0 out:1"));
+        choose_output(&mut panel, ["asio:A:0", "asio:A:1"]);
+        assert_eq!(now(&panel), expect("asio:A:0", "asio:A:0 asio:A:1"));
+        choose_input(&mut panel, "mic:0");
+        assert_eq!(now(&panel), expect("mic:0", "out:0 out:1"));
+        // Only the tuner needs no output.
+        panel.output = None;
+        choose_input(&mut panel, "asio:B:0");
+        assert_eq!(now(&panel), expect("asio:B:0", ""));
+    }
+
+    #[test]
     fn outputs_are_offered_in_pairs_of_one_device() {
         let port = |device: &str, channel: &str| Port {
             id: format!("{device}:{channel}"),
@@ -680,5 +803,50 @@ mod tests {
         let ids: Vec<_> = found.iter().map(|(_, _, pair)| pair.clone()).collect();
         let expected = [["A:1", "A:2"], ["A:3", "A:3"], ["B:Left", "B:Right"]];
         assert_eq!(ids, expected.map(|pair| pair.map(str::to_owned)));
+    }
+
+    /// Draws the panel with invented devices, to look at.
+    #[test]
+    #[ignore = "makes a picture"]
+    fn audio_panel_picture() {
+        use super::super::offscreen::{Gpu, Harness, save};
+        let size = [1600, 1100];
+        let mut harness = Harness::new(size, 1.6);
+        let list = |id: &str, device: &str, count: usize| -> Vec<Port> {
+            let ports = (0..count).map(|index| Port {
+                channel: format!("Channel {}", index + 1),
+                ..port(&format!("{id}:{index}"), device)
+            });
+            ports.collect()
+        };
+        let asio = "Example USB ASIO";
+        let ports = Ports {
+            inputs: [
+                list("in", "Microphone (Webcam)", 1),
+                list("asio:E", asio, 4),
+            ]
+            .concat(),
+            outputs: [
+                list("out", "Speakers (Built in)", 2),
+                list("asio:E", asio, 4),
+            ]
+            .concat(),
+        };
+        let mut panel = AudioPanel {
+            input: Some("asio:E:0".to_owned()),
+            ..AudioPanel::default()
+        };
+        panel.output = Some(["out:0", "out:1"].map(str::to_owned));
+        panel.keep_together(&ports, true);
+        harness.shell.audio.ports = Some(Ok(ports));
+        harness.shell.popup = Some(Popup::Audio(panel));
+        harness.settle().unwrap();
+        let gpu = Gpu::new(size, 1.6).unwrap();
+        save(
+            &gpu,
+            &mut harness,
+            &std::env::temp_dir().join("audio-panel.png"),
+        )
+        .unwrap();
     }
 }

@@ -37,6 +37,13 @@ Live audio on Windows and macOS needs a real device to be tested in full:
 input through an output. What joins two devices with clocks of their own
 (`bridge.rs`) is tested on every system with simulated ones.
 
+ASIO is behind the feature `asio`, on Windows only. It needs Steinberg's SDK, which
+`packaging/asio-sdk.sh` downloads, and LLVM. Never add files of the SDK to this repository:
+the source stays under the MIT license, but what is built with that feature is under the
+GPLv3. The tests play through the SDK's sample driver if it is installed. Without the SDK,
+`DOCS_RS=1 cargo clippy --target x86_64-pc-windows-msvc -p tonebench-audio --features asio`
+checks the code on any system.
+
 ## Adding an effect
 
 Implement `Effect` in `crates/tonebench-dsp/src`, add its `Descriptor` to the

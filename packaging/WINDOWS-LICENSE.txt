@@ -1,0 +1,26 @@
+Tonebench for Windows
+=====================
+
+This program is distributed under the GNU General Public License, version 3, because it
+contains parts of Steinberg's ASIO SDK, which is used under that license. The full text
+is in GPL-3.0.txt. You may use, share and change it. If you share it, changed or not,
+others must get the same rights and the source code. It comes without any warranty.
+
+Tonebench's own source code is under the MIT License (LICENSE), and so is the program
+when it is built without the feature "asio".
+
+Source code of everything in this program:
+
+- Tonebench: https://github.com/jr7square/tonebench, at the tag named like this version
+- Libraries: https://crates.io, in the versions listed in Cargo.lock there
+- ASIO SDK 2.3.5: https://www.steinberg.net/asiosdk, or
+  https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip
+- How it is built: .github/workflows/release.yml and packaging/asio-sdk.sh in Tonebench
+
+If any of these is not available, open an issue at
+https://github.com/jr7square/tonebench/issues to get a copy.
+
+The captures and cabinets that come with it are files of their own, with their own terms:
+see CREDITS.txt.
+
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.

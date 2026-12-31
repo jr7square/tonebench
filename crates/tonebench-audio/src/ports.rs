@@ -15,6 +15,18 @@ pub struct Port {
     pub physical: bool,
 }
 
+/// How the identifiers of ports with an ASIO driver begin.
+pub(crate) const ASIO: &str = "asio:";
+
+impl Port {
+    /// Whether this belongs to an ASIO driver. Input and output then have to be
+    /// on the same device.
+    #[must_use]
+    pub fn is_asio(&self) -> bool {
+        self.id.starts_with(ASIO)
+    }
+}
+
 impl fmt::Display for Port {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.device, self.channel)
@@ -49,7 +61,9 @@ impl Ports {
     /// system's own default is often a webcam or headset microphone.
     #[must_use]
     pub fn default_input(&self) -> Option<&Port> {
-        let output = self.default_output().map_or("", |[left, _]| &left.device);
+        let output = self.default_output().map(|[left, _]| left);
+        let asio = output.is_some_and(Port::is_asio);
+        let output = output.map_or("", |left| &left.device);
         // Windows writes "Microphone (Interface X)" and "Speakers (Interface X)".
         let hardware = |name: &'_ str| -> String {
             let inside = name.split_once(" (").and_then(|(_, x)| x.strip_suffix(')'));
@@ -63,6 +77,7 @@ impl Ports {
         };
         // `max_by_key` returns the last of equals; the first is preferred.
         let physical = self.inputs.iter().rev().filter(|port| port.physical);
+        let physical = physical.filter(|port| output.is_empty() || port.is_asio() == asio);
         physical.max_by_key(|port| shared_words(port))
     }
 }

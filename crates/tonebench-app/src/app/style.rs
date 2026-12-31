@@ -95,17 +95,17 @@ pub fn figures_label(ui: &mut Ui, text: &str, font: FontId) -> Response {
 
 /// Installs fonts and styling.
 pub fn install(ctx: &egui::Context) {
-    let mut fonts = FontDefinitions::default();
+    let mut fonts = FontDefinitions::empty();
     for (name, weight, family) in [
         ("inter", 430.0, FontFamily::Proportional),
+        ("inter", 430.0, FontFamily::Monospace),
         ("inter-strong", 620.0, FontFamily::Name("strong".into())),
     ] {
         let mut data = FontData::from_static(include_bytes!("fonts/Inter.ttf"));
         data.tweak.coords = VariationCoords::new([(b"wght", weight)]);
         fonts.font_data.insert(name.to_owned(), Arc::new(data));
-        let fallback = fonts.families[&FontFamily::Proportional].clone();
-        let list = fonts.families.entry(family).or_insert(fallback);
-        list.insert(0, name.to_owned());
+        // What it does not have comes from the fonts of the system.
+        fonts.families.insert(family, vec![name.to_owned()]);
     }
     ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
