@@ -80,9 +80,10 @@ jobs:
       - if: runner.os == 'Windows'
         shell: bash
         run: |
-          variables=$(packaging/asio-sdk.sh "$(cygpath -m "$RUNNER_TEMP")/asio")
-          export LIBCLANG_PATH='C:\Program Files\LLVM\bin' ${variables?}
-          cargo +stable build --release --locked -p tonebench-app -p tonebench-cli --features tonebench-app/asio
+          packaging/asio-sdk.sh "$(cygpath -m "$RUNNER_TEMP")/asio" >> "$GITHUB_ENV"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - if: runner.os == 'Windows'
+        run: cargo +stable build --release --locked -p tonebench-app -p tonebench-cli --features tonebench-app/asio
 
       - name: Package (Unix)
         if: runner.os != 'Windows'

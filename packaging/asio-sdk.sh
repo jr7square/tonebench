@@ -16,4 +16,5 @@ echo "$sum  $to/asio-sdk.zip" | sha256sum --check --quiet
 echo "CPAL_ASIO_DIR=$to/ASIOSDK"
 # Since 2.3.5 its files include each other from the top, where asio-sys 0.4 does not look.
 echo "CXXFLAGS_x86_64_pc_windows_msvc=-I$to/ASIOSDK"
-echo "BINDGEN_EXTRA_CLANG_ARGS=-I$to/ASIOSDK"
+# Clang only reads the declarations here, so it may be older than Visual Studio wants.
+echo "BINDGEN_EXTRA_CLANG_ARGS=-I$to/ASIOSDK -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
