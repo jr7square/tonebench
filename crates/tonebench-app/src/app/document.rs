@@ -10,7 +10,7 @@ use std::{
 };
 
 use eframe::egui::{self, ViewportCommand};
-use tonebench_captures::{about_nam, is_full_rig};
+use tonebench_captures::about_nam;
 use tonebench_engine::{BlockId, Error, Preset};
 
 use super::{
@@ -22,13 +22,13 @@ use super::{
     library::{
         NoticeAction, bundle,
         folder::{Draft, display_name, safe_name, stem},
-        models::{Gear, Model, Purpose},
+        models::{Gear, Model, Purpose, section_of},
         panel::Panel,
     },
     sentence,
     session::Snapshot,
 };
-use crate::gear;
+use crate::gear::{self, Look, Stomp};
 
 /// The preset being edited.
 pub struct Document {
@@ -487,8 +487,8 @@ impl Shell {
                     let preset = self.session.preset(&stem(&path));
                     self.write(Some(path), preset, overwrite);
                 }
-                Done::Chosen(files, purpose) => {
-                    let files = files.into_iter().map(|file| (file, purpose));
+                Done::Chosen(files, stomp, purpose) => {
+                    let files = files.into_iter().map(|file| (file, stomp, purpose));
                     self.add_models(ctx, files.collect());
                 }
                 Done::OpenFrom(path) => self.files.read(path),
@@ -549,11 +549,12 @@ impl Shell {
         for file in self.stage.unknown_captures(self.session.chain()) {
             self.files.alongside(ctx, move || {
                 // A capture that cannot be read may still have a telling name.
-                let capture = effects::for_file(&file.path).is_some_and(|e| e.id == "nam");
-                let about = capture.then(|| about_nam(&file.path).ok()).flatten();
+                let effect = effects::for_file(&file.path);
+                let is_capture = effect.is_some_and(|effect| effect.id == "nam");
+                let about = is_capture.then(|| about_nam(&file.path).ok()).flatten();
                 let about = about.unwrap_or_default();
-                let full_rig = capture && is_full_rig(&file.path, &about);
-                let look = gear::recognise(&file.path, &about, full_rig);
+                let kind = effect.map(|effect| section_of(effect, &file.path, &about));
+                let look = kind.and_then(|kind| gear::recognise(&file.path, &about, kind));
                 Done::Recognised(file, look)
             });
         }
@@ -573,6 +574,17 @@ impl Shell {
         let Some(file) = &gear.file else {
             return;
         };
+        let was_pedal = (self.model_of(id)).is_some_and(|model| Stomp::of(model.kind).is_some());
+        let is_pedal = matches!(gear.look, Some(Look::Pedal(_)));
+        if is_pedal != was_pedal {
+            // Amps are made equally loud. But how loud a pedal is decides how hard it
+            // drives what follows, and is part of how it was set for the capture.
+            let mut params = gear.effect.params.iter();
+            if let Some(param) = params.position(|spec| spec.id == "normalize") {
+                self.session
+                    .set_value(id, param, f32::from(u8::from(!is_pedal)));
+            }
+        }
         self.session.set_file(id, file);
         let chosen = self.session.block(id).and_then(|block| block.file.clone());
         if let Some(chosen) = chosen
@@ -623,7 +635,10 @@ impl Shell {
                 (block.effect.id == effect?.id).then_some(block.id)
             });
             let purpose = under_pointer.map_or(Purpose::Board, Purpose::Block);
-            models.push((path.to_owned(), purpose));
+            // It takes the place of a pedal of the same kind.
+            let model = under_pointer.and_then(|id| self.model_of(id));
+            let stomp = model.and_then(|model| Stomp::of(model.kind));
+            models.push((path.to_owned(), stomp, purpose));
         }
         self.add_models(ctx, models);
     }

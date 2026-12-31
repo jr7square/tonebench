@@ -22,6 +22,9 @@ See [the design and roadmap](docs/DESIGN.md).
   with a description of every pedal and a search that knows the originals too
 - Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
   captures and `.wav` impulse responses
+- **Your own pedals too:** add NAM captures, A2 included, of overdrives, distortions, fuzzes,
+  compressors, equalizers, wahs and boosts to their sections. Each looks like a pedal of
+  its kind, and presets you share bring it along
 - The whole chain in view: the board zooms out as it grows, or to any size you like.
   When knobs get too small to turn, those of the selected pedal appear in large
 - Knobs that read from 0 to 10, like on an amp; mix and blend are a percentage,

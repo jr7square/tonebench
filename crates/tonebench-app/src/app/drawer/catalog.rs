@@ -8,13 +8,14 @@ use super::super::{
     effects,
     library::models::{Gear, Model},
 };
+use crate::gear::Stomp;
 
 /// Something the drawer lists.
 #[derive(Clone, Debug)]
 pub enum Item {
     /// An effect that needs no file.
     Effect(&'static Descriptor),
-    /// An amp or cab.
+    /// An amp, cab or captured pedal.
     Model(Arc<Model>),
     /// Adds files for this effect to the list, from this section.
     Add(&'static Descriptor, Kind),
@@ -78,9 +79,14 @@ pub fn matching(
         let (name, kind) = (effect.name, effect.kind.plural());
         if effects::file_need(effect).is_some() {
             // Not of use without a file, so its files are listed instead.
-            let full_rigs = (effect.kind == Kind::Amp).then_some(Kind::AmpCab);
-            for kind in [effect.kind].into_iter().chain(full_rigs) {
-                let title = format!("add {} model", kind.plural()).to_lowercase();
+            let mut kinds = vec![effect.kind];
+            if effect.kind == Kind::Amp {
+                kinds.push(Kind::AmpCab);
+                kinds.extend(Stomp::ALL.map(Stomp::kind));
+            }
+            for kind in kinds {
+                let stomp = Stomp::of(kind).map_or("", Stomp::name);
+                let title = format!("add {} {stomp} model", kind.plural()).to_lowercase();
                 if has_all(&title) {
                     found.push(Match {
                         item: Item::Add(effect, kind),

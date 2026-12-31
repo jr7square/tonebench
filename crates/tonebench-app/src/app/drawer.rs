@@ -29,6 +29,7 @@ use super::{
     library::models::{Gear, Model, Purpose, label},
     style::{self, Icon, icon_button},
 };
+use crate::gear::Stomp;
 
 /// Width of the list of sections, and of what is left of it when room is short.
 const LIST: f32 = 224.0;
@@ -221,7 +222,7 @@ impl Shell {
     }
 
     /// The amp or cab that a block plays, if it is in the list.
-    fn model_of(&self, id: BlockId) -> Option<Arc<Model>> {
+    pub(super) fn model_of(&self, id: BlockId) -> Option<Arc<Model>> {
         let block = self.session.block(id)?;
         let path = &block.file.as_ref()?.path;
         let models = self.library.models.as_ref()?;
@@ -325,12 +326,12 @@ impl Shell {
     /// Does what the drawer was opened for.
     fn choose(&mut self, ctx: &egui::Context, goal: Goal, item: &Item, current: Option<&Model>) {
         let Some(gear) = item.gear() else {
-            if let Item::Add(effect, _) = item {
+            if let Item::Add(effect, kind) = item {
                 let purpose = match goal {
                     Goal::Swap(id) => Purpose::Block(id),
                     Goal::Add | Goal::Parallel { .. } => Purpose::List,
                 };
-                self.ask_for_models(ctx, effect, purpose);
+                self.ask_for_models(ctx, effect, Stomp::of(*kind), purpose);
             }
             return;
         };

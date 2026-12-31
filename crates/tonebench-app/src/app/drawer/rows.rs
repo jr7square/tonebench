@@ -15,6 +15,7 @@ use super::{
     },
     LIST, RAIL, icons,
 };
+use crate::gear::Stomp;
 
 /// Least height of a row, which fits its picture.
 const ROW_HEIGHT: f32 = 88.0;
@@ -284,14 +285,14 @@ pub fn model(ui: &mut Ui, model: &Model, mark: Mark, draggable: bool) -> ModelRo
     ModelRow { row, remove }
 }
 
-/// The way to more amps or cabs.
+/// The way to more amps, cabs or captured pedals.
 pub fn add(ui: &mut Ui, effect: &Descriptor, kind: Kind, busy: bool) -> egui::Response {
     let need = effects::file_need(effect);
     let (name, extension) = need.map_or(("", ""), |need| (need.name, need.extension));
-    let name = if kind == Kind::AmpCab {
-        "amp + cab"
-    } else {
-        name
+    let name = match Stomp::of(kind) {
+        Some(stomp) => stomp.name(),
+        None if kind == Kind::AmpCab => "amp + cab",
+        None => name,
     };
     let size = vec2(ui.available_width(), ADD_HEIGHT);
     let sense = if busy { Sense::hover() } else { Sense::click() };
@@ -328,7 +329,11 @@ pub fn add(ui: &mut Ui, effect: &Descriptor, kind: Kind, busy: bool) -> egui::Re
     painter.text(
         pos2(left, middle + 2.0),
         Align2::LEFT_TOP,
-        format!("From your own .{extension} files"),
+        if Stomp::of(kind).is_some() {
+            "From your own NAM captures".to_owned()
+        } else {
+            format!("From your own .{extension} files")
+        },
         style::regular(11.5),
         style::MUTED,
     );

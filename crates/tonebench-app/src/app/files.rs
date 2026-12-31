@@ -28,7 +28,7 @@ use super::{
     sentence,
     session::ChosenFile,
 };
-use crate::gear::Look;
+use crate::gear::{Look, Stomp};
 
 const EXTENSION: &str = "toml";
 /// Far more than any preset needs. Larger files are something else.
@@ -271,6 +271,8 @@ pub enum Dialog {
         need: FileNeed,
         /// Where to start looking.
         folder: Option<PathBuf>,
+        /// The section they are for, if that is one for pedals.
+        stomp: Option<Stomp>,
         /// What they are for.
         purpose: Purpose,
     },
@@ -303,7 +305,7 @@ pub enum Done {
     /// The player chose where to export to.
     ExportTo(PathBuf),
     /// The player chose amps or cabinets to add.
-    Chosen(Vec<PathBuf>, Purpose),
+    Chosen(Vec<PathBuf>, Option<Stomp>, Purpose),
     /// The amps and cabinets are different from before.
     Models(Vec<Arc<Model>>),
     /// Amps and cabinets were added, or not.
@@ -544,16 +546,16 @@ impl Files {
             Dialog::Models {
                 need,
                 folder,
+                stomp,
                 purpose,
             } => {
+                let name = stomp.map_or(need.name, Stomp::name);
                 // Some systems tell upper from lower case here.
                 let upper = need.extension.to_uppercase();
-                picker = picker
-                    .set_title(format!("Add {} models", need.name))
-                    .add_filter(
-                        format!("{} models", sentence(&need.name)),
-                        &[need.extension, &upper],
-                    );
+                picker = picker.set_title(format!("Add {name} models")).add_filter(
+                    format!("{} models", sentence(&name)),
+                    &[need.extension, &upper],
+                );
                 if let Some(folder) = folder {
                     picker = picker.set_directory(folder);
                 }
@@ -562,7 +564,7 @@ impl Files {
                 run(&self.sender, ctx, move || {
                     pollster::block_on(picked).map_or(Done::Cancelled, |files| {
                         let files = files.iter().map(|file| file.path().to_owned());
-                        Done::Chosen(files.collect(), purpose)
+                        Done::Chosen(files.collect(), stomp, purpose)
                     })
                 });
                 return;

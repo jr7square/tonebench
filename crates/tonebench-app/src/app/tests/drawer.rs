@@ -164,7 +164,7 @@ fn each_section_scrolls_on_its_own_and_remembers_how_far() {
 
     click_section(&mut harness, Kind::Fuzz);
     assert_eq!(
-        top(&harness, "Fuzz"),
+        top(&harness, "Add fuzz model"),
         start,
         "another one starts at its top"
     );
@@ -423,7 +423,9 @@ fn a_new_model_and_the_one_in_use_are_scrolled_to() {
     click_section(&mut harness, Kind::Reverb);
     let last = capture_called(elsewhere.path(), "Zz last.nam");
     let ctx = harness.ctx.clone();
-    harness.shell.add_models(&ctx, vec![(last, Purpose::List)]);
+    harness
+        .shell
+        .add_models(&ctx, vec![(last, None, Purpose::List)]);
     harness.settle().unwrap();
     assert!(is_marked(&harness, Kind::Amp));
     assert!(in_sight(&harness, "Zz last") && !in_sight(&harness, "British Crunch"));

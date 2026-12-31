@@ -33,7 +33,7 @@ use crate::{
         files::{Dialog, Done, attempt},
         sentence,
     },
-    gear::{self, Look},
+    gear::{self, Look, Stomp},
 };
 
 /// Rate at which files are tried out before they are taken in.
@@ -47,7 +47,50 @@ pub fn captures_folder(root: &Path) -> PathBuf {
     root.join("captures")
 }
 
-/// An amp or cabinet to choose.
+/// Folder inside that one with the captures the player put in a section for pedals.
+/// The others are where what they say puts them.
+#[must_use]
+pub fn stomp_folder(stomp: Stomp) -> &'static str {
+    match stomp {
+        Stomp::Overdrive => "overdrives",
+        Stomp::Distortion => "distortions",
+        Stomp::Fuzz => "fuzzes",
+        Stomp::Compressor => "compressors",
+        Stomp::Equalizer => "equalizers",
+        Stomp::Wah => "wahs",
+        Stomp::Boost => "boosts",
+    }
+}
+
+/// The kind of pedal that a capture was put with, by where it is.
+#[must_use]
+pub fn stomp_at(path: &Path) -> Option<Stomp> {
+    let folder = path.parent()?;
+    let is_ours = folder.parent()?.file_name()? == "captures";
+    let name = folder.file_name().filter(|_| is_ours)?;
+    let mut stomps = Stomp::ALL.into_iter();
+    stomps.find(|stomp| name == stomp_folder(*stomp))
+}
+
+/// The section for a file: the one it was put in, or else what it says or sounds
+/// like. Reads and plays the file, so call it on a worker thread.
+#[must_use]
+pub fn section_of(effect: &Descriptor, path: &Path, about: &About) -> Kind {
+    if effect.id != "nam" {
+        return effect.kind;
+    }
+    let says = || {
+        let is_pedal = about.kind.eq_ignore_ascii_case("pedal");
+        is_pedal.then(|| gear::guess(path, about))
+    };
+    match stomp_at(path).or_else(says) {
+        Some(stomp) => stomp.kind(),
+        None if is_full_rig(path, about) => Kind::AmpCab,
+        None => effect.kind,
+    }
+}
+
+/// An amp, pedal or cabinet to choose.
 #[derive(Debug)]
 pub struct Model {
     /// Its file.
@@ -56,7 +99,7 @@ pub struct Model {
     real: PathBuf,
     /// The effect that plays it.
     pub effect: &'static Descriptor,
-    /// Where it sits in the gear drawer (`Amps`, `Amp + Cab`, or `Cabs`).
+    /// Its section in the gear drawer.
     pub kind: Kind,
     /// Display name.
     pub name: String,
@@ -83,24 +126,26 @@ impl Model {
             try_out(effect, path)?;
             About::default()
         };
-        let included = starter::included(&sha256);
-        let is_amp_cab = effect.id == "nam" && is_full_rig(path, &about);
-        let look = gear::recognise(path, &about, is_amp_cab);
+        // A copy in a section is the player's own.
+        let included = starter::included(&sha256).filter(|_| stomp_at(path).is_none());
+        let kind = section_of(effect, path, &about);
+        let is_amp_cab = kind == Kind::AmpCab;
+        let look = gear::recognise(path, &about, kind);
         let name = label(path);
-        let kind = if is_amp_cab {
-            Kind::AmpCab
-        } else {
-            effect.kind
-        };
         let extra = if is_amp_cab {
             "full rig amp + cab no cab"
         } else {
             ""
         };
+        let player = if Stomp::of(kind).is_some() {
+            "nam pedal capture"
+        } else {
+            effect.name
+        };
         let title = [
-            &name,
+            name.as_str(),
             kind.plural(),
-            effect.name,
+            player,
             extra,
             &about.name,
             &about.make,
@@ -232,6 +277,9 @@ pub struct Shelved {
     pub known: bool,
 }
 
+/// A file to add, the section for it if the player chose one, and why.
+pub type Wish = (PathBuf, Option<Stomp>, Purpose);
+
 /// A file that was to be added, why, and what came of it.
 pub type Attempt = (PathBuf, Purpose, Result<Shelved, String>);
 
@@ -239,7 +287,7 @@ pub type Attempt = (PathBuf, Purpose, Result<Shelved, String>);
 pub struct Shelf {
     root: PathBuf,
     /// Also the files that are of no use, so that they are read only once.
-    known: Known<Result<Arc<Model>, String>>,
+    known: [Known<Result<Arc<Model>, String>>; 1 + Stomp::ALL.len()],
     last: Option<Vec<Arc<Model>>>,
 }
 
@@ -249,7 +297,7 @@ impl Shelf {
     pub fn open(root: PathBuf) -> Self {
         Self {
             root,
-            known: HashMap::new(),
+            known: std::array::from_fn(|_| HashMap::new()),
             last: None,
         }
     }
@@ -273,31 +321,51 @@ impl Shelf {
 
     /// Models by name. A folder that cannot be read has none.
     fn scan(&mut self) -> Vec<Arc<Model>> {
-        let wanted = |path: &Path| effects::for_file(path).is_some();
-        let found = look_in(&self.folder(), &mut self.known, wanted, |path| {
+        let read = |path: &Path| {
             // One strange file must not hide all the others.
             let model = attempt(|| Model::read(path));
             let model = model.unwrap_or_else(|| Err("cannot be read".to_owned()));
             Some(model.map(Arc::new))
-        });
-        let mut models: Vec<_> = (found.unwrap_or_default().iter())
-            .filter_map(|found| found.as_ref().as_ref().ok().cloned())
-            .collect();
+        };
+        let all = self.folder();
+        let stomps = Stomp::ALL.map(|stomp| (all.join(stomp_folder(stomp)), true));
+        let mut models: Vec<Arc<Model>> = Vec::new();
+        for ((folder, only_nam), known) in [(all, false)]
+            .into_iter()
+            .chain(stomps)
+            .zip(&mut self.known)
+        {
+            let wanted = |path: &Path| {
+                effects::for_file(path).is_some_and(|effect| !only_nam || effect.id == "nam")
+            };
+            let found = look_in(&folder, known, wanted, read).unwrap_or_default();
+            let found = found
+                .iter()
+                .filter_map(|found| found.as_ref().as_ref().ok());
+            models.extend(found.cloned());
+        }
         models.sort_by_cached_key(|model| (model.name.to_lowercase(), model.path.clone()));
         models
     }
 
     /// Copies a file here, unless the same one is here already. Nothing is
-    /// changed if it cannot be played.
-    pub fn add(&mut self, from: &Path) -> Result<Shelved, String> {
+    /// changed if it cannot be played. A capture goes into the section for `stomp`
+    /// whatever it says about itself, also if another section has it.
+    pub fn add(&mut self, from: &Path, stomp: Option<Stomp>) -> Result<Shelved, String> {
         let explain = |error: io::Error| error.to_string();
         let effect = effects::for_file(from).ok_or("it is not a capture, cabinet or preset")?;
+        if stomp.is_some() && effect.id != "nam" {
+            return Err("it is not a NAM capture".to_owned());
+        }
         // Opening a pipe would wait for ever.
         if !fs::metadata(from).map_err(explain)?.is_file() {
             return Err("it is not a file".to_owned());
         }
         let source = fs::File::open(from).map_err(explain)?;
-        let folder = self.folder();
+        let mut folder = self.folder();
+        if let Some(stomp) = stomp {
+            folder.push(stomp_folder(stomp));
+        }
         let refused = |error: io::Error| format!("nothing can be written to its folder: {error}");
         fs::create_dir_all(&folder).map_err(refused)?;
         let mut file = NamedTempFile::new_in(&folder).map_err(refused)?;
@@ -306,7 +374,14 @@ impl Shelf {
         file.flush()
             .and_then(|()| file.as_file().sync_all())
             .map_err(refused)?;
-        let same = |model: &Arc<Model>| model.sha256 == sha256 && model.effect.id == effect.id;
+        let same = |model: &Arc<Model>| {
+            model.sha256 == sha256
+                && model.effect.id == effect.id
+                && match stomp {
+                    Some(stomp) => model.kind == stomp.kind(),
+                    None => stomp_at(&model.path).is_none(),
+                }
+        };
         if let Some(model) = self.scan().into_iter().find(same) {
             return Ok(Shelved { model, known: true });
         }
@@ -314,7 +389,7 @@ impl Shelf {
         try_out(effect, file.path())?;
         let extension = from.extension().unwrap_or_default().to_string_lossy();
         let name = (
-            self.name_for(effect, from, file.path()),
+            name_for(effect, from, file.path(), &folder, stomp),
             extension.to_lowercase(),
         );
         let new = Some((file, sha256));
@@ -329,31 +404,12 @@ impl Shelf {
             .ok_or_else(|| "it cannot be read any more".to_owned())
     }
 
-    /// A name for a copy, with that of the folder it came from if nothing else
-    /// tells what it is, as in `Orange/clean 2.nam`.
-    fn name_for(&self, effect: &Descriptor, from: &Path, copy: &Path) -> String {
-        let name = safe_name(&stem(from));
-        let (about, extension) = if effect.id == "nam" {
-            (about_nam(copy).unwrap_or_default(), "nam")
-        } else {
-            (About::default(), "wav")
-        };
-        let here = self.folder().join(format!("{name}.{extension}"));
-        let folder = from.parent().and_then(Path::file_name);
-        match folder {
-            Some(folder)
-                if gear::recognise(&here, &about, false).is_none()
-                    && gear::recognise(from, &about, false).is_some() =>
-            {
-                safe_name(&format!("{} {name}", folder.to_string_lossy()))
-            }
-            _ => name,
-        }
-    }
-
     /// Moves a model to the deleted ones. Returns where it is.
     pub fn remove(&self, model: &Model) -> io::Result<PathBuf> {
-        let folder = self.folder();
+        let mut folder = self.folder();
+        if let Some(stomp) = stomp_at(&model.path) {
+            folder.push(stomp_folder(stomp));
+        }
         if model.included || model.path.parent() != Some(&folder) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
@@ -364,7 +420,36 @@ impl Shelf {
 
     /// Puts a deleted model back. Returns where it is.
     pub fn put_back(&self, path: &Path) -> io::Result<PathBuf> {
-        folder::put_back(&self.folder(), path)
+        // Next to the folder with the deleted ones, so in its section.
+        let folder = path.parent().and_then(Path::parent);
+        let folder = folder.map_or_else(|| self.folder(), Path::to_owned);
+        folder::put_back(&folder, path)
+    }
+}
+
+/// A name for a copy in `folder`, with that of the folder it came from if nothing
+/// else tells what it is, as in `Orange/clean 2.nam`.
+fn name_for(
+    effect: &Descriptor,
+    from: &Path,
+    copy: &Path,
+    folder: &Path,
+    stomp: Option<Stomp>,
+) -> String {
+    let name = safe_name(&stem(from));
+    let (about, extension) = if effect.id == "nam" {
+        (about_nam(copy).unwrap_or_default(), "nam")
+    } else {
+        (About::default(), "wav")
+    };
+    let kind = stomp.map_or(effect.kind, Stomp::kind);
+    let is_telling = |path: &Path| gear::is_telling(path, &about, kind);
+    let here = folder.join(format!("{name}.{extension}"));
+    match from.parent().and_then(Path::file_name) {
+        Some(folder) if !is_telling(&here) && is_telling(from) => {
+            safe_name(&format!("{} {name}", folder.to_string_lossy()))
+        }
+        _ => name,
     }
 }
 
@@ -385,6 +470,7 @@ impl Shell {
         &mut self,
         ctx: &egui::Context,
         effect: &Descriptor,
+        stomp: Option<Stomp>,
         purpose: Purpose,
     ) {
         let Some(need) = effects::file_need(effect) else {
@@ -399,31 +485,28 @@ impl Shell {
         self.dialog = Some(Dialog::Models {
             need,
             folder: folder.filter(|folder| Some(folder) != own.as_ref()),
+            stomp,
             purpose,
         });
     }
 
     /// Takes files into the list and puts them to use. Without a library they
     /// are used where they are.
-    pub(in crate::app) fn add_models(
-        &mut self,
-        ctx: &egui::Context,
-        files: Vec<(PathBuf, Purpose)>,
-    ) {
-        let Some((last, _)) = files.last() else {
+    pub(in crate::app) fn add_models(&mut self, ctx: &egui::Context, files: Vec<Wish>) {
+        let Some((last, ..)) = files.last() else {
             return;
         };
         self.remember_folder(&last.clone());
         if self.files.library().is_none() {
-            for (file, purpose) in files {
+            for (file, _, purpose) in files {
                 self.use_in_place(ctx, file, purpose);
             }
             return;
         }
         self.library.adding += 1;
         self.files.with_models(move |shelf| {
-            let attempts = files.into_iter().map(|(file, purpose)| {
-                let result = shelf.add(&file);
+            let attempts = files.into_iter().map(|(file, stomp, purpose)| {
+                let result = shelf.add(&file, stomp);
                 (file, purpose, result)
             });
             Done::ModelsAdded(attempts.collect())

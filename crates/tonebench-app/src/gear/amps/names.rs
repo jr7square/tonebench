@@ -3,8 +3,9 @@
 use std::path::Path;
 
 use tonebench_captures::About;
+use tonebench_dsp::Kind;
 
-use super::{Amp, Look, Paint, cabs};
+use super::{Amp, Look, Paint, Stomp, cabs};
 
 /// Names of makers and models, the more particular ones first. A name matches
 /// whole words; its last word may go on if it is long enough to be meant, or with
@@ -288,25 +289,127 @@ const PEDALS: &[(Paint, &[&str])] = &[
     ),
 ];
 
+/// Words that give away the kind of a pedal. The first kind with a match counts, so
+/// a fuzz that is called a distortion is a fuzz.
+const STOMPS: &[(Stomp, &[&str])] = &[
+    (
+        Stomp::Fuzz,
+        &[
+            "fuzz",
+            "muff",
+            "tone bender",
+            "tonebender",
+            "octavia",
+            "fz1",
+        ],
+    ),
+    (
+        Stomp::Compressor,
+        &[
+            "compressor",
+            "comp",
+            "limiter",
+            "sustainer",
+            "dyna comp",
+            "dynacomp",
+            "cs3",
+            "cs 3",
+            "la2a",
+            "la 2a",
+            "1176",
+        ],
+    ),
+    (Stomp::Wah, &["wah", "crybaby", "cry baby"]),
+    (
+        Stomp::Distortion,
+        &[
+            "distortion",
+            "rat",
+            "proco",
+            "ds1",
+            "ds 1",
+            "ds2",
+            "ds 2",
+            "hm2",
+            "hm 2",
+            "mt2",
+            "mt 2",
+            "metal",
+            "guv",
+        ],
+    ),
+    (
+        Stomp::Overdrive,
+        &[
+            "overdrive",
+            "screamer",
+            "tubescreamer",
+            "ts9",
+            "ts 9",
+            "ts808",
+            "ts 808",
+            "sd1",
+            "sd 1",
+            "bd2",
+            "bd 2",
+            "klon",
+            "blues driver",
+            "bluesbreaker",
+            "ocd",
+        ],
+    ),
+    (
+        Stomp::Equalizer,
+        &["eq", "equalizer", "equaliser", "ge7", "ge 7"],
+    ),
+    (Stomp::Boost, &["boost", "booster", "preamp", "rangemaster"]),
+];
+
+/// What the file says about itself, best first, and what it is called.
+fn texts(path: &Path, about: &About) -> [Vec<String>; 4] {
+    let [file, folder] = texts_of(path);
+    let model = format!("{} {}", about.make, about.model);
+    [words(&model), words(&about.name), file, folder]
+}
+
+/// The most likely kind of a captured pedal.
+pub fn guess(path: &Path, about: &About) -> Stomp {
+    if let Some(stomp) = first(STOMPS, &texts(path, about)) {
+        return *stomp;
+    }
+    match about.tone.as_str() {
+        "fuzz" => Stomp::Fuzz,
+        "hi_gain" => Stomp::Distortion,
+        "clean" => Stomp::Boost,
+        _ => Stomp::Overdrive,
+    }
+}
+
+/// Whether anything tells which amp, cabinet or pedal it is.
+pub fn is_telling(path: &Path, about: &About, kind: Kind) -> bool {
+    match Stomp::of(kind) {
+        Some(_) => first(PEDALS, &texts(path, about)).is_some(),
+        None => recognise(path, about, kind).is_some(),
+    }
+}
+
 /// What the gear of a capture looks like, or nothing if there is no telling. What
 /// the file says counts more than what it is called, which counts more than the
-/// folder it is in. A `full_rig` is an amp with its cabinet.
-pub fn recognise(path: &Path, about: &About, full_rig: bool) -> Option<Look> {
+/// folder it is in. `kind` is the section of the gear drawer it belongs in.
+pub fn recognise(path: &Path, about: &About, kind: Kind) -> Option<Look> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("wav"))
     {
         return cabs::recognise(path).map(Look::Cab);
     }
-    let [file, folder] = texts_of(path);
-    let model = format!("{} {}", about.make, about.model);
-    let texts = [words(&model), words(&about.name), file, folder];
-    if about.kind == "pedal" {
+    let texts = texts(path, about);
+    if let Some(stomp) = Stomp::of(kind) {
         let known = first(PEDALS, &texts).copied();
-        return Some(Look::Pedal(known.unwrap_or(Paint::Silver)));
+        return Some(Look::Pedal(stomp.painted(known)));
     }
     let known = first(AMPS, &texts).copied();
-    if full_rig {
+    if kind == Kind::AmpCab {
         // There is no usual one to show instead.
         Some(Look::Rig(known.unwrap_or(Amp::Plain)))
     } else {
@@ -365,7 +468,12 @@ mod tests {
             kind: kind.into(),
             ..About::default()
         };
-        recognise(Path::new(file), &about, false)
+        let kind = if kind == "pedal" {
+            guess(Path::new(file), &about).kind()
+        } else {
+            Kind::Amp
+        };
+        recognise(Path::new(file), &about, kind)
     }
 
     #[test]
@@ -420,18 +528,39 @@ mod tests {
         };
         let path = Path::new("Vox.nam");
         assert_eq!(
-            recognise(path, &about, true),
+            recognise(path, &about, Kind::AmpCab),
             Some(Look::Rig(Amp::Blackface))
         );
-        let unknown = recognise(Path::new("my rig.nam"), &About::default(), true);
+        let unknown = recognise(Path::new("my rig.nam"), &About::default(), Kind::AmpCab);
         assert_eq!(unknown, Some(Look::Rig(Amp::Plain)));
     }
 
     #[test]
     fn captured_pedals_are_pedals() {
-        let screamer = look("TS9 noon.nam", "", "pedal");
-        assert_eq!(screamer, Some(Look::Pedal(Paint::Green)));
-        let unknown = look("some box.nam", "", "pedal");
-        assert_eq!(unknown, Some(Look::Pedal(Paint::Silver)));
+        for (file, name, stomp, paint) in [
+            ("TS9 noon.nam", "", Stomp::Overdrive, Some(Paint::Green)),
+            ("some box.nam", "", Stomp::Overdrive, None),
+            ("RAT 2 high.nam", "", Stomp::Distortion, Some(Paint::Black)),
+            ("Big Muff.nam", "", Stomp::Fuzz, None),
+            ("x.nam", "Dyna Comp", Stomp::Compressor, None),
+            ("Cry Baby heel.nam", "", Stomp::Wah, None),
+            ("GE-7 scoop.nam", "", Stomp::Equalizer, None),
+            ("Clean Boost.nam", "", Stomp::Boost, None),
+            // What it is counts more than how it was set.
+            (
+                "Klon as a boost.nam",
+                "",
+                Stomp::Overdrive,
+                Some(Paint::Gold),
+            ),
+        ] {
+            let expected = Look::Pedal(stomp.painted(paint));
+            assert_eq!(look(file, name, "pedal"), Some(expected), "{file}");
+        }
+        let about = About {
+            tone: "hi_gain".into(),
+            ..About::default()
+        };
+        assert_eq!(guess(Path::new("x.nam"), &about), Stomp::Distortion);
     }
 }

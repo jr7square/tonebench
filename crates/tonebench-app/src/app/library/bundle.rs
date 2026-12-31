@@ -2,14 +2,15 @@
 //! be shared or moved to another computer.
 //!
 //! A `.tonebench` file is a ZIP archive with a `preset.toml`, whose file paths
-//! all read `files/NAME`, and those files. Any archive program can open it.
+//! all read `files/NAME`, and those files. Any archive program can open it. If the
+//! player put captures in sections for pedals, `sections.toml` says which.
 //!
 //! Archives come from strangers. Names in them are only compared with each
 //! other and never used as paths, sizes are counted while unpacking instead of
 //! believed, and only captures and impulse responses are accepted.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -26,14 +27,16 @@ use super::{
         files::{self, Added, LARGEST_PRESET, SaveError},
     },
     folder::{self, free_name, safe_name, stem},
-    models::captures_folder,
+    models::{captures_folder, stomp_at, stomp_folder},
     starter,
 };
+use crate::gear::Stomp;
 
 /// Extension of packed presets.
 pub const EXTENSION: &str = "tonebench";
 const PRESET: &str = "preset.toml";
 const FILES: &str = "files/";
+const SECTIONS: &str = "sections.toml";
 /// Largest capture or impulse response.
 const LARGEST_FILE: u64 = 64 << 20;
 /// Most that all of them may take.
@@ -116,6 +119,7 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
     let mut missing = Vec::new();
     let mut total = 0;
     let mut credits = false;
+    let mut sections = BTreeMap::new();
     for file in files_mut(&mut preset.blocks) {
         if let Some(done) = packed.get(&file.path) {
             file.clone_from(done);
@@ -134,6 +138,10 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
                     .map_err(io::Error::from)?;
                 let hash = copy(input, &mut archive)?;
                 credits |= starter::included(&hash).is_some();
+                if let Some(stomp) = stomp_at(&source) {
+                    let inside = file.path.to_string_lossy().into_owned();
+                    sections.insert(inside, stomp_folder(stomp));
+                }
                 file.sha256 = Some(hash);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => missing.push(name),
@@ -146,6 +154,15 @@ fn pack(out: &mut (impl Write + io::Seek), preset: &Preset) -> Result<Vec<String
             .start_file(starter::CREDITS_NAME, options)
             .map_err(io::Error::from)?;
         archive.write_all(starter::CREDITS.as_bytes())?;
+    }
+    if let Some(text) = (!sections.is_empty())
+        .then(|| toml::to_string(&sections).ok())
+        .flatten()
+    {
+        archive
+            .start_file(SECTIONS, options)
+            .map_err(io::Error::from)?;
+        archive.write_all(text.as_bytes())?;
     }
     let text = preset.to_toml()?;
     archive
@@ -192,6 +209,7 @@ pub fn import(path: &Path, root: &Path, taken: &[String]) -> Result<Added, Strin
 
     let captures = captures_folder(root);
     fs::create_dir_all(&captures).map_err(|error| error.to_string())?;
+    let sections = sections(&mut archive);
     let mut unpacked: HashMap<PathBuf, Unpacked> = HashMap::new();
     let mut total = 0;
     for file in files_mut(&mut preset.blocks) {
@@ -229,7 +247,15 @@ pub fn import(path: &Path, root: &Path, taken: &[String]) -> Result<Added, Strin
     let mut created = Vec::new();
     let placed: io::Result<HashMap<PathBuf, PathBuf>> = unpacked
         .into_iter()
-        .map(|(inside, file)| Ok((inside, file.place(&captures, &mut created)?)))
+        .map(|(inside, file)| {
+            let section = inside.to_str().and_then(|inside| sections.get(inside));
+            let mut folder = captures.clone();
+            if let Some(stomp) = section.filter(|_| files::has_extension(&inside, "nam")) {
+                folder.push(stomp_folder(*stomp));
+                fs::create_dir_all(&folder)?;
+            }
+            Ok((inside, file.place(&folder, &mut created)?))
+        })
         .collect();
     let result = placed
         .map_err(|error| error.to_string())
@@ -247,6 +273,29 @@ pub fn import(path: &Path, root: &Path, taken: &[String]) -> Result<Added, Strin
         }
     }
     result
+}
+
+/// The sections that captures in an archive belong in, by their paths. What is
+/// strange or not known is left out: then a capture goes where it says it belongs.
+fn sections(archive: &mut ZipArchive<impl Read + io::Seek>) -> HashMap<String, Stomp> {
+    let mut text = String::new();
+    let mut total = 0;
+    let read = archive.by_name(SECTIONS).ok().and_then(|file| {
+        let mut file = Limited {
+            left: LARGEST_PRESET,
+            ..Limited::new(file, &mut total)
+        };
+        file.read_to_string(&mut text).ok()
+    });
+    let table: HashMap<String, toml::Value> = read
+        .and_then(|_| toml::from_str(&text).ok())
+        .unwrap_or_default();
+    let known = table.into_iter().filter_map(|(path, name)| {
+        let mut stomps = Stomp::ALL.into_iter();
+        let stomp = stomps.find(|stomp| name.as_str() == Some(stomp_folder(*stomp)))?;
+        Some((path, stomp))
+    });
+    known.collect()
 }
 
 /// A file that is about to go among the captures.

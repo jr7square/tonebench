@@ -10,7 +10,7 @@ use crate::app::{
     document::Popup,
     library::{
         folder::presets_folder,
-        models::{Model, Shelf, captures_folder},
+        models::{Model, Shelf, captures_folder, stomp_folder},
         starter,
     },
     settings::Store,
@@ -92,18 +92,19 @@ fn is_shown(harness: &Harness, label: &str) -> bool {
 /// Presses "Add model" and answers the dialog.
 pub(super) fn add(harness: &mut Harness, button: &str, files: &[PathBuf]) {
     if !is_shown(harness, button) {
-        let kind = if button.contains("amp") {
-            Kind::Amp
-        } else {
-            Kind::Cab
+        let mut stomps = Stomp::ALL.into_iter();
+        let kind = match stomps.find(|stomp| button.contains(stomp.name())) {
+            Some(stomp) => stomp.kind(),
+            None if button.contains("amp") => Kind::Amp,
+            None => Kind::Cab,
         };
         click_section(harness, kind);
     }
     click(harness, button);
-    let Some(Dialog::Models { purpose, .. }) = harness.shell.take_dialog() else {
+    let Some(Dialog::Models { purpose, stomp, .. }) = harness.shell.take_dialog() else {
         panic!("did not ask for files");
     };
-    let chosen = Done::Chosen(files.to_vec(), purpose);
+    let chosen = Done::Chosen(files.to_vec(), stomp, purpose);
     harness.shell.files.answer(chosen);
     harness.frame();
     harness.settle().unwrap();
@@ -412,6 +413,8 @@ fn search_finds_models_by_name_and_by_what_they_say() {
         ("nam", "Chime Crunch", "1x12 Open Back"),
         ("add model", "Add amp model", "Chime Crunch"),
         ("add cab", "Add cab model", "Add amp model"),
+        ("add fuzz", "Add fuzz model", "Add amp model"),
+        ("add boost", "Add boost model", "Add amp model"),
     ] {
         search(&mut harness, text);
         assert!(is_shown(&harness, found), "{text}: no {found}");
@@ -720,4 +723,182 @@ fn a_head_is_drawn_without_speakers_and_a_full_rig_with_them() {
         }
     }
     assert_eq!(count, 16);
+}
+
+#[test]
+fn every_section_for_what_can_be_captured_takes_captures() {
+    let (root, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut harness = start(root.path(), &[]);
+    let captures = captures_folder(root.path());
+    for stomp in Stomp::ALL {
+        let name = format!("My {}", stomp.name());
+        // Whatever the file says: it calls itself an amp.
+        let file = capture_called(elsewhere.path(), &format!("{name}.nam"));
+        add(
+            &mut harness,
+            &format!("Add {} model", stomp.name()),
+            &[file],
+        );
+        assert_eq!(notice(&harness), format!("Added {name}"));
+        assert_eq!(harness.shell.open_section, Some(stomp.kind()));
+        assert!(is_shown(&harness, &name));
+        let folder = captures.join(stomp_folder(stomp));
+        assert_eq!(files_in(&folder), [format!("{name}.nam")]);
+    }
+    // Nothing can be captured of these.
+    for kind in [Kind::Delay, Kind::Reverb, Kind::Chorus, Kind::Gate] {
+        click_section(&mut harness, kind);
+        let mut nodes = harness.nodes.iter();
+        let adds = |label: &str| label.starts_with("Add ") && label.ends_with(" model");
+        assert!(!nodes.any(|(_, node)| node.label().is_some_and(adds)));
+    }
+    drop(harness);
+
+    // They are where they were after a restart, and look like pedals.
+    let mut harness = start(root.path(), &[]);
+    let list = models(&harness);
+    for stomp in Stomp::ALL {
+        let name = format!("My {}", stomp.name());
+        let model = list.iter().find(|model| model.name == name).unwrap();
+        assert_eq!(model.kind, stomp.kind());
+        assert!(matches!(model.look, Some(Look::Pedal(it)) if it.stomp() == stomp));
+        assert!(!model.included);
+    }
+    click_gear(&mut harness, "My fuzz");
+    assert_eq!(chain(&harness), ["nam"]);
+    is_ready(&mut harness, 0);
+    let on_board = harness.shell.stage.block_size(id(&harness, 0)).unwrap();
+    let effect = harness.shell.session.chain()[0].effect;
+    let look = Look::Pedal(Stomp::Fuzz.painted(None));
+    assert_eq!(on_board, gear::captured_face(effect, look).size);
+    // Another one like it is one click away.
+    click(&mut harness, "Close");
+    click(&mut harness, "My fuzz");
+    assert_eq!(harness.shell.open_section, Some(Kind::Fuzz));
+
+    // A pedal is as loud as it was captured, and an amp as loud as other amps.
+    let normalize = effect.params.iter().position(|p| p.id == "normalize");
+    let normalize = normalize.unwrap();
+    assert_eq!(value(&harness, 0, normalize), 0.0);
+    click_gear(&mut harness, "British Crunch");
+    assert_eq!(value(&harness, 0, normalize), 1.0);
+    click_gear(&mut harness, "My overdrive");
+    assert_eq!(value(&harness, 0, normalize), 0.0);
+    // What the player chose stays from one pedal to the next.
+    let pedal = id(&harness, 0);
+    harness.shell.session.set_value(pedal, normalize, 1.0);
+    click_gear(&mut harness, "My fuzz");
+    assert_eq!(value(&harness, 0, normalize), 1.0);
+}
+
+#[test]
+fn a_capture_can_be_in_two_sections_and_comes_back_to_its_own() {
+    let (root, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut harness = start(root.path(), &[]);
+    let file = capture_called(elsewhere.path(), "Mine.nam");
+    let count = |harness: &Harness| {
+        let models = models(harness);
+        models.iter().filter(|model| model.name == "Mine").count()
+    };
+    for (button, notices) in [
+        ("Add amp model", ["Added Mine", "Mine is already there"]),
+        (
+            "Add overdrive model",
+            ["Added Mine", "Mine is already there"],
+        ),
+    ] {
+        for expected in notices {
+            add(&mut harness, button, std::slice::from_ref(&file));
+            assert_eq!(notice(&harness), expected, "{button}");
+        }
+    }
+    assert_eq!(count(&harness), 2);
+    let copy = captures_folder(root.path()).join("overdrives/Mine.nam");
+    click(&mut harness, "Remove Mine");
+    assert!(!copy.exists());
+    assert_eq!(count(&harness), 1);
+    click(&mut harness, "Put back");
+    assert!(copy.exists());
+
+    // Only captures belong there.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let cab = source.join("assets/starter/files/8x10 Bass.wav");
+    add(&mut harness, "Add overdrive model", &[cab]);
+    assert!(notice(&harness).contains("not a NAM capture"));
+}
+
+#[test]
+fn captures_that_say_they_are_pedals_find_their_section() {
+    let (root, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut harness = start(root.path(), &[]);
+    let path = elsewhere.path().join("Drive at noon.nam");
+    let text = fs::read_to_string(capture()).unwrap();
+    let text = text.replacen("\"metadata\"", "\"_metadata\"", 1);
+    let says = r#"{"metadata": {"gear_make": "ProCo", "gear_model": "RAT", "gear_type": "pedal"},"#;
+    fs::write(&path, text.replacen('{', says, 1)).unwrap();
+    // Dropped on the board, so nobody chose a section.
+    let ctx = harness.ctx.clone();
+    harness.shell.take_files(&ctx, [path.as_path()].into_iter());
+    harness.settle().unwrap();
+    let list = models(&harness);
+    let model = list.iter().find(|m| m.name == "Drive at noon").unwrap();
+    assert_eq!(model.kind, Kind::Distortion);
+    let expected = Look::Pedal(Stomp::Distortion.painted(Some(Paint::Black)));
+    assert_eq!(model.look, Some(expected));
+}
+
+#[test]
+fn a_shared_preset_brings_its_pedals_to_their_sections() {
+    use crate::app::library::bundle;
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut shelf = Shelf::open(here.path().to_owned());
+    let file = capture_called(elsewhere.path(), "Mine.nam");
+    let shelved = shelf.add(&file, Some(Stomp::Compressor)).unwrap();
+    let block = PresetBlock {
+        effect: "nam".to_owned(),
+        file: Some(PresetFile {
+            path: shelved.model.path.clone(),
+            sha256: None,
+        }),
+        ..PresetBlock::default()
+    };
+    let packed = elsewhere.path().join("Shared.tonebench");
+    let preset = Preset::new("Shared", vec![block]);
+    bundle::export(&packed, &preset, false).unwrap();
+    let added = bundle::import(&packed, there.path(), &[]).unwrap();
+    let place = captures_folder(there.path()).join("compressors/Mine.nam");
+    let path = &added.preset.blocks[0].file.as_ref().unwrap().path;
+    assert_eq!(*path, place);
+    assert!(place.exists());
+}
+
+/// Draws adding captured pedals into PNG files, to be looked at.
+#[test]
+#[ignore = "needs a graphics device, and a folder in TONEBENCH_PICTURES"]
+fn pedal_pictures() {
+    use crate::app::offscreen::{Gpu, save};
+    let out = PathBuf::from(std::env::var_os("TONEBENCH_PICTURES").unwrap());
+    let (root, elsewhere) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let size = [1920, 1200];
+    let mut harness = start_at(root.path(), &[], size);
+    let gpu = Gpu::new(size, SCALE).unwrap();
+    for (section, files) in [
+        ("overdrive", ["TS9 noon.nam", "Klon low gain.nam"]),
+        ("fuzz", ["Big Muff.nam", "Fuzz Face.nam"]),
+        ("compressor", ["Dyna Comp.nam", "CS-3.nam"]),
+    ] {
+        let files = files.map(|name| capture_called(elsewhere.path(), name));
+        add(&mut harness, &format!("Add {section} model"), &files);
+        let name = files[0].file_stem().unwrap().to_str().unwrap();
+        click_gear(&mut harness, name);
+        let last = chain(&harness).len() - 1;
+        is_ready(&mut harness, last);
+        save(
+            &gpu,
+            &mut harness,
+            &out.join(format!("pedal-{section}.png")),
+        )
+        .unwrap();
+    }
 }

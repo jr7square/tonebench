@@ -5,17 +5,19 @@
 
 mod cabs;
 mod names;
+mod stomp;
 
 use glam::{Vec2, Vec3};
 use tonebench_dsp::Descriptor;
 
 pub use cabs::Cab;
-pub use names::recognise;
+pub use names::{guess, is_telling, recognise};
+pub use stomp::{Paint, Stomp, Stompbox};
 
 use super::builder::{Builder, LABEL_OFFSET, Name};
 use super::design::rgb;
-use super::{is_switch, pedal};
-use crate::scene::{Art, Face, Finish, Font, KnobStyle, Print};
+use super::is_switch;
+use crate::scene::{Art, Face, Finish, KnobStyle};
 
 macro_rules! amps {
     ($($(#[$doc:meta])* $amp:ident = $name:literal, $head:literal, $rig:literal, $paint:literal);* $(;)?) => {
@@ -131,8 +133,8 @@ pub enum Look {
     Head(Amp),
     /// An amp with its speakers: a combo, or a head on its cabinet.
     Rig(Amp),
-    /// A stompbox in one of the usual colours.
-    Pedal(Paint),
+    /// A stompbox.
+    Pedal(Stompbox),
     /// A speaker cabinet.
     Cab(Cab),
 }
@@ -143,7 +145,7 @@ impl Look {
         let amps = Amp::ALL.iter().copied();
         let cabs = Cab::ALL.iter().copied().map(Self::Cab);
         amps.flat_map(|amp| [Self::Head(amp), Self::Rig(amp)])
-            .chain(Paint::ALL.map(Self::Pedal))
+            .chain(Stompbox::all().map(Self::Pedal))
             .chain(cabs)
     }
 
@@ -160,7 +162,7 @@ impl Look {
         match self {
             Self::Head(amp) => amp.id(Form::Head),
             Self::Rig(amp) => amp.id(Form::Rig),
-            Self::Pedal(paint) => paint.id(),
+            Self::Pedal(stompbox) => stompbox.id(),
             Self::Cab(cab) => cab.id(),
         }
     }
@@ -170,7 +172,7 @@ impl Look {
         match self {
             Self::Head(amp) => amp.about(Form::Head),
             Self::Rig(amp) => amp.about(Form::Rig),
-            Self::Pedal(_) => "Pedal capture",
+            Self::Pedal(stompbox) => stompbox.stomp().about(),
             Self::Cab(cab) => cab.about(),
         }
     }
@@ -179,71 +181,12 @@ impl Look {
         let source = match self {
             Self::Head(amp) => amp.source(Form::Head),
             Self::Rig(amp) => amp.source(Form::Rig),
-            Self::Pedal(_) => {
-                return Art {
-                    name: "captured-pedal",
-                    source: include_str!("pedal.wgsl"),
-                };
-            }
+            Self::Pedal(stompbox) => return stompbox.art(),
             Self::Cab(cab) => return cab.art(),
         };
         Art {
             name: self.id(),
             source,
-        }
-    }
-}
-
-/// The colour of a stompbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Paint {
-    Green,
-    Gold,
-    Black,
-    Orange,
-    Yellow,
-    Red,
-    Blue,
-    Silver,
-}
-
-impl Paint {
-    const ALL: [Self; 8] = [
-        Self::Green,
-        Self::Gold,
-        Self::Black,
-        Self::Orange,
-        Self::Yellow,
-        Self::Red,
-        Self::Blue,
-        Self::Silver,
-    ];
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Green => "pedal-green",
-            Self::Gold => "pedal-gold",
-            Self::Black => "pedal-black",
-            Self::Orange => "pedal-orange",
-            Self::Yellow => "pedal-yellow",
-            Self::Red => "pedal-red",
-            Self::Blue => "pedal-blue",
-            Self::Silver => "pedal-silver",
-        }
-    }
-
-    /// The enclosure and the lettering.
-    fn colors(self) -> (Finish, Vec3) {
-        let (light, dark) = (rgb(0xF6F1E4), rgb(0x0B0B0D));
-        match self {
-            Self::Green => (Finish::PowderCoat(rgb(0x5AA868)), dark),
-            Self::Gold => (Finish::MetalFlake(rgb(0xD9AE58)), dark),
-            Self::Black => (Finish::PowderCoat(rgb(0x1B1B1E)), light),
-            Self::Orange => (Finish::PowderCoat(rgb(0xE5702A)), dark),
-            Self::Yellow => (Finish::PowderCoat(rgb(0xE9BE2E)), dark),
-            Self::Red => (Finish::PowderCoat(rgb(0xB02A26)), light),
-            Self::Blue => (Finish::MetalFlake(rgb(0x2C5FAE)), light),
-            Self::Silver => (Finish::BrushedMetal(rgb(0xB9BCC2)), dark),
         }
     }
 }
@@ -279,13 +222,7 @@ struct Design {
     lamp: Vec3,
 }
 
-fn design(look: Look) -> Design {
-    let (amp, form) = match look {
-        Look::Head(amp) => (amp, Form::Head),
-        Look::Rig(amp) => (amp, Form::Rig),
-        Look::Cab(cab) => return cabs::design(cab),
-        Look::Pedal(paint) => return stompbox_design(paint),
-    };
+fn design(amp: Amp, form: Form) -> Design {
     let mut design = amp_design(amp);
     match (form, design.place) {
         (Form::Head, _) => {}
@@ -296,21 +233,6 @@ fn design(look: Look) -> Design {
         }
     }
     design
-}
-
-fn stompbox_design(paint: Paint) -> Design {
-    let (cover, ink) = paint.colors();
-    Design {
-        size: Vec2::new(116.0, pedal::LENGTH),
-        stand: 0.0,
-        corner: 6.0,
-        cover,
-        place: Place::Above,
-        panel: cover,
-        ink,
-        knob: KnobStyle::Fluted,
-        lamp: rgb(0xFF2A1A),
-    }
 }
 
 /// That of a head. Where its controls are above, the whole amp is a combo.
@@ -500,10 +422,12 @@ fn amp_design(amp: Amp) -> Design {
 
 /// The face of an effect that plays a capture of such gear.
 pub fn face(effect: &Descriptor, look: Look) -> Face {
-    let design = design(look);
-    if let Look::Pedal(_) = look {
-        return stompbox(effect, look, &design);
-    }
+    let design = match look {
+        Look::Head(amp) => design(amp, Form::Head),
+        Look::Rig(amp) => design(amp, Form::Rig),
+        Look::Cab(cab) => cabs::design(cab),
+        Look::Pedal(stompbox) => return stompbox.face(effect),
+    };
     let Design {
         size, stand, ink, ..
     } = design;
@@ -532,33 +456,4 @@ pub fn face(effect: &Descriptor, look: Look) -> Face {
     builder.led(-end, y, 3.2, design.lamp);
     builder.footswitch(end, y, 6.0);
     builder.finish_with(60.0, design.corner, design.cover, look.art())
-}
-
-fn stompbox(effect: &Descriptor, look: Look, design: &Design) -> Face {
-    let mut builder = Builder::new(design.size);
-    let ink = design.ink;
-    // The tone controls next to the gain, everything else below.
-    let top = effect.params.len().div_ceil(2);
-    for (param, spec) in effect.params.iter().enumerate() {
-        let (row, column) = (param / top, param % top);
-        let count = if row == 0 {
-            top
-        } else {
-            effect.params.len() - top
-        };
-        let x = (column as f32 - (count - 1) as f32 / 2.0) * 27.0;
-        let y = 21.0 + 30.0 * row as f32;
-        let text = &spec.name.to_uppercase();
-        let name = Name { param, text };
-        if is_switch(spec) {
-            builder.toggle(x, y, name, ink);
-        } else {
-            builder.bare_knob((x, y), 8.5, design.knob, name, ink);
-        }
-    }
-    let name = (Font::Michroma, Print::Ink, ink);
-    builder.title((0.0, 80.0), "CAPTURE", 5.6, name);
-    builder.led(0.0, 9.0, 1.8, design.lamp);
-    builder.footswitch(0.0, 106.0, 6.6);
-    builder.finish_with(pedal::THICKNESS, design.corner, design.cover, look.art())
 }

@@ -190,7 +190,18 @@ comes with the application, what imported presets brought, and what the player a
   an amp, so unless one clearly says that it is a full rig, Tonebench plays noise through
   it: a speaker lets next to nothing through above 7 kHz (`speaker.rs` in
   `tonebench-captures`).
-- Only what the player added can be removed. It is moved to `captures/deleted`, can be
+- **Pedals** can be captured if what they do to a note depends on that note and what came
+  right before it: overdrives, distortions, fuzzes, compressors, equalizers, boosts, and
+  a wah that is left in one position. Those sections have **Add model** as well. Echoes,
+  reverbs, modulation and gates do not, as a NAM model knows no more than the last
+  0.1 s or so and has nothing that moves by itself.
+- What is added in such a section stays there, whatever the file says it is: it goes into
+  a folder of its own, such as `captures/fuzzes`. Other captures that say they are of a
+  pedal are sorted by its name. A `.tonebench` file notes the sections in
+  `sections.toml`.
+- **Normalize** is off for a pedal at first and on for an amp. How loud a pedal was set
+  decides how hard it drives what follows.
+- Only what the player added can be removed. It is moved to `deleted` next to it, can be
   put back, and is asked about if a preset plays it.
 - Presets go on storing a path and hash. Files elsewhere are played from where they are
   and are not listed.
@@ -235,6 +246,8 @@ The interface is a main feature, not a skin over the engine.
 - A NAM block looks like the kind of amp that was captured: its covering, cloth,
   panel and knobs (`gear/amps`). What the file says about itself tells which, then
   its name and folder. If nothing does, it is a head with glowing tubes.
+- A captured pedal is drawn as a stompbox (`gear/amps/stomp.rs`). A strip of light on it
+  shows what its kind does to a note. Drives take the colour of the pedal they are of.
 - A captured head is drawn as a head. One with its cabinet shows its speakers, as a combo
   or a stack, so that it is plain whether a cab has to follow.
 - Its knobs are those of an amp: gain, bass, mid, treble and volume. The tone controls

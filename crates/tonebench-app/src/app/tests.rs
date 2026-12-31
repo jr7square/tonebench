@@ -27,7 +27,7 @@ use super::{
     library::models::{Gear, Purpose},
     offscreen::Harness,
 };
-use crate::gear::{self, Amp, Cab, Look};
+use crate::gear::{self, Amp, Cab, Look, Paint, Stomp};
 
 const SCALE: f32 = 1.6;
 
@@ -383,7 +383,7 @@ fn a_capture_is_chosen_saved_and_opened_again() {
     };
     assert_eq!(need.extension, "nam");
     // Without a library, there is no list for it to go to.
-    let chosen = Done::Chosen(vec![capture()], purpose);
+    let chosen = Done::Chosen(vec![capture()], None, purpose);
     harness.shell.files.answer(chosen);
     harness.settle().unwrap();
     let id = id(&harness, 1);

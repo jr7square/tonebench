@@ -69,6 +69,7 @@ use self::{
     tempo::Tempo,
     tuner::Tuner,
 };
+use crate::gear::Stomp;
 use crate::motion::{Input, Intent};
 
 /// Longest animation step, so that a hiccup does not make things jump.
@@ -813,7 +814,11 @@ impl Shell {
             Lane::Branch(split, _) => Some(split),
         };
         let mut around = std::iter::successors(outer(&id), outer);
-        inside.iter().any(|block| block.effect.id == "nam")
+        let is_amp = |block: &session::Block| {
+            let model = self.model_of(block.id);
+            block.effect.id == "nam" && model.is_none_or(|model| Stomp::of(model.kind).is_none())
+        };
+        inside.iter().any(is_amp)
             && !inside.iter().any(|block| self.session.is_spread(block.id))
             && !around.any(|split| self.session.is_spread(split))
     }
