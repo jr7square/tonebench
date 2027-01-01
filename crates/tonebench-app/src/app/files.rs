@@ -15,6 +15,7 @@ use std::{
 };
 
 use eframe::egui;
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use tempfile::TempPath;
 use tonebench_engine::{Preset, PresetError};
 
@@ -538,7 +539,10 @@ impl Files {
 
     /// Shows a native dialog. This must be called on the main thread, as some
     /// systems insist, but does not wait for the player.
-    pub fn show(&mut self, ctx: &egui::Context, dialog: Dialog, window: &eframe::Frame) {
+    pub fn show<W>(&mut self, ctx: &egui::Context, dialog: Dialog, window: &W)
+    where
+        W: HasWindowHandle + HasDisplayHandle,
+    {
         type Answer = fn(PathBuf) -> Done;
         let mut picker = rfd::AsyncFileDialog::new().set_parent(window);
         let preset: &[&str] = &[EXTENSION];

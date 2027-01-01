@@ -281,6 +281,12 @@ impl Controller {
         &self.blocks
     }
 
+    /// The sample rate it was made for.
+    #[must_use]
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// Frees effects the audio thread has finished with and puts loaded files
     /// to use. Call it regularly, for example once per UI frame.
     pub fn collect(&mut self) {

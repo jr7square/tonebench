@@ -121,6 +121,8 @@ pub struct Store {
     /// Where the application keeps everything. Nothing is kept without it.
     pub folder: Option<PathBuf>,
     writer: Option<Writer>,
+    /// Gains to write in place of the current ones, which belong to something else.
+    kept_gains: Option<[f32; 2]>,
 }
 
 /// Writes in the background, in order.
@@ -158,6 +160,7 @@ impl Store {
                 settings,
                 problem: None,
                 folder,
+                kept_gains: None,
             },
             Err(problem) => Self {
                 problem: Some(problem),
@@ -167,11 +170,25 @@ impl Store {
         }
     }
 
+    /// Leaves the saved gains as they are from now on, whatever happens to them here.
+    pub fn keep_gains(&mut self) {
+        self.kept_gains = Some([self.settings.input_gain, self.settings.output_gain]);
+    }
+
+    fn lasting(&self) -> Settings {
+        let mut settings = self.settings.clone();
+        if let Some([input, output]) = self.kept_gains {
+            settings.input_gain = input;
+            settings.output_gain = output;
+        }
+        settings
+    }
+
     /// Writes what has changed in the settings, in the background.
     pub fn save(&self) {
         if let Some(writer) = &self.writer
             && let Some(queue) = &writer.queue
-            && queue.send(self.settings.clone()).is_ok()
+            && queue.send(self.lasting()).is_ok()
         {
             writer.waiting.update(|waiting| waiting + 1);
         }

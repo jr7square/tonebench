@@ -288,6 +288,15 @@ impl Shell {
     /// The tap button with its beat light and the tempo, in one frame. With
     /// `wide`, there is room to say what is tapped.
     pub(super) fn tempo_controls(&mut self, ui: &mut Ui, wide: bool) {
+        let given = self.tempo_is_given;
+        let controls = ui.add_enabled_ui(!given, |ui| self.own_tempo(ui, wide));
+        if given {
+            let response = controls.response.interact(egui::Sense::hover());
+            response.on_hover_text("The tempo of your project");
+        }
+    }
+
+    fn own_tempo(&mut self, ui: &mut Ui, wide: bool) {
         let shown = self.shown_tempo();
         self.tempo.light = self.beat_light(ui.ctx(), shown);
         let frame = ui.painter().add(egui::Shape::Noop);

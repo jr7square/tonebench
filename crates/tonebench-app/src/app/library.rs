@@ -263,7 +263,8 @@ impl Shell {
     /// Keeps a copy of the chain on disk while it has unsaved edits, so that a
     /// crash costs a second of work at most.
     pub(super) fn guard(&mut self, ctx: &egui::Context, now: f64) {
-        if self.files.library().is_none() || self.is_closing() {
+        // The project of a host has the chain in it.
+        if self.files.library().is_none() || self.is_closing() || self.hosted {
             return;
         }
         let library = &mut self.library;

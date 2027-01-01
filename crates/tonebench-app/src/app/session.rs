@@ -176,6 +176,18 @@ impl Snapshot {
     }
 }
 
+impl Snapshot {
+    /// Whether nothing but the tempo and what follows it has changed.
+    pub fn differs_only_in_tempo(&self, other: &Self) -> bool {
+        let mut retuned = self.clone();
+        retuned.tempo = other.tempo;
+        for block in &mut retuned.chain {
+            block.retune(other.tempo);
+        }
+        self.tempo != other.tempo && retuned == *other
+    }
+}
+
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
@@ -567,6 +579,26 @@ impl Session {
                 block.retune(tempo);
             }
         }
+    }
+
+    /// Takes over a tempo that is not the player's choice here, so it is nothing to
+    /// undo or to save.
+    pub fn follow_tempo(&mut self, tempo: f32) {
+        let tempo = sane_tempo(tempo);
+        for state in [&mut self.now, &mut self.committed, &mut self.saved] {
+            if state.tempo != tempo {
+                state.tempo = tempo;
+                for block in &mut state.chain {
+                    block.retune(tempo);
+                }
+            }
+        }
+    }
+
+    /// The sample rate of the engine.
+    #[must_use]
+    pub fn sample_rate(&self) -> f32 {
+        self.controller.sample_rate()
     }
 
     /// Whether anything follows the tempo.

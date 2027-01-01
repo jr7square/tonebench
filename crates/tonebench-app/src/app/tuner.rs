@@ -246,10 +246,12 @@ impl Shell {
         self.session.read_input(&mut tuner.samples);
         if !tuner.simulated {
             let live = self.audio.state == State::Live;
-            match self.audio.stats().filter(|_| live) {
-                Some(stats) => {
+            let stats = self.audio.stats().filter(|_| live);
+            let rate = stats.map(|stats| stats.format.sample_rate as f32);
+            match rate.or(self.hosted.then(|| self.session.sample_rate())) {
+                Some(rate) => {
                     let samples = std::mem::take(&mut tuner.samples);
-                    tuner.hear(stats.format.sample_rate as f32, &samples, now);
+                    tuner.hear(rate, &samples, now);
                     tuner.samples = samples;
                 }
                 None => tuner.detector = None,

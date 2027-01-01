@@ -26,7 +26,7 @@ use super::{
         panel::Panel,
     },
     sentence,
-    session::Snapshot,
+    session::{Session, Snapshot},
 };
 use crate::gear::{self, Look, Stomp};
 
@@ -171,6 +171,42 @@ impl Document {
         self.renaming = true;
     }
 
+    /// What these edits belong to.
+    pub(super) fn of_draft(draft: &Draft) -> Self {
+        let name = &draft.preset.name;
+        match (&draft.source, &draft.text) {
+            (Some(path), Some(text)) => Self::saved(name, path.clone(), text.clone()),
+            _ => Self {
+                name: name.clone(),
+                ..Self::default()
+            },
+        }
+    }
+
+    /// The chain with what it belongs to.
+    pub(super) fn to_draft(&self, session: &Session) -> Draft {
+        Draft {
+            // The format has no way to write other paths.
+            source: (self.path())
+                .filter(|path| path.to_str().is_some())
+                .map(Path::to_owned),
+            text: self.file.as_ref().map(|file| file.text.clone()),
+            preset: session.preset(&self.name),
+        }
+    }
+
+    /// Stops waiting for answers that can no longer come, because what was asked is
+    /// gone.
+    pub fn forget_answers(&mut self) {
+        let old = std::mem::take(self);
+        *self = Self {
+            name: old.name,
+            file: old.file,
+            draft: old.draft,
+            ..Self::default()
+        };
+    }
+
     fn saved(name: &str, path: PathBuf, text: String) -> Self {
         Self {
             name: display_name(name).unwrap_or_else(|| stem(&path)),
@@ -178,6 +214,22 @@ impl Document {
             ..Self::default()
         }
     }
+}
+
+/// Loads edits, and knows afterwards how they differ from what was saved.
+pub(super) fn load_draft(session: &mut Session, draft: &Draft) -> Result<(), Error> {
+    // Compare with what was saved, not with the edits.
+    let saved = draft
+        .text
+        .as_ref()
+        .and_then(|text| Preset::from_toml(text).ok());
+    let mark = match saved {
+        Some(saved) if session.load(&saved).is_ok() => session.snapshot().clone(),
+        _ => Mark::default(),
+    };
+    session.load(&draft.preset)?;
+    session.mark_saved(mark);
+    Ok(())
 }
 
 impl Shell {
@@ -404,45 +456,20 @@ impl Shell {
         let worth_keeping = self.files.library().is_some()
             && self.session.is_modified()
             && !self.session.chain().is_empty();
-        worth_keeping.then(|| Draft {
-            // The format has no way to write other paths.
-            source: (self.document.path())
-                .filter(|path| path.to_str().is_some())
-                .map(Path::to_owned),
-            text: self.document.file.as_ref().map(|file| file.text.clone()),
-            preset: self.session.preset(&self.document.name),
-        })
+        worth_keeping.then(|| self.document.to_draft(&self.session))
     }
 
     /// Goes on with edits that were set aside.
     pub(super) fn resume(&mut self, ctx: &egui::Context, id: u64, draft: &Draft) {
-        let Draft {
-            source,
-            text,
-            preset,
-        } = draft;
-        let document = match (source, text) {
-            (Some(path), Some(text)) => Document::saved(&preset.name, path.clone(), text.clone()),
-            _ => Document {
-                name: preset.name.clone(),
-                ..Document::default()
-            },
-        };
-        if let Err(error) = self.replace_chain(ctx, preset, document) {
+        let document = Document::of_draft(draft);
+        if let Err(error) = self.replace_chain(ctx, &draft.preset, document) {
             self.notify(ctx, format!("Cannot bring back the edits. {error}"));
             return;
         }
         self.drawer = None;
         self.document.draft = Some(id);
-        // Compare with what was saved, not with the edits.
-        let saved = text.as_ref().and_then(|text| Preset::from_toml(text).ok());
-        let mark = match saved {
-            Some(saved) if self.session.load(&saved).is_ok() => self.mark(),
-            _ => Mark::default(),
-        };
         // It has just worked.
-        let _ = self.session.load(preset);
-        self.session.mark_saved(mark);
+        let _ = load_draft(&mut self.session, draft);
     }
 
     /// Stops the window from closing while there is unsaved work.

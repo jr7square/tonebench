@@ -209,6 +209,10 @@ impl Shell {
 
     /// The part of the top bar about audio, from right to left.
     pub(super) fn audio_status(&mut self, ui: &mut Ui) {
+        if self.hosted {
+            self.levels(ui);
+            return;
+        }
         let ports = self.store.settings.ports.as_ref();
         let listening = ports.is_some_and(|ports| ports.output.is_none());
         let latency = self.audio.stats().map(|stats| milliseconds(&stats));
@@ -283,7 +287,7 @@ impl Shell {
             gain: &mut settings.output_gain,
             range: OUTPUT_GAINS,
             // Quiet, because a double click must never be a shock.
-            home: FIRST_OUTPUT_GAIN,
+            home: if self.hosted { 0.0 } else { FIRST_OUTPUT_GAIN },
             lit_from: *OUTPUT_GAINS.start(),
             hint: "How loud everything is",
         };

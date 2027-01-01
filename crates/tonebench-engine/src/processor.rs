@@ -104,6 +104,12 @@ impl Processor {
         self.safety = on;
     }
 
+    /// Samples by which the chain delays what goes through it.
+    #[must_use]
+    pub fn latency(&self) -> usize {
+        chain::latency(&self.slots)
+    }
+
     /// Processes two channels in place. Extra samples in the longer channel
     /// are left untouched.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {

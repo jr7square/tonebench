@@ -13,6 +13,7 @@ mod document;
 mod drawer;
 pub mod effects;
 pub mod files;
+pub mod hosted;
 pub mod keys;
 pub mod lanes;
 pub mod latency;
@@ -131,6 +132,11 @@ pub struct Shell {
     title: String,
     /// Whether to start again after closing.
     restarting: bool,
+    /// Whether this is a plugin, in another program that has the audio devices and
+    /// keeps the chain in its own project.
+    hosted: bool,
+    /// Whether that program decides about the tempo.
+    tempo_is_given: bool,
 }
 
 struct Notice {
@@ -198,6 +204,8 @@ impl Shell {
             collect_at: None,
             title: String::new(),
             restarting: false,
+            hosted: false,
+            tempo_is_given: false,
         }
     }
 
@@ -722,6 +730,7 @@ impl Shell {
                     }
                 }
             }
+            Command::Tap if self.tempo_is_given => {}
             Command::Tap => self.tap(ctx, None),
             Command::Follow => {
                 if let Some((id, param)) = knob {
@@ -730,6 +739,7 @@ impl Shell {
             }
             Command::Zoom(steps) => self.zoom(steps),
             Command::Fit => self.stage.view.show_all(),
+            Command::Audio if self.hosted => {}
             Command::Audio => self.open_audio_panel(ctx),
             Command::Tuner => self.toggle_tuner(ctx),
             Command::Help => self.popup = Some(Popup::Help),
@@ -974,7 +984,7 @@ impl eframe::App for Window {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.shell.ui(ui);
         if let Some(dialog) = self.shell.take_dialog() {
-            self.shell.files.show(ui.ctx(), dialog, frame);
+            self.shell.files.show(ui.ctx(), dialog, &*frame);
         }
     }
 
