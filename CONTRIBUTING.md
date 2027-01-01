@@ -44,6 +44,23 @@ GPLv3. The tests play through the SDK's sample driver if it is installed. Withou
 `DOCS_RS=1 cargo clippy --target x86_64-pc-windows-msvc -p tonebench-audio --features asio`
 checks the code on any system.
 
+## The plugin
+
+`crates/tonebench-plugin` is the same board as a VST3 and CLAP plugin. It is
+experimental. To build it on Linux and put it where recording programs look:
+
+```sh
+cargo build --release -p tonebench-plugin
+packaging/plugin.sh target/release/libtonebench_plugin.so x86_64-unknown-linux-gnu out
+mkdir -p ~/.vst3 ~/.clap
+cp -r out/Tonebench.vst3 ~/.vst3/
+cp out/Tonebench.clap ~/.clap/
+```
+
+Close the recording program first: replacing a plugin that is in use crashes it.
+`pluginval` checks the VST3 and `clap-validator` the CLAP. VST is a registered
+trademark of Steinberg Media Technologies GmbH.
+
 ## Adding an effect
 
 Implement `Effect` in `crates/tonebench-dsp/src`, add its `Descriptor` to the

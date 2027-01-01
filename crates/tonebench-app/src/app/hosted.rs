@@ -433,6 +433,23 @@ mod tests {
     }
 
     #[test]
+    fn captures_are_there_from_the_start_and_their_delay_is_known() {
+        use crate::app::library::{folder::presets_folder, starter};
+        let root = tempfile::tempdir().unwrap();
+        starter::install(root.path()).unwrap();
+        let path = presets_folder(root.path()).join("Edge of Breakup.toml");
+        let (preset, _) = crate::app::files::read(&path).unwrap();
+        let rig = Rig::default();
+        rig.load(&preset).unwrap();
+        // The captures were made at 48 kHz.
+        assert_eq!(rig.start(48_000.0).latency(), 0);
+        assert!(!rig.is_busy());
+        let processor = rig.start(44_100.0);
+        assert!(!rig.is_busy());
+        assert!(processor.latency() > 0);
+    }
+
+    #[test]
     fn follows_the_host_without_a_window() {
         let (rig, mut processor) = rig();
         let empty = Rig::default().save();

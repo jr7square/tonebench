@@ -176,6 +176,15 @@ impl Shell {
     /// Whoever taps `on` a pedal expects to hear it there, so that begins to follow
     /// the tempo if it did not.
     pub(super) fn tap(&mut self, ctx: &egui::Context, on: Option<BlockId>) {
+        if self.tempo_is_given {
+            // There is nothing to tap, but the pedal can follow what is given.
+            if let Some(id) = on {
+                self.session.commit();
+                self.start_following(id);
+                self.session.commit();
+            }
+            return;
+        }
         let now = ctx.input(|i| i.time);
         self.tempo.waiting = None;
         self.tempo.beat = now;
