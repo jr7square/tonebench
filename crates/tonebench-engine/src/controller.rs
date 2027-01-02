@@ -666,6 +666,7 @@ impl Controller {
                     .map(|(spec, value)| (spec.id.to_owned(), *value))
                     .collect(),
                 notes: BTreeMap::new(),
+                midi_bypass: None,
                 a: self.save(Lane::Branch(block.id, Side::A)),
                 b: self.save(Lane::Branch(block.id, Side::B)),
             })

@@ -12,11 +12,14 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MAX_DEPTH, SPLIT};
+use crate::{MAX_DEPTH, MidiBinding, SPLIT};
 
-/// Written format. Version 2 had no mono blocks, and version 1 no lanes, tempo and
-/// notes either.
-const VERSION: u32 = 3;
+/// How many snapshots (scenes) a preset can hold.
+pub const SNAPSHOT_COUNT: usize = 4;
+
+/// Written format. Version 3 had no snapshots or MIDI bindings, version 2 had no mono blocks,
+/// and version 1 no lanes, tempo and notes either.
+const VERSION: u32 = 4;
 const OLDEST_VERSION: u32 = 1;
 
 /// Why a preset could not be read or written.
@@ -37,6 +40,9 @@ pub enum PresetError {
     /// Splits are nested deeper than [`MAX_DEPTH`].
     #[error("splits are nested more than {MAX_DEPTH} deep")]
     TooDeep,
+    /// More snapshots than [`SNAPSHOT_COUNT`].
+    #[error("a preset holds at most {SNAPSHOT_COUNT} snapshots")]
+    TooManySnapshots,
     /// The preset file could not be read or written.
     #[error("cannot access {}: {reason}", path.display())]
     Io {
@@ -57,9 +63,49 @@ pub struct Preset {
     /// Beats per minute, for synced times.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tempo: Option<f32>,
+    /// Index of the active snapshot (`0..SNAPSHOT_COUNT`), when snapshots are present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_snapshot: Option<usize>,
+    /// Saved snapshots within this preset, recalling bypass states and knob settings
+    /// without replacing the chain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots: Vec<PresetSnapshot>,
     /// Blocks from input to output.
     #[serde(default)]
     pub blocks: Vec<PresetBlock>,
+}
+
+/// One saved snapshot (scene) inside a [`Preset`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetSnapshot {
+    /// Slot index (`0..SNAPSHOT_COUNT`). If omitted, uses the list position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
+    /// Display name, or empty for the slot number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Beats per minute in this snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tempo: Option<f32>,
+    /// State of each block in pre-order chain traversal order.
+    #[serde(default)]
+    pub blocks: Vec<PresetBlockState>,
+}
+
+/// Saved bypass, knob values, and note lengths for one block in a [`PresetSnapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetBlockState {
+    /// Whether the block is switched off.
+    #[serde(default)]
+    pub bypassed: bool,
+    /// Values by parameter identifier. Missing ones keep the block's value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, f32>,
+    /// Note lengths by parameter identifier, for parameters that follow the tempo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<String, String>,
 }
 
 /// The part of a preset that every version has.
@@ -90,6 +136,9 @@ pub struct PresetBlock {
     /// tempo, such as `1/8.`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub notes: BTreeMap<String, String>,
+    /// MIDI message that toggles or switches this block's bypass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_bypass: Option<MidiBinding>,
     /// Blocks in lane A, if this is a split.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub a: Vec<PresetBlock>,
@@ -118,6 +167,8 @@ impl Preset {
             version: VERSION,
             name: name.to_owned(),
             tempo: None,
+            active_snapshot: None,
+            snapshots: Vec::new(),
             blocks,
         }
     }
@@ -145,8 +196,11 @@ impl Preset {
         self.version = VERSION;
     }
 
-    /// Checks that lanes are where they can be.
+    /// Checks that lanes and snapshots are valid.
     pub(crate) fn check(&self) -> Result<(), PresetError> {
+        if self.snapshots.len() > SNAPSHOT_COUNT {
+            return Err(PresetError::TooManySnapshots);
+        }
         fn check(blocks: &[PresetBlock], depth: usize) -> Result<(), PresetError> {
             for block in blocks {
                 if block.effect == SPLIT.id {

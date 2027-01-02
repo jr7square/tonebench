@@ -13,7 +13,7 @@ use eframe::egui::{
     vec2,
 };
 use tonebench_dsp::ParamSpec;
-use tonebench_engine::{BlockId, Lane, SPLIT, Side};
+use tonebench_engine::{BlockId, CcMode, Lane, MidiBinding, SPLIT, Side};
 
 use super::{
     Shell, block_widget,
@@ -24,6 +24,7 @@ use super::{
     knob_widget,
     lanes::{self, Routed as _},
     library::models::{Gear, shorten},
+    midi::LearnTarget,
     note_panel,
     notes::{self, Note},
     sentence,
@@ -262,6 +263,7 @@ impl Shell {
         }
         if self.session.chain().is_empty() {
             self.empty_board(&ctx, clear);
+            self.midi_learn_banner(&ctx, clear);
             return;
         }
         self.tapes(ui, clear);
@@ -270,6 +272,7 @@ impl Shell {
             self.landing_marks(ui, clear);
             return;
         }
+        self.snapshot_bar(&ctx, clear);
         if let Some(id) = self.selected
             && let Some(rect) = self.stage.block_rect(id)
         {
@@ -292,6 +295,7 @@ impl Shell {
         self.show_chooser(&ctx);
         self.footswitch_hint(&ctx, clear);
         self.zoom_controls(&ctx, clear);
+        self.midi_learn_banner(&ctx, clear);
     }
 
     /// Outlines the places where gear being dragged would land.
@@ -429,6 +433,11 @@ impl Shell {
             possible.err().map(|error| sentence(&error))
         };
         let mut command = None;
+        let mut toggle_learn = false;
+        let mut toggle_cc_mode = false;
+        let mut clear_midi = false;
+        let midi_binding = block.midi_bypass;
+        let is_learning = self.midi.learning == Some(LearnTarget::BlockBypass(id));
         // From far away it would cover other gear, so it goes into the corner if there
         // is room next to the zoom buttons.
         let (position, pivot) = if self.stage.is_far() && clear.width() >= WITH_ZOOM {
@@ -463,9 +472,101 @@ impl Shell {
                             });
                         }
                     }
+                    if is_learning {
+                        let btn = ui.add(
+                            egui::Button::new(
+                                RichText::new("MIDI\u{2026}")
+                                    .font(style::strong(11.5))
+                                    .color(style::ACCENT),
+                            )
+                            .min_size(vec2(48.0, 34.0)),
+                        );
+                        if btn
+                            .on_hover_text("Waiting for MIDI — click to cancel")
+                            .clicked()
+                        {
+                            toggle_learn = true;
+                        }
+                    } else if let Some(binding) = midi_binding {
+                        let mode_hint = match binding {
+                            MidiBinding::Cc {
+                                mode: CcMode::Switch,
+                                ..
+                            } => "On/Off (0-63 / 64-127)",
+                            MidiBinding::Cc {
+                                mode: CcMode::Toggle,
+                                ..
+                            } => "Toggle",
+                            _ => "Toggle",
+                        };
+                        let btn = ui.add(
+                            egui::Button::new(
+                                RichText::new(binding.short_label())
+                                    .font(style::strong(11.5))
+                                    .color(style::ACCENT),
+                            )
+                            .min_size(vec2(48.0, 34.0)),
+                        );
+                        let btn = btn.on_hover_ui(|ui| {
+                            ui.label(format!("MIDI bypass: {binding}"));
+                            ui.weak(format!(
+                                "{mode_hint} \u{b7} Click to re-learn, right-click for options"
+                            ));
+                        });
+                        if btn.clicked() {
+                            toggle_learn = true;
+                        }
+                        btn.context_menu(|ui| {
+                            if ui.button("Re-learn MIDI\u{2026}").clicked() {
+                                toggle_learn = true;
+                                ui.close();
+                            }
+                            if let MidiBinding::Cc { mode, .. } = binding {
+                                let label = match mode {
+                                    CcMode::Toggle => "Switch to On/Off mode (0-63 / 64-127)",
+                                    CcMode::Switch => "Switch to Toggle mode (momentary)",
+                                };
+                                if ui.button(label).clicked() {
+                                    toggle_cc_mode = true;
+                                    ui.close();
+                                }
+                            }
+                            if ui.button("Clear MIDI").clicked() {
+                                clear_midi = true;
+                                ui.close();
+                            }
+                        });
+                    } else {
+                        let btn = icon_button(ui, Icon::Midi, "MIDI learn bypass", "", true);
+                        if btn.clicked() {
+                            toggle_learn = true;
+                        }
+                    }
                 });
             });
         });
+        if toggle_learn {
+            let target = LearnTarget::BlockBypass(id);
+            self.midi.learning = if self.midi.learning == Some(target) {
+                None
+            } else {
+                Some(target)
+            };
+            ctx.request_repaint();
+        }
+        if toggle_cc_mode && let Some(binding) = midi_binding {
+            self.session.commit();
+            self.session
+                .set_midi_bypass(id, Some(binding.with_toggled_mode()));
+            self.session.commit();
+            ctx.request_repaint();
+        }
+        if clear_midi {
+            self.session.commit();
+            self.session.set_midi_bypass(id, None);
+            self.session.commit();
+            ctx.request_repaint();
+        }
         if let Some(command) = command {
             self.run(ctx, command);
         }
@@ -709,6 +810,11 @@ impl Shell {
             Some(Popup::Audio(panel)) => {
                 if let Some(panel) = self.audio_panel(ctx, panel) {
                     self.popup = Some(Popup::Audio(panel));
+                }
+            }
+            Some(Popup::Midi) => {
+                if !self.midi_panel(ctx) {
+                    self.popup = Some(Popup::Midi);
                 }
             }
             Some(Popup::Library(panel)) => {

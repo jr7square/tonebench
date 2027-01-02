@@ -123,6 +123,8 @@ pub enum Popup {
     Help,
     /// Audio settings.
     Audio(AudioPanel),
+    /// MIDI input and control mappings.
+    Midi,
     /// The presets.
     Library(Panel),
     /// There is unsaved work.
@@ -448,6 +450,13 @@ impl Shell {
         }
         self.selected = None;
         self.editing = None;
+        self.renaming_snapshot = None;
+        if matches!(
+            self.midi.learning,
+            Some(super::midi::LearnTarget::BlockBypass(_))
+        ) {
+            self.midi.learning = None;
+        }
         Ok(())
     }
 

@@ -435,7 +435,7 @@ fn presets_keep_lanes_tempo_and_notes() {
     let path = folder.0.join("lanes.toml");
     preset.write(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("version = 3"), "{text}");
+    assert!(text.starts_with("version = 4"), "{text}");
     // Files in lanes are relative too, at any depth, so the folder can move.
     let relative = text.matches("path = \"captures/a\"").count();
     assert_eq!(relative, 2, "{text}");

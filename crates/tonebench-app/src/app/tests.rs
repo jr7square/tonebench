@@ -3,6 +3,7 @@
 mod drawer;
 #[cfg(target_os = "linux")]
 mod live;
+mod midi;
 mod models;
 mod overview;
 mod rig;

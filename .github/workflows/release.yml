@@ -65,7 +65,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev
 
       - run: rustup toolchain install stable --profile minimal
 
@@ -145,6 +145,7 @@ jobs:
         run: |
           for image in ubuntu:22.04 debian:12; do
             docker run --rm -v "$PWD:/packed:ro" "$image" sh -euc '
+              apt-get update -qq && apt-get install -y -qq libasound2 > /dev/null
               tar -xzf "/packed/$1" -C /tmp --strip-components=1
               /tmp/tonebench-app --version
               /tmp/tonebench list > /dev/null

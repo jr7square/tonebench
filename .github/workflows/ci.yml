@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev pipewire pipewire-jack mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libjack-jackd2-dev pipewire pipewire-jack mesa-vulkan-drivers
       - run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
