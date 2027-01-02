@@ -1,9 +1,23 @@
 <div align="center">
 
-# Tonebench
+<img src="packaging/tonebench.svg" alt="" width="128">
+
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/title-dark.svg">
+    <img src="docs/title-light.svg" alt="Tonebench" width="420">
+  </picture>
+</h1>
 
 **A free, open source guitar rig for your computer.**<br>
 Build a pedalboard, pick an amp and a cab, and play, on its own or inside your DAW.
+
+[![Release](https://img.shields.io/github/v/release/jr7square/tonebench?include_prereleases&label=release&color=8a5cf0)](https://github.com/jr7square/tonebench/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/jr7square/tonebench/ci.yml?branch=main&label=build)](https://github.com/jr7square/tonebench/actions/workflows/ci.yml?query=branch%3Amain)
+[![Downloads](https://img.shields.io/github/downloads/jr7square/tonebench/total?color=2f9fd0)](https://github.com/jr7square/tonebench/releases)
+[![License](https://img.shields.io/badge/license-MIT-2ea88a)](#license)<br>
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)
+![Formats](https://img.shields.io/badge/formats-Standalone%20%7C%20VST3%20%7C%20CLAP-555)
 
 [**Download**](https://github.com/jr7square/tonebench/releases) ·
 [Listen](#listen) ·
