@@ -85,6 +85,21 @@ jobs:
       - if: runner.os == 'Windows'
         run: cargo +stable build --release --locked -p tonebench-app -p tonebench-cli --features tonebench-app/asio
 
+      # Apart from the app, or it would get ASIO and its license on Windows too.
+      - name: Build the plugin
+        run: cargo +stable build --release --locked -p tonebench-plugin
+      - name: Pack and check the plugin
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) library=libtonebench_plugin.so ;;
+            macOS) library=libtonebench_plugin.dylib ;;
+            Windows) library=tonebench_plugin.dll ;;
+          esac
+          packaging/plugin.sh "target/release/$library" "$TARGET" plugins
+          cp packaging/PLUGINS.txt plugins/
+          packaging/check-plugin.sh plugins
+
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -98,6 +113,7 @@ jobs:
             cp target/release/tonebench-app "$stage/"
           fi
           cp crates/tonebench-app/assets/starter/CREDITS.txt "$stage/"
+          cp -R plugins "$stage/"
           mkdir "$stage/font-licenses"
           cp crates/tonebench-app/assets/fonts/*-OFL.txt "$stage/font-licenses/"
           cp crates/tonebench-app/src/app/fonts/OFL.txt "$stage/font-licenses/Interface-OFL.txt"
@@ -115,6 +131,7 @@ jobs:
           $stage = "tonebench-$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item target/release/tonebench-app.exe, target/release/tonebench.exe, LICENSE, packaging/WINDOWS-LICENSE.txt, packaging/GPL-3.0.txt, README.md, crates/tonebench-app/assets/starter/CREDITS.txt -Destination $stage
+          Copy-Item plugins -Destination $stage -Recurse
           $fonts = New-Item -ItemType Directory -Path "$stage/font-licenses"
           Copy-Item crates/tonebench-app/assets/fonts/*-OFL.txt -Destination $fonts
           Copy-Item crates/tonebench-app/src/app/fonts/OFL.txt -Destination "$fonts/Interface-OFL.txt"
@@ -131,6 +148,10 @@ jobs:
               tar -xzf "/packed/$1" -C /tmp --strip-components=1
               /tmp/tonebench-app --version
               /tmp/tonebench list > /dev/null
+              HOME=/tmp/home /tmp/install.sh
+              for plugin in /tmp/home/.clap/Tonebench.clap /tmp/home/.vst3/Tonebench.vst3/Contents/x86_64-linux/Tonebench.so; do
+                if ldd -r "$plugin" 2>&1 | grep -E "not found|undefined"; then exit 1; fi
+              done
             ' sh "$archive"
           done
 
@@ -140,7 +161,9 @@ jobs:
         run: |
           mkdir packed
           tar -xzf "$archive" -C packed --strip-components=1
-          codesign --verify --strict packed/Tonebench.app
+          for bundle in Tonebench.app plugins/Tonebench.vst3 plugins/Tonebench.clap; do
+            codesign --verify --strict "packed/$bundle"
+          done
           plutil -lint packed/Tonebench.app/Contents/Info.plist
           packed/Tonebench.app/Contents/MacOS/tonebench-app --version
           packed/tonebench list > /dev/null
@@ -151,6 +174,9 @@ jobs:
         run: |
           Expand-Archive "$env:archive" packed
           $folder = (Get-ChildItem packed -Directory).FullName
+          foreach ($file in "Tonebench.vst3/Contents/x86_64-win/Tonebench.vst3", "Tonebench.clap", "PLUGINS.txt") {
+            if (-not (Test-Path -PathType Leaf "$folder/plugins/$file")) { throw "$file is missing" }
+          }
           foreach ($run in @(@("tonebench-app.exe", "--version"), @("tonebench.exe", "list"))) {
             $process = Start-Process "$folder/$($run[0])" $run[1] -Wait -PassThru -NoNewWindow
             if ($process.ExitCode -ne 0) { throw "$($run[0]) ended with $($process.ExitCode)" }

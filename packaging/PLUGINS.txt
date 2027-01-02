@@ -1,0 +1,36 @@
+Tonebench as a plugin
+=====================
+
+Tonebench.vst3 and Tonebench.clap are the same pedalboard as the app, for use inside of a
+recording program (DAW). They are new and experimental. Most programs need only one of the
+two: take the VST3 if you are not sure.
+
+Close your recording program, copy the plugin into the folder below, start the program
+again and let it scan for plugins. Create the folder if it is not there.
+
+Windows
+  Tonebench.vst3   C:\Program Files\Common Files\VST3
+  Tonebench.clap   C:\Program Files\Common Files\CLAP
+
+macOS (Library is hidden: in the Finder, choose Go, Go to Folder)
+  Tonebench.vst3   ~/Library/Audio/Plug-Ins/VST3
+  Tonebench.clap   ~/Library/Audio/Plug-Ins/CLAP
+  The plugins are not signed. If macOS blocks them, run this in Terminal:
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Tonebench.vst3
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/CLAP/Tonebench.clap
+
+Linux (install.sh does this for you)
+  Tonebench.vst3   ~/.vst3
+  Tonebench.clap   ~/.clap
+
+Using it
+  Put it on the track with your guitar and turn on input monitoring for that track, or
+  you will not hear it while you play. Input, output and buffer size belong to the
+  recording program, and the tempo follows the song. Presets and captures are shared with
+  the app, and the project remembers the board.
+
+  If the guitar sounds like static in Ardour on Linux, another microphone may be setting
+  the pace. Disconnect it from Ardour, or unplug it.
+
+The plugins are under the MIT License, see LICENSE. They contain no ASIO code.
+VST is a registered trademark of Steinberg Media Technologies GmbH.

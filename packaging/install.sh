@@ -28,6 +28,16 @@ StartupWMClass=tonebench
 Categories=AudioVideo;Audio;
 Terminal=false
 EOF
+if [ -e plugins/Tonebench.clap ]; then
+    # Renamed into place, so that a recording program that has them open goes on.
+    vst3="$HOME/.vst3/Tonebench.vst3/Contents/x86_64-linux"
+    mkdir -p "$vst3" "$HOME/.clap"
+    install -m 755 plugins/Tonebench.vst3/Contents/x86_64-linux/Tonebench.so "$vst3/.new"
+    mv -f "$vst3/.new" "$vst3/Tonebench.so"
+    install -m 755 plugins/Tonebench.clap "$HOME/.clap/.new"
+    mv -f "$HOME/.clap/.new" "$HOME/.clap/Tonebench.clap"
+    echo "The VST3 and CLAP plugins are in ~/.vst3 and ~/.clap. Restart your recording program."
+fi
 echo "Installed. Start it from the app menu or with: $bin/tonebench-app"
 if ! ldconfig -p 2>/dev/null | grep -q 'libjack\.so\.0'; then
     echo "Live audio needs the JACK library. On Arch or Omarchy: sudo pacman -S pipewire-jack"

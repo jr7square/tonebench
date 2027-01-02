@@ -3,9 +3,9 @@
 ## Goals
 
 A standalone pedalboard for guitar that sounds good, never glitches, and feels
-like touching real gear. Linux first, then Windows and macOS. Plays open formats
-(NAM captures, WAV impulse responses). Training captures and plugin formats are
-out of scope.
+like touching real gear, and a plugin with the same board. Linux first, then Windows and
+macOS. Plays open formats (NAM captures, WAV impulse responses). Training captures is out
+of scope.
 
 ## Structure
 
@@ -15,6 +15,7 @@ out of scope.
 | `tonebench-engine` | exists | Chain, edits, presets |
 | `tonebench-cli` | exists | Offline rendering |
 | `tonebench-app` | exists | Interface |
+| `tonebench-plugin` | experimental | The interface and engine as a VST3 and CLAP plugin |
 | `tonebench-audio` | exists | Devices: JACK on Linux, WASAPI and ASIO on Windows, Core Audio on macOS |
 | `tonebench-captures` | exists | NAM models and cabinet impulse responses |
 

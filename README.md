@@ -47,6 +47,8 @@ See [the design and roadmap](docs/DESIGN.md).
 - Input and output level knobs that stay put when presets change
 - A tuner as simple as the one on your floor: play a string, turn the peg until the
   display is green. It knows every note, so any tuning works
+- **A plugin for your recording program:** the same board as VST3 and CLAP, new and
+  experimental. It follows the tempo of the song, and the project remembers the board
 - Live audio on Windows, macOS and Linux (JACK or PipeWire), from an audio interface
   or a microphone. On Windows also through ASIO® drivers, which is new and experimental
 
@@ -58,6 +60,20 @@ Tonebench is an alpha. Get it from the
 On Windows, start `tonebench-app.exe`; on a Mac with Apple silicon, open Tonebench. The
 downloads are not signed. If macOS refuses to open it, go to System Settings, Privacy &
 Security, and choose **Open Anyway**.
+
+### In a recording program
+
+![Tonebench as a plugin in Ardour](docs/plugin-in-ardour.jpg)
+
+Each download has the plugin in its `plugins` folder, as VST3 and CLAP. `PLUGINS.txt`
+there says where to copy it; on Linux, `./install.sh` does that. Put it on the track with
+your guitar, and turn on input monitoring for that track to hear it while you play.
+Presets and captures are shared with the app.
+
+It is an experiment: on Linux it has been played with a guitar in Ardour, on Windows and
+macOS it has only been through automatic tests. On Linux, keys such as the space bar do
+not reach the recording program while the window of Tonebench has the keyboard. If the guitar sounds
+like static in Ardour, another microphone may be setting the pace: disconnect it from Ardour.
 
 To run it from the source:
 
@@ -128,13 +144,13 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
 ## License
 
 The source code is under the [MIT license](LICENSE), and so are the downloads for Linux
-and macOS. The download for Windows contains parts of Steinberg's ASIO SDK and is
+and macOS. The app for Windows contains parts of Steinberg's ASIO SDK and is
 therefore under the [GPLv3](packaging/GPL-3.0.txt), see
 [its license note](packaging/WINDOWS-LICENSE.txt).
 
 <img src="docs/asio-compatible.png" alt="ASIO compatible" width="110">
 
-ASIO is a registered trademark of Steinberg Media Technologies GmbH.
+ASIO and VST are registered trademarks of Steinberg Media Technologies GmbH.
 
 The bundled fonts are under the SIL Open Font License 1.1;
 their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
