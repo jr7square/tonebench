@@ -1,137 +1,166 @@
-# Tonebench
+<div align="center">
 
-An open source guitar multi-effects app in Rust: build a pedalboard, play
-through it live, and load [Neural Amp Modeler](https://www.neuralampmodeler.com/)
-captures and cabinet impulse responses.
+<img src="packaging/tonebench.svg" alt="" width="128">
 
-![A pedalboard in Tonebench](docs/screenshot.jpg)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/title-dark.svg">
+    <img src="docs/title-light.svg" alt="Tonebench" width="420">
+  </picture>
+</h1>
 
-**Status: alpha.** Presets may still change, and live audio on Windows and macOS is new.
-See [the design and roadmap](docs/DESIGN.md).
+**A free, open source guitar rig for your computer.**<br>
+Build a pedalboard, pick an amp and a cab, and play, on its own or inside your DAW.
 
-- Forty-five pedals, each with artwork of its own, plus NAM captures and cabinet impulse responses
-- Twenty of them follow classics. The six drives, from the Tube Screamer to the RAT, were
-  matched with recordings of the real pedals and differ from them by less than 1 % on
-  average over many clips of guitar playing, more with the gain all the way up. The plate
-  reverb was fitted to recordings of a real EMT 140. The other echoes, reverbs and
-  modulation, from the Space Echo to the Uni-Vibe, follow published circuits. The names
-  and looks are ours
-- Ambience for worship and post-rock: room, hall, plate, shimmer and nimbus reverbs,
-  digital, ping-pong, dual and reverse delays, retro tape, rotary, vibrato and tri chorus
-- A gear drawer sorted by type: pick a section and its gear opens right beside the list,
-  with a description of every pedal and a search that knows the originals too
-- Amps and cabs to choose from right in the drawer, and **Add model** for your own `.nam`
-  captures and `.wav` impulse responses
-- **Your own pedals too:** add NAM captures, A2 included, of overdrives, distortions, fuzzes,
-  compressors, equalizers, wahs and boosts to their sections. Each looks like a pedal of
-  its kind, and presets you share bring it along
-- The whole chain in view: the board zooms out as it grows, or to any size you like.
-  When knobs get too small to turn, those of the selected pedal appear in large
-- Knobs that read from 0 to 10, like on an amp; mix and blend are a percentage,
-  filters and EQ bands are in hertz, delay times are in milliseconds, and the Input and
-  Output of the app are in decibels
-- Mono or stereo for every block
-- Cabinets look like the ones they were made of, with the right number of speakers
-- Captures look like the kind of amp they were made of: only a head if a cab has to
-  follow, or a combo or stack if its speakers were captured too. Tonebench listens to
-  each capture to tell which it is
-- Splits: parallel pedals, two amps in stereo, up to three splits deep
-- Six ready-made rigs to start from, with six amp heads, eight full amps
-  that need no cab, and ten cabinets
-- Preset library with search, a set list, and `.tonebench` files that carry
-  their captures with them
-- Tap tempo and note lengths: every delay has a TAP button and a display under it.
-  Click the display for 1/4, 1/4 dotted, 1/8, 1/8 dotted and more, or keep a free time
-  in milliseconds. Tapping on a pedal makes it follow the tempo. Tremolos have the same,
-  and all modulation can follow from the knobs below the board
-- Input and output level knobs that stay put when presets change
-- A tuner as simple as the one on your floor: play a string, turn the peg until the
-  display is green. It knows every note, so any tuning works
-- **A plugin for your recording program:** the same board as VST3 and CLAP, new and
-  experimental. It follows the tempo of the song, and the project remembers the board
-- Live audio on Windows, macOS and Linux (JACK or PipeWire), from an audio interface
-  or a microphone. On Windows also through ASIO® drivers, which is new and experimental
+[![Release](https://img.shields.io/github/v/release/jr7square/tonebench?include_prereleases&label=release&color=8a5cf0)](https://github.com/jr7square/tonebench/releases)
+[![Build](https://img.shields.io/github/actions/workflow/status/jr7square/tonebench/ci.yml?branch=main&label=build)](https://github.com/jr7square/tonebench/actions/workflows/ci.yml?query=branch%3Amain)
+[![Downloads](https://img.shields.io/github/downloads/jr7square/tonebench/total?color=2f9fd0)](https://github.com/jr7square/tonebench/releases)
+[![License](https://img.shields.io/badge/license-MIT-2ea88a)](#license)<br>
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-555)
+![Formats](https://img.shields.io/badge/formats-Standalone%20%7C%20VST3%20%7C%20CLAP-555)
 
-## Try it
+[**Download**](https://github.com/jr7square/tonebench/releases) ·
+[Listen](#listen) ·
+[Features](#features) ·
+[Get started](#get-started) ·
+[Build from source](#build-from-source)
 
-Tonebench is an alpha. Get it from the
-[releases](https://github.com/jr7square/tonebench/releases); on Linux, unpack it and run
-`./install.sh`. It needs Ubuntu 22.04, Debian 12 or something newer (glibc 2.35).
-On Windows, start `tonebench-app.exe`; on a Mac with Apple silicon, open Tonebench. The
-downloads are not signed. If macOS refuses to open it, go to System Settings, Privacy &
-Security, and choose **Open Anyway**.
+</div>
 
-### In a recording program
+![A pedalboard in the Tonebench app](docs/screenshot.jpg)
+
+Tonebench turns your computer into a guitar multi-effects unit. Plug your guitar into an
+audio interface, put pedals, amps and cabinets on a board, and connect them any way you
+like. Amps are [Neural Amp Modeler](https://www.neuralampmodeler.com/) (NAM) captures and
+cabinets are impulse responses, so you can also load your own.
+
+It comes in two forms, with the same board, sounds and presets:
+
+- **A standalone app** for Windows, macOS and Linux, to plug in and play.
+- **A VST3 and CLAP plugin**, to use it on a track in your recording program (DAW).
+
+> [!NOTE]
+> Tonebench is in **alpha**. Presets may still change between versions, and the plugin is
+> experimental.
+
+## Listen
+
+Click a picture to open its sample, then press play.
+
+| | |
+|:---:|:---:|
+| [![Clean Chorus rig](docs/audio/clean-chorus.jpg)](docs/audio/clean-chorus.mp4)<br>[▶ **Clean Chorus**](docs/audio/clean-chorus.mp4) | [![Edge of Breakup rig](docs/audio/edge-of-breakup.jpg)](docs/audio/edge-of-breakup.mp4)<br>[▶ **Edge of Breakup**](docs/audio/edge-of-breakup.mp4) |
+| [![British Crunch rig](docs/audio/british-crunch.jpg)](docs/audio/british-crunch.mp4)<br>[▶ **British Crunch**](docs/audio/british-crunch.mp4) | [![Modern High Gain rig](docs/audio/modern-high-gain.jpg)](docs/audio/modern-high-gain.mp4)<br>[▶ **Modern High Gain**](docs/audio/modern-high-gain.mp4) |
+| [![Ambient rig](docs/audio/ambient.jpg)](docs/audio/ambient.mp4)<br>[▶ **Ambient**](docs/audio/ambient.mp4) | |
+
+The first four are presets that come with Tonebench. The guitar parts are arranged from
+recorded single notes of a Stratocaster, see [the credits](docs/audio/CREDITS.txt).
+
+## Features
+
+**Sounds**
+
+- **47 built-in effects:** drives, fuzz, compressor, gate, EQ, wah, choruses, flangers,
+  phasers, tremolos, delays, reverbs and more
+- **Modeled on classics:** six of the drives were matched against recordings or captures of
+  real pedals, such as the Tube Screamer, Klon and RAT
+- **Amps and cabs included:** 6 amp heads, 8 amps with their cab, and 10 cabinets
+- **Your own captures:** add `.nam` files of amps and pedals, and `.wav` impulse responses
+
+**The board**
+
+- **Any routing:** run pedals in parallel, or two amps in stereo, with splits inside splits
+- **Mono or stereo** for every block
+- **Tap tempo and note lengths** for delays and modulation
+- **Built-in tuner** that works with any tuning
+
+**Presets**
+
+- Ready-made rigs to start from, and a searchable library with a set list for playing live
+- Share a rig as one `.tonebench` file, with its captures inside
+
+**In your DAW**
+
+- The project remembers the whole board, and synced effects follow the tempo of the song
+- Your track stays dry, so you can change the amp or pedals after recording
 
 ![Tonebench as a plugin in Ardour](docs/plugin-in-ardour.jpg)
 
-Each download has the plugin in its `plugins` folder, as VST3 and CLAP. `PLUGINS.txt`
-there says where to copy it; on Linux, `./install.sh` does that. Put it on the track with
-your guitar, and turn on input monitoring for that track to hear it while you play.
-Presets and captures are shared with the app.
+## Get started
 
-It is an experiment: on Linux it has been played with a guitar in Ardour, on Windows and
-macOS it has only been through automatic tests. On Linux, keys such as the space bar do
-not reach the recording program while the window of Tonebench has the keyboard. If the guitar sounds
-like static in Ardour, another microphone may be setting the pace: disconnect it from Ardour.
+Download the latest version from the
+[**releases page**](https://github.com/jr7square/tonebench/releases) and unpack it.
 
-To run it from the source:
+| System | Start the app |
+|---|---|
+| **Windows** (x86-64) | Run `tonebench-app.exe` |
+| **macOS** (Apple silicon) | Open Tonebench. If macOS refuses, choose **Open Anyway** in System Settings, Privacy & Security |
+| **Linux** (x86-64) | Run `./install.sh`, which adds the app to your menu and installs the plugin. Needs Ubuntu 22.04, Debian 12 or newer, with PipeWire's JACK library or JACK |
 
-```sh
-cargo run --release -p tonebench-app
-```
+The downloads are not signed, so Windows and macOS may warn you about them.
 
-On Linux, building needs the JACK development files (`pipewire-jack` on Arch,
-`libjack-jackd2-dev` on Debian and Ubuntu). To add it to your app menu:
+### Play with the app
 
-```sh
-cargo build --release --locked -p tonebench-app -p tonebench-cli
-./packaging/install.sh
-```
+1. Click **No live audio** and choose your input and output.
+2. Pick a preset at the top, or press **+** to add gear.
+3. Turn the knobs, and play.
 
-Add gear with **+** and press **F1** for the shortcuts. Click the name on an amp or cab
-to play another one instead. Click **No live audio** to choose
-your input and output; nothing is connected until you do. If you only want to tune,
-choose **Only the tuner** as the output. Settings, presets and copies of the
-amps and cabs you add are kept in `tonebench` inside your configuration directory. Input and output levels belong to the app,
-not to presets.
+<details>
+<summary><b>No sound, crackles or delay?</b></summary>
 
-A smaller buffer makes the sound follow your hands more quickly, but may crackle:
+- A smaller buffer makes the sound follow your hands more quickly, but may crackle. If it
+  does, choose a larger one.
+- **Windows:** if no input works, allow desktop apps to use the microphone in the privacy
+  settings. If your interface has an ASIO driver, choose it for the shortest delay.
+- **macOS:** allow the microphone when asked; it means every input. You can change this in
+  System Settings, Privacy & Security.
+- **Linux:** the app asks PipeWire for a buffer of 128 samples. Set `PIPEWIRE_LATENCY` to
+  use another.
 
-- On Windows, how small it can be depends on the driver of your device. The panel says
-  so if it needs more than you chose. If no input works, allow desktop apps to use the
-  microphone in the privacy settings of Windows.
-- If your interface has an ASIO driver, it is in the same lists, after the other devices,
-  and usually has the shortest delay. Input and output are then both on that interface.
-  Many drivers have a window of their own to set the buffer, which then counts.
-- macOS asks once whether Tonebench may use the microphone, which means every input. If
-  you said no, change it in System Settings under Privacy & Security.
-- On Linux, the app asks PipeWire for a 128-sample buffer by restarting itself once with
-  `PIPEWIRE_LATENCY` set, and respects a value you set yourself.
+</details>
+
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
+
+Press **F1** in the app to see them all.
 
 | Key | Action |
 |---|---|
 | G | Add gear |
-| P, Page Up / Page Down | Presets, previous / next |
-| T | Tuner; M turns its mute off and on |
-| B | Tap the tempo for every pedal that is set to a note |
+| P | Presets |
+| Page Up / Page Down | Previous / next preset |
+| T | Tuner |
+| B | Tap the tempo |
+| Space | Bypass the selected block |
 | Y / L | Split here / add in parallel |
-| Space | Bypass; a bypassed split plays lane A alone |
-| Ctrl + / Ctrl − | Zoom in / out; Ctrl and the wheel zoom to the pointer |
-| Ctrl 0 | Fit the whole chain, and keep it in view |
+| Ctrl + / Ctrl − / Ctrl 0 | Zoom in / zoom out / fit the whole board |
 
-A saved preset always opens as it was saved. If you switch away from unsaved
-edits, they are set aside in the library, where you can bring them back.
+</details>
 
-There is also a command-line tool:
+### Use the plugin in a DAW
+
+1. Copy `Tonebench.vst3` or `Tonebench.clap` from the `plugins` folder of the download to
+   where your DAW looks for plugins. `PLUGINS.txt` next to them lists the folders. On Linux,
+   `./install.sh` has already done this.
+2. Restart your DAW and put Tonebench on your guitar track.
+3. Turn on input monitoring for that track to hear yourself play.
+
+So far the plugin has been played in Ardour on Linux. On Windows and macOS it has only been
+through automatic tests, and its knobs cannot be automated yet. If you try it in another
+DAW, please [tell us how it went](https://github.com/jr7square/tonebench/issues).
+
+## Build from source
+
+You need Git and [Rust](https://rustup.rs) 1.100 or newer. On Linux, also install the JACK
+development files: `libjack-jackd2-dev` on Debian and Ubuntu, `pipewire-jack` on Arch.
 
 ```sh
-cargo run --release -p tonebench-cli -- list
-cargo run --release -p tonebench-cli -- render -p presets/example.toml -i guitar.wav -o out.wav
-cargo run --release -p tonebench-cli -- bench
+git clone https://github.com/jr7square/tonebench.git
+cd tonebench
+cargo run --release -p tonebench-app
 ```
 
-## Development
+Before you send a change, run the same checks as CI:
 
 ```sh
 cargo fmt --all --check
@@ -139,24 +168,33 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before adding an effect.
+There is also a command-line tool that plays a WAV file through a preset:
+
+```sh
+cargo run --release -p tonebench-cli -- render -p presets/example.toml -i guitar.wav -o out.wav
+```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build the plugin and add an effect, and
+[the design document](docs/DESIGN.md) how everything works inside. Bug reports and ideas are
+welcome in the [issues](https://github.com/jr7square/tonebench/issues).
 
 ## License
 
-The source code is under the [MIT license](LICENSE), and so are the downloads for Linux
-and macOS. The app for Windows contains parts of Steinberg's ASIO SDK and is
+The source code, the plugins, and the downloads for Linux and macOS are under the
+[MIT license](LICENSE). The Windows app contains parts of Steinberg's ASIO SDK and is
 therefore under the [GPLv3](packaging/GPL-3.0.txt), see
 [its license note](packaging/WINDOWS-LICENSE.txt).
+
+Some included material was made by others and has its own terms:
+
+- Captures and cabinets: MIT, CC BY 4.0 and CC0, see [their credits](crates/tonebench-app/assets/starter/CREDITS.txt)
+- Audio samples: CC BY 4.0, see [their credits](docs/audio/CREDITS.txt)
+- Fonts: SIL Open Font License 1.1, with the license next to each font
+- Tone mapping curve: Khronos PBR Neutral, Apache-2.0
+
+Product names only say which gear inspired a sound. They belong to their owners, and
+Tonebench is not affiliated with or endorsed by them.
 
 <img src="docs/asio-compatible.png" alt="ASIO compatible" width="110">
 
 ASIO and VST are registered trademarks of Steinberg Media Technologies GmbH.
-
-The bundled fonts are under the SIL Open Font License 1.1;
-their licenses are next to them. The tone mapping curve is Khronos PBR Neutral (Apache-2.0).
-Product names in the descriptions of pedals belong to their owners. They only say
-which circuit inspired a pedal. Tonebench is not affiliated with or endorsed by them.
-
-Sources of the capture test files are listed next to them. The captures and
-cabinets that come with the app were made by others and have their own terms (MIT
-and CC BY 4.0), see [their credits](crates/tonebench-app/assets/starter/CREDITS.txt).
