@@ -1,0 +1,14 @@
+The audio samples in this folder
+
+The guitar is from EGFxSet by Hegel Pedroza, Gerardo Meza and Iran R. Roman
+(ISMIR 2022), https://zenodo.org/records/7044411
+Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+EGFxSet has single clean notes of a Stratocaster. For these samples, notes were
+cut, faded, arranged into short phrases, played through Tonebench, and brought to a
+similar loudness. The samples are under CC BY 4.0 too.
+
+Presets: Clean Chorus, Edge of Breakup, British Crunch and Modern High Gain are
+the ones that come with Tonebench, unchanged. Ambient is ambient.toml here.
+The captures and cabinets in them are credited in
+crates/tonebench-app/assets/starter/CREDITS.txt

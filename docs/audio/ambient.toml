@@ -1,0 +1,34 @@
+version = 3
+name = "Ambient"
+
+[[blocks]]
+effect = "compressor"
+
+[[blocks]]
+effect = "nam"
+file = { path = "../../crates/tonebench-app/assets/starter/files/American Clean.nam" }
+params = { output = -7.0 }
+
+[[blocks]]
+effect = "cab"
+file = { path = "../../crates/tonebench-app/assets/starter/files/2x12 Open Back.wav" }
+
+[[blocks]]
+effect = "ensemble"
+stereo = true
+params = { mix = 35.0 }
+
+[[blocks]]
+effect = "dual_delay"
+stereo = true
+params = { time = 592.0, time_right = 789.0, feedback = 45.0, mix = 32.0 }
+
+[[blocks]]
+effect = "hall"
+stereo = true
+params = { decay = 5.0, mix = 35.0 }
+
+[[blocks]]
+effect = "shimmer"
+stereo = true
+params = { octave = 35.0, tone = 3000.0, mix = 16.0 }
