@@ -19,6 +19,8 @@ pub mod lanes;
 pub mod latency;
 pub mod library;
 pub mod meters;
+pub mod midi;
+mod midi_panel;
 pub mod note_panel;
 pub mod notes;
 pub mod offscreen;
@@ -28,6 +30,7 @@ pub mod pointer;
 pub mod session;
 pub mod settings;
 pub mod silent;
+mod snapshots;
 pub mod stage;
 mod stereo;
 pub mod style;
@@ -48,7 +51,9 @@ use eframe::{
     egui_wgpu,
 };
 use tonebench_dsp::Kind;
-use tonebench_engine::{BlockId, Error, Lane, Place, SPLIT, Side};
+use tonebench_engine::{
+    BlockId, CcMode, Error, Lane, MidiBinding, MidiMessage, Place, SPLIT, Side,
+};
 
 use self::{
     audio::Audio,
@@ -61,11 +66,13 @@ use self::{
     lanes::Routed as _,
     library::{Library, NoticeAction, models::Gear},
     meters::Meters,
+    midi::{LearnTarget, Midi, MidiAction, Report as MidiReport},
     overlay::Editing,
     pointer::{BoardEvent, Pointer},
     session::Session,
     settings::Store,
     silent::Silent,
+    snapshots::RenamingSnapshot,
     stage::Stage,
     tempo::Tempo,
     tuner::Tuner,
@@ -91,6 +98,9 @@ pub struct Shell {
     session: Session,
     store: Store,
     audio: Audio,
+    midi: Midi,
+    /// DAW MIDI messages queued by [`hosted::Interface`] for the current frame.
+    pending_midi: Vec<MidiMessage>,
     meters: Meters,
     /// Runs the engine while there is no live audio.
     silent: Option<Silent>,
@@ -109,6 +119,8 @@ pub struct Shell {
     open_section: Option<Kind>,
     popup: Option<Popup>,
     tempo: Tempo,
+    /// Inline rename state for a snapshot slot, if open.
+    renaming_snapshot: Option<RenamingSnapshot>,
     /// Takes the place of the board while it is open.
     tuner: Option<Tuner>,
     selected: Option<BlockId>,
@@ -174,6 +186,8 @@ impl Shell {
         Self {
             session: Session::new(controller),
             audio: Audio::default(),
+            midi: Midi::default(),
+            pending_midi: Vec::new(),
             meters: Meters::default(),
             silent: Some(Silent::start(processor)),
             files: Files::start(ctx, store.folder.clone()),
@@ -189,6 +203,7 @@ impl Shell {
             open_section: None,
             popup: None,
             tempo: Tempo::default(),
+            renaming_snapshot: None,
             tuner: None,
             selected: None,
             by_keyboard: false,
@@ -222,6 +237,67 @@ impl Shell {
         self.dialog.take()
     }
 
+    /// Queues DAW MIDI messages to be processed during the next [`Shell::ui`] frame.
+    pub(super) fn queue_midi(&mut self, messages: Vec<MidiMessage>) {
+        self.pending_midi.extend(messages);
+    }
+
+    /// Feeds one MIDI message directly into the interface (used by standalone, DAW, and tests).
+    pub fn handle_midi_message(&mut self, ctx: &egui::Context, message: MidiMessage, now: f64) {
+        self.midi.last_message = Some((message, now));
+        if let Some(target) = self.midi.learning {
+            if let Some(binding) = MidiBinding::learn(message, CcMode::Toggle) {
+                let name = self.learn_target_name(target);
+                match target {
+                    LearnTarget::BlockBypass(id) => {
+                        self.session.commit();
+                        self.session.set_midi_bypass(id, Some(binding));
+                        self.session.commit();
+                    }
+                    other => self.set_global_midi_binding(other, Some(binding)),
+                }
+                self.midi.learning = None;
+                self.notify(ctx, format!("Mapped {binding} to {name}"));
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let actions = midi::route(message, &self.store.settings.midi, self.session.chain());
+        for action in actions {
+            match action {
+                MidiAction::SetBypassed(id, bypassed) => {
+                    self.session.set_bypassed_live(id, bypassed);
+                }
+                MidiAction::TapTempo => self.tap(ctx, None),
+                MidiAction::RecallSnapshot(slot) => {
+                    self.finish_tapping();
+                    self.session.recall_scene(slot, self.tempo_is_given);
+                }
+                MidiAction::StepSnapshot(step) => {
+                    self.finish_tapping();
+                    self.session.step_scene(step, self.tempo_is_given);
+                }
+                MidiAction::StepPreset(step) => self.step_preset(ctx, step),
+                MidiAction::LoadPreset(index) => self.load_preset_at(ctx, index),
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn poll_midi(&mut self, ctx: &egui::Context, now: f64) {
+        while let Some(report) = self.midi.poll() {
+            match report {
+                MidiReport::Ports(ports) => self.midi.ports = Some(ports),
+                MidiReport::State(state) => self.midi.state = state,
+                MidiReport::Message(message) => self.handle_midi_message(ctx, message, now),
+            }
+        }
+        let queued = std::mem::take(&mut self.pending_midi);
+        for message in queued {
+            self.handle_midi_message(ctx, message, now);
+        }
+    }
+
     /// Draws one frame and handles its input.
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -232,6 +308,7 @@ impl Shell {
         }
         self.poll_files(&ctx);
         self.poll_audio(&ctx);
+        self.poll_midi(&ctx, now);
         self.guard_closing(&ctx);
         self.take_dropped_files(&ctx);
         self.watch_levels(&ctx, now);
@@ -610,6 +687,13 @@ impl Shell {
         if self.popup.is_some() {
             return;
         }
+        if self.midi.learning.is_some()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.midi.learning = None;
+            ctx.request_repaint();
+            return;
+        }
         if self.tempo.chooser.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.close_chooser(ctx);
             return;
@@ -727,6 +811,12 @@ impl Shell {
             }
             Command::Tap if self.tempo_is_given => {}
             Command::Tap => self.tap(ctx, None),
+            Command::Snapshot(slot) => {
+                self.session.select_scene(slot, self.tempo_is_given);
+            }
+            Command::StepSnapshot(step) => {
+                self.session.step_scene(step, self.tempo_is_given);
+            }
             Command::Follow => {
                 if let Some((id, param)) = knob {
                     self.toggle_follow(id, param);
@@ -736,6 +826,7 @@ impl Shell {
             Command::Fit => self.stage.view.show_all(),
             Command::Audio if self.hosted => {}
             Command::Audio => self.open_audio_panel(ctx),
+            Command::Midi => self.open_midi_panel(ctx),
             Command::Tuner => self.toggle_tuner(ctx),
             Command::Help => self.popup = Some(Popup::Help),
             Command::Previous | Command::Next | Command::Across(_) => {
@@ -1036,6 +1127,7 @@ pub fn run(store: Store, preset: Option<PathBuf>) -> eframe::Result<Option<Resta
                 shell.open(ctx, path);
             }
             shell.start_audio(ctx);
+            shell.start_midi(ctx);
             Ok(Box::new(Window { shell, restart }))
         }),
     )?;

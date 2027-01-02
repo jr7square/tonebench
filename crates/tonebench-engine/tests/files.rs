@@ -231,9 +231,9 @@ fn preset_files_are_checked() {
 /// Also if it has fields that this version does not know.
 #[test]
 fn a_newer_preset_is_called_newer() {
-    let text = "version = 4\nname = \"x\"\n[[blocks]]\neffect = \"gain\"\nnew = 1";
-    assert_eq!(Preset::from_toml(text), Err(PresetError::Version(4)));
-    let old = text.replace("version = 4", "version = 3");
+    let text = "version = 5\nname = \"x\"\n[[blocks]]\neffect = \"gain\"\nnew = 1";
+    assert_eq!(Preset::from_toml(text), Err(PresetError::Version(5)));
+    let old = text.replace("version = 5", "version = 4");
     assert!(matches!(
         Preset::from_toml(&old),
         Err(PresetError::Parse(_))

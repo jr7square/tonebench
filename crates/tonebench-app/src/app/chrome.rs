@@ -9,13 +9,16 @@ use super::{
     Shell,
     audio::State,
     keys::{self, Command},
+    midi::MidiState,
     style::{self, Icon, icon_button, paint_button, paint_icon},
 };
 
 /// Below this width, the top bar leaves out what can be reached otherwise.
-const NARROW: f32 = 900.0;
+const NARROW: f32 = 940.0;
 /// Below this width, it also leaves out what has a key.
-const TIGHT: f32 = 700.0;
+const TIGHT: f32 = 740.0;
+/// Below this window width, the MIDI button yields to the preset name (still on `I`).
+const VERY_TIGHT: f32 = 800.0;
 /// Width that the level knobs take from the rest, and their meters.
 const LEVELS: f32 = 268.0;
 const METERS: f32 = 60.0;
@@ -25,6 +28,7 @@ pub const BAR_HEIGHT: f32 = 50.0;
 impl Shell {
     pub(super) fn top_bar(&mut self, ui: &mut Ui) {
         let mut command = None;
+        let mut from_midi = None;
         let mut from_name = None;
         let frame = Frame::new()
             .fill(style::CHROME)
@@ -79,6 +83,34 @@ impl Shell {
                         Command::Help,
                     );
                     button(ui, Icon::Tuner, "Tuner", true, Command::Tuner);
+                    if bar.width() >= VERY_TIGHT {
+                        let midi_btn = icon_button(
+                            ui,
+                            Icon::Midi,
+                            "MIDI settings",
+                            &keys::label(Command::Midi),
+                            true,
+                        );
+                        let now = ui.input(|i| i.time);
+                        let flash = self.midi_flashing(ui.ctx(), now);
+                        let dot = if flash || self.midi.learning.is_some() {
+                            Some(style::ACCENT)
+                        } else if matches!(self.midi.state, MidiState::Connected(_)) {
+                            Some(style::GOOD)
+                        } else if matches!(self.midi.state, MidiState::Failed(_)) {
+                            Some(style::DANGER)
+                        } else {
+                            None
+                        };
+                        if let Some(color) = dot {
+                            let center =
+                                pos2(midi_btn.rect.right() - 6.0, midi_btn.rect.top() + 6.0);
+                            ui.painter().circle_filled(center, 3.0, color);
+                        }
+                        if midi_btn.clicked() {
+                            from_midi = Some(Command::Midi);
+                        }
+                    }
                     ui.add_space(6.0);
                     self.audio_status(ui);
                     let free = Rect::from_min_max(
@@ -92,7 +124,7 @@ impl Shell {
         let line = Stroke::new(1.0, style::LINE);
         let rect = response.response.rect;
         ui.painter().hline(rect.x_range(), rect.bottom(), line);
-        if let Some(command) = command.or(from_name) {
+        if let Some(command) = command.or(from_midi).or(from_name) {
             self.run(ui.ctx(), command);
         }
     }

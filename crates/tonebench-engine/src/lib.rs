@@ -12,6 +12,7 @@ mod chain;
 mod controller;
 mod file;
 mod meter;
+pub mod midi;
 mod preset;
 mod processor;
 mod route;
@@ -27,7 +28,10 @@ use std::sync::Arc;
 pub use controller::{Block, Controller, Error, GAIN_RANGE_DB};
 pub use file::{BlockFile, FileKind, FileStatus, LoadError, Loader};
 pub use meter::{Level, Levels};
-pub use preset::{Preset, PresetBlock, PresetError, PresetFile};
+pub use midi::{CcMode, MidiBinding, MidiMessage, SwitchAction};
+pub use preset::{
+    Preset, PresetBlock, PresetBlockState, PresetError, PresetFile, PresetSnapshot, SNAPSHOT_COUNT,
+};
 pub use processor::Processor;
 pub use route::{Lane, MAX_DEPTH, Place, SPLIT, Side};
 
@@ -55,7 +59,7 @@ pub fn rings_out(effect: &Descriptor) -> bool {
 }
 
 /// Identifies a block for as long as it exists.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(u32);
 
 impl BlockId {

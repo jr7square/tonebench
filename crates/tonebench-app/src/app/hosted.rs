@@ -20,7 +20,7 @@ use eframe::{
     egui_wgpu,
 };
 use serde::{Deserialize, Serialize};
-use tonebench_engine::{Error, Preset, Processor};
+use tonebench_engine::{Error, MidiMessage, Preset, Processor};
 
 use super::{
     Shell,
@@ -29,14 +29,18 @@ use super::{
     effects::engine,
     files::Dialog,
     library::folder::Draft,
+    midi::{self, MidiAction},
     session::Session,
-    settings::{INPUT_GAINS, OUTPUT_GAINS, Store},
+    settings::{INPUT_GAINS, MidiSettings, OUTPUT_GAINS, Store},
     silent, stage,
+    tempo::Taps,
 };
 
 /// How often the engine is looked after: while it waits for something, and otherwise.
 const BUSY: Duration = Duration::from_millis(5);
-const IDLE: Duration = Duration::from_millis(50);
+const IDLE: Duration = Duration::from_millis(10);
+/// Capacity of the lock-free DAW MIDI ring buffer.
+const MIDI_QUEUE: usize = 256;
 /// Longest time to wait for captures before the sound begins without them.
 const LOADING: Duration = Duration::from_secs(10);
 
@@ -56,6 +60,26 @@ struct Contents {
     gains: [f32; 2],
     /// Counts how often the host has replaced all this.
     replaced: u64,
+    /// Tap tempo tracker when MIDI taps arrive while the window is closed.
+    taps: Taps,
+    /// Reference time for headless tap tempo.
+    started: Instant,
+}
+
+/// Lock-free sender for DAW MIDI messages from the audio thread.
+pub struct MidiSender {
+    queue: rtrb::Producer<MidiMessage>,
+    pending: Arc<AtomicBool>,
+}
+
+impl MidiSender {
+    /// Pushes one MIDI message without blocking or allocating.
+    /// Drops the message if the queue is full.
+    pub fn push(&mut self, message: MidiMessage) {
+        if self.queue.push(message).is_ok() {
+            self.pending.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// One plugin, shared by everything in it.
@@ -70,21 +94,41 @@ struct Shared {
     busy: AtomicBool,
     /// The open window.
     window: Mutex<Option<egui::Context>>,
+    /// Lock-free MIDI sender taken once by the plugin audio processor.
+    midi_tx: Mutex<Option<MidiSender>>,
+    /// Consumer half of the DAW MIDI queue (never touched by the audio thread).
+    midi_rx: Mutex<rtrb::Consumer<MidiMessage>>,
+    /// Set by the audio thread when new DAW MIDI messages are queued.
+    midi_pending: Arc<AtomicBool>,
+    /// Snapshot of global MIDI settings for headless DAW MIDI handling.
+    midi_settings: Mutex<MidiSettings>,
 }
 
 impl Default for Rig {
     fn default() -> Self {
         let (controller, _) = engine(silent::SAMPLE_RATE, silent::BLOCK);
+        let (producer, consumer) = rtrb::RingBuffer::new(MIDI_QUEUE);
+        let pending = Arc::new(AtomicBool::new(false));
+        let midi_settings = Store::open().settings.midi;
         Self(Arc::new(Shared {
             contents: Mutex::new(Contents {
                 session: Session::new(controller),
                 document: Document::default(),
                 gains: [0.0; 2],
                 replaced: 0,
+                taps: Taps::default(),
+                started: Instant::now(),
             }),
             tempo: AtomicU32::new(0),
             busy: AtomicBool::new(false),
             window: Mutex::new(None),
+            midi_tx: Mutex::new(Some(MidiSender {
+                queue: producer,
+                pending: Arc::clone(&pending),
+            })),
+            midi_rx: Mutex::new(consumer),
+            midi_pending: pending,
+            midi_settings: Mutex::new(midi_settings),
         }))
     }
 }
@@ -180,6 +224,87 @@ impl Rig {
         self.0.tempo.store(tempo.to_bits(), Ordering::Relaxed);
     }
 
+    /// Takes the lock-free DAW MIDI sender for the audio thread. Returns `None`
+    /// if it was already taken.
+    #[must_use]
+    pub fn take_midi_sender(&self) -> Option<MidiSender> {
+        self.0
+            .midi_tx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    /// Updates the global MIDI mappings used while the editor window is closed.
+    pub fn set_midi_settings(&self, settings: MidiSettings) {
+        *self
+            .0
+            .midi_settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = settings;
+    }
+
+    /// Drains queued DAW MIDI messages.
+    fn drain_midi(&self) -> Vec<MidiMessage> {
+        self.0.midi_pending.swap(false, Ordering::AcqRel);
+        let mut rx = self
+            .0
+            .midi_rx
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut messages = Vec::new();
+        while let Ok(message) = rx.pop() {
+            messages.push(message);
+        }
+        messages
+    }
+
+    /// Applies queued DAW MIDI messages while the plugin editor window is closed.
+    fn apply_headless_midi(&self, contents: &mut Contents) -> bool {
+        if !self.0.midi_pending.load(Ordering::Acquire) {
+            return false;
+        }
+        let messages = self.drain_midi();
+        if messages.is_empty() {
+            return false;
+        }
+        let settings = self
+            .0
+            .midi_settings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let tempo_is_given = self.tempo().is_some();
+        let mut acted = false;
+        for message in messages {
+            for action in midi::route(message, &settings, contents.session.chain()) {
+                match action {
+                    MidiAction::SetBypassed(id, bypassed) => {
+                        contents.session.set_bypassed_live(id, bypassed);
+                        acted = true;
+                    }
+                    MidiAction::RecallSnapshot(slot) => {
+                        acted |= contents.session.recall_scene(slot, tempo_is_given);
+                    }
+                    MidiAction::StepSnapshot(step) => {
+                        acted |= contents.session.step_scene(step, tempo_is_given).is_some();
+                    }
+                    MidiAction::TapTempo if !tempo_is_given => {
+                        let now = contents.started.elapsed().as_secs_f64();
+                        if let Some(tempo) = contents.taps.tap(now) {
+                            contents.session.set_tempo(tempo);
+                            acted = true;
+                        }
+                    }
+                    MidiAction::TapTempo
+                    | MidiAction::StepPreset(_)
+                    | MidiAction::LoadPreset(_) => {}
+                }
+            }
+        }
+        acted
+    }
+
     fn tempo(&self) -> Option<f32> {
         let tempo = f32::from_bits(self.0.tempo.load(Ordering::Relaxed));
         (tempo.is_finite() && tempo > 0.0).then_some(tempo)
@@ -222,7 +347,25 @@ impl Keeper {
         let work = move || {
             let mut tempo = None;
             while !stopped.load(Ordering::Acquire) {
-                let busy = rig.look_after(&mut rig.contents());
+                let has_window = {
+                    let window = rig.window();
+                    if let Some(ctx) = &*window {
+                        if rig.0.midi_pending.load(Ordering::Acquire) {
+                            ctx.request_repaint();
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let mut contents = rig.contents();
+                let midi_acted = if has_window {
+                    false
+                } else {
+                    rig.apply_headless_midi(&mut contents)
+                };
+                let busy = rig.look_after(&mut contents) || midi_acted;
+                drop(contents);
                 if rig.tempo() != tempo {
                     tempo = rig.tempo();
                     if let Some(window) = &*rig.window() {
@@ -309,13 +452,18 @@ impl Interface {
         }
         let settings = &mut shell.store.settings;
         [settings.input_gain, settings.output_gain] = contents.gains;
+        let messages = rig.drain_midi();
         let mut lend = |shell: &mut Shell| {
             std::mem::swap(&mut shell.session, &mut contents.session);
             std::mem::swap(&mut shell.document, &mut contents.document);
         };
         lend(shell);
-        let result = catch_unwind(AssertUnwindSafe(|| shell.ui(ui)));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            shell.queue_midi(messages);
+            shell.ui(ui);
+        }));
         lend(shell);
+        rig.set_midi_settings(shell.store.settings.midi.clone());
         let settings = &shell.store.settings;
         contents.gains = [settings.input_gain, settings.output_gain];
         if let Err(panic) = result {
@@ -376,6 +524,10 @@ impl Shell {
         self.selected = None;
         self.editing = None;
         self.popup = None;
+        self.renaming_snapshot = None;
+        if matches!(self.midi.learning, Some(midi::LearnTarget::BlockBypass(_))) {
+            self.midi.learning = None;
+        }
         self.stage.cancel_carry();
         self.drawer = None;
     }
@@ -516,5 +668,77 @@ mod tests {
         rig.restore(&Rig::default().save()).unwrap();
         assert!(!draw(&ctx, &mut interface, Vec::new()));
         assert!(rig.contents().session.chain().is_empty());
+    }
+
+    #[test]
+    fn daw_midi_controls_bypass_and_snapshots_without_a_window() {
+        use tonebench_engine::{CcMode, MidiBinding};
+
+        let (rig, mut processor) = rig();
+        let mut midi = rig.take_midi_sender().unwrap();
+        {
+            let mut contents = rig.contents();
+            let id = contents.session.chain()[0].id;
+            contents.session.set_midi_bypass(
+                id,
+                Some(MidiBinding::Cc {
+                    channel: None,
+                    number: 20,
+                    mode: CcMode::Switch,
+                }),
+            );
+            // Snapshot 1: +6 dB (0.1 -> ~0.2), Snapshot 2: 0 dB (0.1 -> ~0.1).
+            contents.session.save_scene(0);
+            contents.session.select_scene(1, false);
+            contents.session.set_value(id, 0, 0.0);
+            contents.session.select_scene(0, false);
+            contents.session.commit();
+        }
+        rig.set_midi_settings(MidiSettings {
+            snapshot_2: Some(MidiBinding::Cc {
+                channel: None,
+                number: 71,
+                mode: CcMode::Toggle,
+            }),
+            ..MidiSettings::default()
+        });
+        let _keeper = Keeper::start(rig.clone());
+
+        // Bypass the +6 dB gain pedal via DAW MIDI CC 20 = 0 (off) with no window open.
+        midi.push(MidiMessage::ControlChange {
+            channel: 0,
+            controller: 20,
+            value: 0,
+        });
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while (play(&mut processor) - 0.1).abs() > 0.005 {
+            assert!(Instant::now() < give_up, "bypass did not take effect");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Unbypass via DAW MIDI CC 20 = 127 (on).
+        midi.push(MidiMessage::ControlChange {
+            channel: 0,
+            controller: 20,
+            value: 127,
+        });
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while (play(&mut processor) - 0.2).abs() > 0.005 {
+            assert!(Instant::now() < give_up, "unbypass did not take effect");
+            thread::sleep(Duration::from_millis(2));
+        }
+
+        // Switch to Snapshot 2 (0 dB gain) via DAW MIDI CC 71 = 127.
+        midi.push(MidiMessage::ControlChange {
+            channel: 0,
+            controller: 71,
+            value: 127,
+        });
+        let give_up = Instant::now() + Duration::from_secs(5);
+        while (play(&mut processor) - 0.1).abs() > 0.005 {
+            assert!(Instant::now() < give_up, "snapshot 2 did not take effect");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(rig.contents().session.active_scene(), 1);
     }
 }

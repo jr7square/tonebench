@@ -18,7 +18,7 @@ keyboard-types = "0.8.3"
 nice-plug = { version = "0.4.2", default-features = false, features = ["editor", "vst3"] }
 pollster = "1.0.3"
 raw-window-handle = "0.6.2"
-tonebench-app = { path = "../tonebench-app" }
+tonebench-app = { path = "../tonebench-app", default-features = false }
 tonebench-engine.workspace = true
 webbrowser = "1.0.5"
 

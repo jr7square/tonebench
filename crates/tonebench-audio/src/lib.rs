@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+pub mod midi;
 mod ports;
 
 // Tested everywhere, used where input and output are separate devices.

@@ -12,6 +12,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
+use tonebench_engine::{MidiBinding, SNAPSHOT_COUNT};
 
 use super::files;
 
@@ -51,6 +52,111 @@ pub struct Settings {
     pub set_list: Vec<String>,
     /// How the tuner is set.
     pub tuner: TunerSettings,
+    /// MIDI input and global control mappings.
+    pub midi: MidiSettings,
+}
+
+/// Global MIDI input and control bindings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiSettings {
+    /// Selected standalone MIDI input port ID, `"*"` for all ports, or `None` when off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    /// Global MIDI channel filter (`1..=16`), or `None` for any channel (Omni).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
+    /// Whether unmatched Program Change messages load presets from the set list or library.
+    pub program_changes_preset: bool,
+    /// Global MIDI trigger for tap tempo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap_tempo: Option<MidiBinding>,
+    /// Global MIDI trigger for Snapshot 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_1: Option<MidiBinding>,
+    /// Global MIDI trigger for Snapshot 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_2: Option<MidiBinding>,
+    /// Global MIDI trigger for Snapshot 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_3: Option<MidiBinding>,
+    /// Global MIDI trigger for Snapshot 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_4: Option<MidiBinding>,
+    /// Global MIDI trigger for the previous snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_snapshot: Option<MidiBinding>,
+    /// Global MIDI trigger for the next snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_snapshot: Option<MidiBinding>,
+    /// Global MIDI trigger for the previous preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_preset: Option<MidiBinding>,
+    /// Global MIDI trigger for the next preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_preset: Option<MidiBinding>,
+}
+
+impl Default for MidiSettings {
+    fn default() -> Self {
+        Self {
+            port: None,
+            channel: None,
+            program_changes_preset: true,
+            tap_tempo: None,
+            snapshot_1: None,
+            snapshot_2: None,
+            snapshot_3: None,
+            snapshot_4: None,
+            prev_snapshot: None,
+            next_snapshot: None,
+            prev_preset: None,
+            next_preset: None,
+        }
+    }
+}
+
+impl MidiSettings {
+    /// Binding for snapshot `index` (`0..SNAPSHOT_COUNT`).
+    #[must_use]
+    pub fn snapshot(&self, index: usize) -> Option<MidiBinding> {
+        match index {
+            0 => self.snapshot_1,
+            1 => self.snapshot_2,
+            2 => self.snapshot_3,
+            3 => self.snapshot_4,
+            _ => None,
+        }
+    }
+
+    /// Mutable binding slot for snapshot `index` (`0..SNAPSHOT_COUNT`).
+    pub fn snapshot_mut(&mut self, index: usize) -> Option<&mut Option<MidiBinding>> {
+        match index {
+            0 => Some(&mut self.snapshot_1),
+            1 => Some(&mut self.snapshot_2),
+            2 => Some(&mut self.snapshot_3),
+            3 => Some(&mut self.snapshot_4),
+            _ => None,
+        }
+    }
+
+    fn sanitize(&mut self) {
+        self.channel = self.channel.filter(|&ch| (1..=16).contains(&ch));
+        for binding in [
+            &mut self.tap_tempo,
+            &mut self.snapshot_1,
+            &mut self.snapshot_2,
+            &mut self.snapshot_3,
+            &mut self.snapshot_4,
+            &mut self.prev_snapshot,
+            &mut self.next_snapshot,
+            &mut self.prev_preset,
+            &mut self.next_preset,
+        ] {
+            *binding = binding.map(MidiBinding::sanitized);
+        }
+        debug_assert_eq!(SNAPSHOT_COUNT, 4);
+    }
 }
 
 /// Choices made on the tuner.
@@ -88,6 +194,7 @@ impl Default for Settings {
             files: None,
             set_list: Vec::new(),
             tuner: TunerSettings::default(),
+            midi: MidiSettings::default(),
         }
     }
 }
@@ -107,6 +214,7 @@ impl Settings {
         };
         settings.input_gain = limit(settings.input_gain, INPUT_GAINS, 0.0);
         settings.output_gain = limit(settings.output_gain, OUTPUT_GAINS, FIRST_OUTPUT_GAIN);
+        settings.midi.sanitize();
         Ok(settings)
     }
 }
@@ -442,5 +550,46 @@ mod tests {
         let settings = Settings::from_toml(old).unwrap();
         assert_eq!(settings.buffer, 256);
         assert!(!settings.tuner.mute);
+    }
+
+    #[test]
+    fn midi_settings_survive_a_restart_and_sanitize() {
+        use tonebench_engine::CcMode;
+
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tonebench");
+        let mut store = Store::at(path.clone());
+        store.settings.midi = MidiSettings {
+            port: Some("*".to_owned()),
+            channel: Some(4),
+            program_changes_preset: false,
+            tap_tempo: Some(MidiBinding::Cc {
+                channel: None,
+                number: 64,
+                mode: CcMode::Toggle,
+            }),
+            snapshot_1: Some(MidiBinding::Program {
+                channel: None,
+                number: 0,
+            }),
+            snapshot_4: Some(MidiBinding::Note {
+                channel: Some(2),
+                number: 48,
+            }),
+            next_preset: Some(MidiBinding::Cc {
+                channel: None,
+                number: 80,
+                mode: CcMode::Switch,
+            }),
+            ..MidiSettings::default()
+        };
+        store.save();
+        let saved = store.settings.clone();
+        drop(store);
+        assert_eq!(Store::at(path).settings, saved);
+
+        // Out-of-range channel is dropped cleanly.
+        let bad = "[midi]\nchannel = 99\n";
+        assert_eq!(Settings::from_toml(bad).unwrap().midi.channel, None);
     }
 }

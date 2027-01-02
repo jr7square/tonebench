@@ -9,11 +9,16 @@ license.workspace = true
 workspace = true
 
 [features]
+default = ["midi"]
+# Live standalone MIDI input via midir. Disabled in the VST3/CLAP plugin, which
+# receives MIDI from the host instead.
+midi = ["dep:midir"]
 # Devices with an ASIO driver, on Windows only. This compiles Steinberg's ASIO SDK
 # into the program, which then may only be distributed under the GPLv3.
 asio = ["dep:cpal", "cpal/asio"]
 
 [dependencies]
+midir = { version = "0.11.2", optional = true }
 thiserror = "2.0.24"
 
 [target.'cfg(target_os = "linux")'.dependencies]

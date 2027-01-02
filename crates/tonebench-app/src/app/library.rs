@@ -181,6 +181,18 @@ impl Shell {
         }
     }
 
+    /// Loads preset `index` (zero-based) from the set list, or from all presets
+    /// if the set list is empty. Used for MIDI Program Change.
+    pub(super) fn load_preset_at(&mut self, ctx: &egui::Context, index: usize) {
+        let mut presets = self.library.set_list(&self.store.settings.set_list);
+        if presets.is_empty() {
+            presets.clone_from(&self.library.listing.presets);
+        }
+        if let Some(entry) = presets.get(index).cloned() {
+            self.load_entry(ctx, &entry);
+        }
+    }
+
     /// Shows a preset from the library. It is in memory already, so this does
     /// not wait for the disk.
     fn load_entry(&mut self, ctx: &egui::Context, entry: &Entry) {

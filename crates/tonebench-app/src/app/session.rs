@@ -16,8 +16,9 @@ use std::{
 use serde::de::Error as _;
 use tonebench_dsp::Descriptor;
 use tonebench_engine::{
-    BlockFile, BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, MAX_DEPTH, Place,
-    Preset, PresetBlock, PresetError, PresetFile, SPLIT, Side,
+    BlockFile, BlockId, Controller, Error, FileStatus, Lane, Levels, MAX_BLOCKS, MAX_DEPTH,
+    MidiBinding, Place, Preset, PresetBlock, PresetBlockState, PresetError, PresetFile,
+    PresetSnapshot, SNAPSHOT_COUNT, SPLIT, Side,
 };
 
 use super::{
@@ -58,6 +59,8 @@ pub struct Block {
     pub stereo: bool,
     /// The capture or impulse response it uses.
     pub file: Option<ChosenFile>,
+    /// Optional MIDI message that switches or toggles this block's bypass.
+    pub midi_bypass: Option<MidiBinding>,
 }
 
 /// A file as chosen on one occasion. Choosing it again makes another, because
@@ -80,6 +83,7 @@ impl Block {
             bypassed: false,
             stereo: false,
             file: None,
+            midi_bypass: None,
         }
     }
 
@@ -128,6 +132,53 @@ impl Block {
             && self.bypassed == other.bypassed
             && self.stereo == other.stereo
             && self.file == other.file
+            && self.midi_bypass == other.midi_bypass
+    }
+}
+
+/// Saved bypass, knob values, and note lengths for one block inside a snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockScene {
+    /// Whether the block is switched off.
+    pub bypassed: bool,
+    /// Parameter values, in descriptor order.
+    pub values: Vec<f32>,
+    /// Note lengths of parameters that follow the tempo, in descriptor order.
+    pub notes: Vec<Option<Note>>,
+}
+
+impl BlockScene {
+    fn from_block(block: &Block) -> Self {
+        Self {
+            bypassed: block.bypassed,
+            values: block.values.clone(),
+            notes: block.notes.clone(),
+        }
+    }
+}
+
+/// One of the four snapshots (scenes) inside a preset.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    /// Display name, or empty to show the slot number (`1`..`4`).
+    pub name: String,
+    /// Beats per minute for this snapshot.
+    pub tempo: f32,
+    /// Saved state of each block in the chain, keyed by [`BlockId`].
+    pub blocks: BTreeMap<BlockId, BlockScene>,
+}
+
+impl Scene {
+    fn capture(chain: &[Block], tempo: f32, name: String) -> Self {
+        let blocks = chain
+            .iter()
+            .map(|block| (block.id, BlockScene::from_block(block)))
+            .collect();
+        Self {
+            name,
+            tempo,
+            blocks,
+        }
     }
 }
 
@@ -158,6 +209,10 @@ pub struct Snapshot {
     /// then its lane B.
     chain: Vec<Block>,
     tempo: f32,
+    /// Index of the active snapshot (`0..SNAPSHOT_COUNT`).
+    active_scene: usize,
+    /// Up to four saved snapshots within the preset.
+    scenes: [Option<Box<Scene>>; SNAPSHOT_COUNT],
 }
 
 impl Snapshot {
@@ -168,10 +223,27 @@ impl Snapshot {
             Lane::Main => None,
             Lane::Branch(split, side) => Some((lanes::find(chain, split), side)),
         };
-        self.tempo == other.tempo
+        let same_chain = self.tempo == other.tempo
+            && self.active_scene == other.active_scene
             && self.chain.len() == other.chain.len()
             && (self.chain.iter().zip(&other.chain)).all(|(a, b)| {
                 a.sounds_like(b) && lane(&self.chain, a.lane) == lane(&other.chain, b.lane)
+            });
+        if !same_chain {
+            return false;
+        }
+        self.scenes
+            .iter()
+            .zip(&other.scenes)
+            .all(|(a, b)| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.name == b.name
+                        && a.tempo == b.tempo
+                        && (self.chain.iter().zip(&other.chain))
+                            .all(|(ba, bb)| a.blocks.get(&ba.id) == b.blocks.get(&bb.id))
+                }
+                _ => false,
             })
     }
 }
@@ -193,6 +265,8 @@ impl Default for Snapshot {
         Self {
             chain: Vec::new(),
             tempo: DEFAULT_TEMPO,
+            active_scene: 0,
+            scenes: std::array::from_fn(|_| None),
         }
     }
 }
@@ -407,7 +481,11 @@ impl Session {
         self.check_insert(effect, to.lane)?;
         let mut block = Block::new(id, effect);
         block.lane = to.lane;
+        let state = BlockScene::from_block(&block);
         self.now.chain.insert(index, block);
+        for scene in self.now.scenes.iter_mut().flatten() {
+            scene.blocks.insert(id, state.clone());
+        }
         Ok(())
     }
 
@@ -421,6 +499,9 @@ impl Session {
             if matches!(block.lane, Lane::Branch(split, _) if split == id) {
                 block.lane = lane;
             }
+        }
+        for scene in self.now.scenes.iter_mut().flatten() {
+            scene.blocks.remove(&id);
         }
     }
 
@@ -457,10 +538,17 @@ impl Session {
             .collect();
         for copy in &mut copies {
             copy.id = names[&copy.id];
+            copy.midi_bypass = None;
             if let Lane::Branch(split, _) = &mut copy.lane
                 && let Some(name) = names.get(split)
             {
                 *split = *name;
+            }
+        }
+        for copy in &copies {
+            let state = BlockScene::from_block(copy);
+            for scene in self.now.scenes.iter_mut().flatten() {
+                scene.blocks.insert(copy.id, state.clone());
             }
         }
         self.now.chain.splice(span.end..span.end, copies);
@@ -517,6 +605,13 @@ impl Session {
         for [a, b] in [["level_a", "level_b"], ["pan_a", "pan_b"]] {
             if let (Some(a), Some(b)) = (split_param(a), split_param(b)) {
                 self.now.chain[at].values.swap(a, b);
+                for scene in self.now.scenes.iter_mut().flatten() {
+                    if let Some(state) = scene.blocks.get_mut(&id)
+                        && state.values.len() > a.max(b)
+                    {
+                        state.values.swap(a, b);
+                    }
+                }
             }
         }
     }
@@ -553,6 +648,7 @@ impl Session {
         new.lane = block.lane;
         new.bypassed = block.bypassed;
         new.stereo = block.stereo;
+        new.midi_bypass = block.midi_bypass;
         for (index, spec) in effect.params.iter().enumerate() {
             let old = block.effect.params.iter().position(|p| p.id == spec.id);
             if let Some(old) = old {
@@ -561,7 +657,15 @@ impl Session {
             }
         }
         new.retune(tempo);
+        let replaced_state = BlockScene::from_block(&new);
         *block = new;
+        for scene in self.now.scenes.iter_mut().flatten() {
+            if let Some(old) = scene.blocks.get_mut(&id) {
+                let mut next = replaced_state.clone();
+                next.bypassed = old.bypassed;
+                *old = next;
+            }
+        }
     }
 
     /// Beats per minute.
@@ -578,6 +682,7 @@ impl Session {
             for block in &mut self.now.chain {
                 block.retune(tempo);
             }
+            self.sync_active_scene();
         }
     }
 
@@ -624,13 +729,253 @@ impl Session {
         {
             block.notes[param] = note;
             block.retune(tempo);
+            self.sync_active_scene_block(id);
         }
     }
 
-    /// Switches a block off or on.
+    /// Switches a block off or on, updating the active snapshot if snapshots are in use.
     pub fn set_bypassed(&mut self, id: BlockId, bypassed: bool) {
         if let Some(block) = self.block_mut(id) {
             block.bypassed = bypassed;
+            self.sync_active_scene_block(id);
+        }
+    }
+
+    /// Switches a block off or on for live performance (e.g. via MIDI) without
+    /// modifying the saved snapshot data.
+    pub fn set_bypassed_live(&mut self, id: BlockId, bypassed: bool) {
+        if let Some(block) = self.block_mut(id) {
+            block.bypassed = bypassed;
+        }
+    }
+
+    /// Sets or clears the MIDI bypass binding for a block.
+    pub fn set_midi_bypass(&mut self, id: BlockId, binding: Option<MidiBinding>) {
+        if let Some(block) = self.block_mut(id) {
+            block.midi_bypass = binding.map(MidiBinding::sanitized);
+        }
+    }
+
+    /// Index of the active snapshot (`0..SNAPSHOT_COUNT`).
+    #[must_use]
+    pub fn active_scene(&self) -> usize {
+        self.now.active_scene
+    }
+
+    /// Saved snapshot at `index`, if populated.
+    #[must_use]
+    pub fn scene(&self, index: usize) -> Option<&Scene> {
+        self.now.scenes.get(index)?.as_deref()
+    }
+
+    /// Whether any snapshot slot has been populated.
+    #[must_use]
+    pub fn has_scenes(&self) -> bool {
+        self.now.scenes.iter().any(Option::is_some)
+    }
+
+    /// Switches to snapshot `index` from the UI.
+    ///
+    /// If snapshots have not been used yet, captures the current board into the
+    /// active slot first so nothing is lost. Clicking an empty slot initializes
+    /// it from the current board and switches to it.
+    pub fn select_scene(&mut self, index: usize, tempo_is_given: bool) {
+        if index >= SNAPSHOT_COUNT {
+            return;
+        }
+        let current = self.now.active_scene;
+        if index == current {
+            if self.now.scenes[index].is_some() {
+                self.apply_scene(index, tempo_is_given);
+            }
+            return;
+        }
+        // Ensure the slot we are leaving is captured if we are starting snapshots
+        // or already editing a populated slot.
+        if self.now.scenes[current].is_some() || !self.has_scenes() {
+            let name = self.now.scenes[current]
+                .as_ref()
+                .map(|scene| scene.name.clone())
+                .unwrap_or_default();
+            self.now.scenes[current] = Some(Box::new(Scene::capture(
+                &self.now.chain,
+                self.now.tempo,
+                name,
+            )));
+        }
+        if self.now.scenes[index].is_none() {
+            self.now.scenes[index] = Some(Box::new(Scene::capture(
+                &self.now.chain,
+                self.now.tempo,
+                String::new(),
+            )));
+            self.now.active_scene = index;
+        } else {
+            self.now.active_scene = index;
+            self.apply_scene(index, tempo_is_given);
+        }
+    }
+
+    /// Recalls a populated snapshot (e.g. via MIDI). Does not create empty
+    /// snapshots or overwrite the slot being left. Returns whether a snapshot
+    /// was recalled.
+    pub fn recall_scene(&mut self, index: usize, tempo_is_given: bool) -> bool {
+        if index >= SNAPSHOT_COUNT || self.now.scenes[index].is_none() {
+            return false;
+        }
+        self.now.active_scene = index;
+        self.apply_scene(index, tempo_is_given);
+        true
+    }
+
+    /// Steps to the previous or next populated snapshot, wrapping around.
+    pub fn step_scene(&mut self, step: isize, tempo_is_given: bool) -> Option<usize> {
+        let populated: Vec<usize> = self
+            .now
+            .scenes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.is_some().then_some(i))
+            .collect();
+        if populated.is_empty() {
+            return None;
+        }
+        let target = match populated.iter().position(|&i| i == self.now.active_scene) {
+            Some(pos) => {
+                let len = populated.len() as isize;
+                let next = (pos as isize + step).rem_euclid(len) as usize;
+                populated[next]
+            }
+            None => {
+                if step >= 0 {
+                    populated[0]
+                } else {
+                    populated[populated.len() - 1]
+                }
+            }
+        };
+        if self.recall_scene(target, tempo_is_given) {
+            Some(target)
+        } else {
+            None
+        }
+    }
+
+    /// Captures the current board into snapshot `index` (keeping its name) and
+    /// makes it active.
+    pub fn save_scene(&mut self, index: usize) {
+        if index >= SNAPSHOT_COUNT {
+            return;
+        }
+        let name = self.now.scenes[index]
+            .as_ref()
+            .map(|scene| scene.name.clone())
+            .unwrap_or_default();
+        self.now.scenes[index] = Some(Box::new(Scene::capture(
+            &self.now.chain,
+            self.now.tempo,
+            name,
+        )));
+        self.now.active_scene = index;
+    }
+
+    /// Gives snapshot `index` a display name (creating it from the current board
+    /// if empty).
+    pub fn rename_scene(&mut self, index: usize, name: String) {
+        if index >= SNAPSHOT_COUNT {
+            return;
+        }
+        let trimmed = name.trim().to_owned();
+        if let Some(scene) = &mut self.now.scenes[index] {
+            scene.name = trimmed;
+        } else {
+            self.now.scenes[index] = Some(Box::new(Scene::capture(
+                &self.now.chain,
+                self.now.tempo,
+                trimmed,
+            )));
+        }
+    }
+
+    /// Copies snapshot `from` into slot `to`, keeping `to`'s name if it had one.
+    pub fn copy_scene(&mut self, from: usize, to: usize) {
+        if from >= SNAPSHOT_COUNT || to >= SNAPSHOT_COUNT || from == to {
+            return;
+        }
+        let source = self.now.scenes[from]
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| Scene::capture(&self.now.chain, self.now.tempo, String::new()));
+        let name = self.now.scenes[to]
+            .as_ref()
+            .map(|scene| scene.name.clone())
+            .unwrap_or_default();
+        self.now.scenes[to] = Some(Box::new(Scene { name, ..source }));
+    }
+
+    /// Clears snapshot `index`.
+    pub fn clear_scene(&mut self, index: usize) {
+        if index >= SNAPSHOT_COUNT {
+            return;
+        }
+        self.now.scenes[index] = None;
+        if self.now.active_scene == index
+            && let Some(other) = self.now.scenes.iter().position(Option::is_some)
+        {
+            self.now.active_scene = other;
+        }
+    }
+
+    fn apply_scene(&mut self, index: usize, tempo_is_given: bool) {
+        let Some(scene) = self.now.scenes[index].clone() else {
+            return;
+        };
+        if !tempo_is_given {
+            self.now.tempo = sane_tempo(scene.tempo);
+        }
+        let tempo = self.now.tempo;
+        for block in &mut self.now.chain {
+            if let Some(saved) = scene.blocks.get(&block.id) {
+                block.bypassed = saved.bypassed;
+                if saved.values.len() == block.effect.params.len() {
+                    for ((value, saved_val), spec) in (block.values.iter_mut())
+                        .zip(&saved.values)
+                        .zip(block.effect.params)
+                    {
+                        *value = spec.clamp(*saved_val);
+                    }
+                }
+                if saved.notes.len() == block.effect.params.len() {
+                    for ((note, saved_note), spec) in (block.notes.iter_mut())
+                        .zip(&saved.notes)
+                        .zip(block.effect.params)
+                    {
+                        *note = (*saved_note).filter(|_| notes::can_follow(spec));
+                    }
+                }
+            }
+            block.retune(tempo);
+        }
+    }
+
+    fn sync_active_scene(&mut self) {
+        let active = self.now.active_scene;
+        if let Some(scene) = &mut self.now.scenes[active] {
+            scene.tempo = self.now.tempo;
+            for block in &self.now.chain {
+                scene.blocks.insert(block.id, BlockScene::from_block(block));
+            }
+        }
+    }
+
+    fn sync_active_scene_block(&mut self, id: BlockId) {
+        let active = self.now.active_scene;
+        if self.now.scenes[active].is_none() {
+            return;
+        }
+        let state = self.block(id).map(BlockScene::from_block);
+        if let (Some(scene), Some(state)) = (&mut self.now.scenes[active], state) {
+            scene.blocks.insert(id, state);
         }
     }
 
@@ -691,6 +1036,7 @@ impl Session {
         {
             block.values[param] = spec.clamp(value);
             block.notes[param] = None;
+            self.sync_active_scene_block(id);
         }
     }
 
@@ -816,9 +1162,20 @@ impl Session {
     /// that Tonebench no longer has and returns their names. Nothing changes on error.
     pub fn load(&mut self, preset: &Preset) -> Result<Vec<&'static str>, Error> {
         let mut chain = Vec::new();
+        let mut order = Vec::new();
         let tempo = preset.tempo.map_or(DEFAULT_TEMPO, sane_tempo);
-        self.read_lane(&preset.blocks, Lane::Main, tempo, &mut chain)?;
-        self.now = Snapshot { chain, tempo };
+        self.read_lane(&preset.blocks, Lane::Main, tempo, &mut chain, &mut order)?;
+        let scenes = read_scenes(&preset.snapshots, &chain, &order, tempo)?;
+        let active_scene = preset
+            .active_snapshot
+            .filter(|&i| i < SNAPSHOT_COUNT)
+            .unwrap_or(0);
+        self.now = Snapshot {
+            chain,
+            tempo,
+            active_scene,
+            scenes,
+        };
         self.committed.clone_from(&self.now);
         self.saved.clone_from(&self.now);
         self.undo.clear();
@@ -835,8 +1192,15 @@ impl Session {
         lane: Lane,
         tempo: f32,
         chain: &mut Vec<Block>,
+        order: &mut Vec<Option<BlockId>>,
     ) -> Result<(), Error> {
-        for source in sources.iter().filter(|source| !is_retired(source)) {
+        for source in sources {
+            if is_retired(source) {
+                order.push(None);
+                skip_retired(&source.a, order);
+                skip_retired(&source.b, order);
+                continue;
+            }
             if chain.len() == MAX_BLOCKS {
                 return Err(Error::ChainFull);
             }
@@ -849,8 +1213,9 @@ impl Session {
                 return Err(invalid(format!("`{}` has no lanes", source.effect)));
             }
             chain.push(block);
-            self.read_lane(&source.a, Lane::Branch(id, Side::A), tempo, chain)?;
-            self.read_lane(&source.b, Lane::Branch(id, Side::B), tempo, chain)?;
+            order.push(Some(id));
+            self.read_lane(&source.a, Lane::Branch(id, Side::A), tempo, chain, order)?;
+            self.read_lane(&source.b, Lane::Branch(id, Side::B), tempo, chain, order)?;
         }
         Ok(())
     }
@@ -861,6 +1226,7 @@ impl Session {
         let mut block = Block::new(self.new_id(), effect);
         block.bypassed = source.bypassed;
         block.stereo = source.stereo;
+        block.midi_bypass = source.midi_bypass.map(MidiBinding::sanitized);
         let find = |param: &String| {
             let index = effect.params.iter().position(|spec| spec.id == param);
             index.ok_or_else(|| Error::UnknownParam {
@@ -895,12 +1261,52 @@ impl Session {
         Ok(block)
     }
 
-    /// Captures the chain and tempo as a preset.
+    /// Captures the chain, tempo, and snapshots as a preset.
     #[must_use]
     pub fn preset(&self, name: &str) -> Preset {
         let mut preset = Preset::new(name, self.write_lane(Lane::Main));
         preset.tempo = Some(self.now.tempo);
+        if self.has_scenes() {
+            preset.active_snapshot = Some(self.now.active_scene);
+            preset.snapshots = self.write_scenes();
+        }
         preset
+    }
+
+    fn write_scenes(&self) -> Vec<PresetSnapshot> {
+        let mut out = Vec::new();
+        for (slot, scene) in self.now.scenes.iter().enumerate() {
+            let Some(scene) = scene else {
+                continue;
+            };
+            let blocks = self
+                .chain()
+                .iter()
+                .map(|block| {
+                    let state = scene
+                        .blocks
+                        .get(&block.id)
+                        .cloned()
+                        .unwrap_or_else(|| BlockScene::from_block(block));
+                    let params = || block.effect.params.iter().map(|spec| spec.id.to_owned());
+                    let notes = params().zip(&state.notes);
+                    PresetBlockState {
+                        bypassed: state.bypassed,
+                        params: params().zip(state.values.iter().copied()).collect(),
+                        notes: notes
+                            .filter_map(|(param, note)| Some((param, note.as_ref()?.to_string())))
+                            .collect(),
+                    }
+                })
+                .collect();
+            out.push(PresetSnapshot {
+                slot: Some(slot),
+                name: scene.name.clone(),
+                tempo: Some(scene.tempo),
+                blocks,
+            });
+        }
+        out
     }
 
     fn write_lane(&self, lane: Lane) -> Vec<PresetBlock> {
@@ -921,6 +1327,7 @@ impl Session {
                     notes: notes
                         .filter_map(|(param, note)| Some((param, note.as_ref()?.to_string())))
                         .collect::<BTreeMap<_, _>>(),
+                    midi_bypass: block.midi_bypass,
                     a: self.write_lane(Lane::Branch(block.id, Side::A)),
                     b: self.write_lane(Lane::Branch(block.id, Side::B)),
                 }
@@ -1137,6 +1544,82 @@ fn check_depth(depth: usize) -> Result<(), Error> {
     Ok(())
 }
 
+fn skip_retired(blocks: &[PresetBlock], order: &mut Vec<Option<BlockId>>) {
+    for block in blocks {
+        order.push(None);
+        skip_retired(&block.a, order);
+        skip_retired(&block.b, order);
+    }
+}
+
+fn read_scenes(
+    saved: &[PresetSnapshot],
+    chain: &[Block],
+    order: &[Option<BlockId>],
+    default_tempo: f32,
+) -> Result<[Option<Box<Scene>>; SNAPSHOT_COUNT], Error> {
+    if saved.len() > SNAPSHOT_COUNT {
+        return Err(PresetError::TooManySnapshots.into());
+    }
+    let mut scenes: [Option<Box<Scene>>; SNAPSHOT_COUNT] = std::array::from_fn(|_| None);
+    for (position, source) in saved.iter().enumerate() {
+        let slot = source.slot.unwrap_or(position);
+        if slot >= SNAPSHOT_COUNT {
+            continue;
+        }
+        let tempo = source.tempo.map_or(default_tempo, sane_tempo);
+        let mut blocks = BTreeMap::new();
+        for (id, state) in order.iter().zip(&source.blocks) {
+            let Some(id) = *id else {
+                continue;
+            };
+            let Some(block) = chain.iter().find(|block| block.id == id) else {
+                continue;
+            };
+            let mut values = block.values.clone();
+            let mut notes = block.notes.clone();
+            for (param, value) in &state.params {
+                if let Some(index) = block.effect.params.iter().position(|spec| spec.id == param) {
+                    values[index] = block.effect.params[index].clamp(*value);
+                }
+            }
+            for (param, note_text) in &state.notes {
+                if let Some(index) = block.effect.params.iter().position(|spec| spec.id == param)
+                    && notes::can_follow(&block.effect.params[index])
+                    && let Ok(note) = note_text.parse::<Note>()
+                {
+                    notes[index] = Some(note);
+                }
+            }
+            for ((value, note), spec) in values.iter_mut().zip(&notes).zip(block.effect.params) {
+                if let Some(note) = note {
+                    *value = notes::sync(spec, *note, tempo).value;
+                }
+            }
+            blocks.insert(
+                id,
+                BlockScene {
+                    bypassed: state.bypassed,
+                    values,
+                    notes,
+                },
+            );
+        }
+        // Any block beyond the saved snapshot list keeps its current chain state.
+        for block in chain {
+            blocks
+                .entry(block.id)
+                .or_insert_with(|| BlockScene::from_block(block));
+        }
+        scenes[slot] = Some(Box::new(Scene {
+            name: source.name.clone(),
+            tempo,
+            blocks,
+        }));
+    }
+    Ok(scenes)
+}
+
 /// What the engine knows of a preset: all but the tempo and notes, as it only
 /// plays the values that come from them.
 #[cfg(test)]
@@ -1144,6 +1627,7 @@ fn engine_view(preset: &Preset) -> Vec<PresetBlock> {
     fn strip(blocks: &mut [PresetBlock]) {
         for block in blocks {
             block.notes.clear();
+            block.midi_bypass = None;
             strip(&mut block.a);
             strip(&mut block.b);
         }

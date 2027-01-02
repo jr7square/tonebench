@@ -242,6 +242,8 @@ pub enum Icon {
     Import,
     /// The one in use.
     Check,
+    /// MIDI input and mappings (5-pin DIN).
+    Midi,
 }
 
 /// Paints an icon in the middle of `rect`.
@@ -377,6 +379,19 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
             }
         }
         Icon::Check => line(&[(5.0, 12.5), (10.0, 17.5), (19.0, 7.0)]),
+        Icon::Midi => {
+            painter.circle_stroke(at(12.0, 12.0), 8.5 * SIZE / 24.0, stroke);
+            // Five pins in the classic lower-arc DIN layout.
+            for (x, y) in [
+                (7.5, 13.5),
+                (9.0, 16.5),
+                (12.0, 17.5),
+                (15.0, 16.5),
+                (16.5, 13.5),
+            ] {
+                painter.circle_filled(at(x, y), 1.1, color);
+            }
+        }
         Icon::Close => {
             line(&[(6.0, 6.0), (18.0, 18.0)]);
             line(&[(18.0, 6.0), (6.0, 18.0)]);

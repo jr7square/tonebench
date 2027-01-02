@@ -15,8 +15,8 @@ use std::{
 };
 
 use nice_plug::prelude::*;
-use tonebench_app::app::hosted::{Keeper, Rig};
-use tonebench_engine::Processor;
+use tonebench_app::app::hosted::{Keeper, MidiSender, Rig};
+use tonebench_engine::{MidiMessage, Processor};
 
 pub use editor::Board;
 
@@ -70,6 +70,7 @@ unsafe impl Params for Project {
 pub struct Tonebench {
     project: Arc<Project>,
     _keeper: Keeper,
+    midi: Option<MidiSender>,
     playing: Option<Playing>,
     /// What the host was last told about the delay.
     latency: Arc<AtomicU32>,
@@ -87,8 +88,10 @@ struct Playing {
 impl Default for Tonebench {
     fn default() -> Self {
         let rig = Rig::default();
+        let midi = rig.take_midi_sender();
         Self {
             _keeper: Keeper::start(rig.clone()),
+            midi,
             project: Arc::new(Project::new(rig)),
             playing: None,
             latency: Arc::default(),
@@ -112,6 +115,7 @@ impl Plugin for Tonebench {
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[layout(2, 2), layout(1, 2), layout(1, 1)];
+    const MIDI_INPUT: MidiConfig = MidiConfig::MidiCCs;
 
     type Editor = Board;
     type SysExMessage = ();
@@ -162,6 +166,13 @@ impl Plugin for Tonebench {
     ) -> ProcessStatus {
         let rig = &self.project.rig;
         rig.set_tempo(context.transport().tempo);
+        while let Some(event) = context.next_event() {
+            if let Some(message) = midi_from_event(&event)
+                && let Some(midi) = &mut self.midi
+            {
+                midi.push(message);
+            }
+        }
         // Nobody waits for the sound while it is written to a file, so nothing in it
         // may be missing.
         while self.offline && rig.is_busy() {
@@ -185,6 +196,49 @@ impl Plugin for Tonebench {
         }
         // Delays and reverbs ring for as long as they like.
         ProcessStatus::KeepAlive
+    }
+}
+
+/// Converts a DAW MIDI event into a [`MidiMessage`], without allocating.
+fn midi_from_event(event: &NoteEvent<()>) -> Option<MidiMessage> {
+    match *event {
+        NoteEvent::MidiCC {
+            channel, cc, value, ..
+        } => Some(MidiMessage::ControlChange {
+            channel: channel & 0x0F,
+            controller: cc & 0x7F,
+            value: (value * 127.0).round().clamp(0.0, 127.0) as u8,
+        }),
+        NoteEvent::NoteOn {
+            channel,
+            key,
+            velocity,
+            ..
+        } => {
+            let channel = channel.number().unwrap_or(0) & 0x0F;
+            let note = key.number()? & 0x7F;
+            let vel = (velocity * 127.0).round().clamp(0.0, 127.0) as u8;
+            if vel == 0 {
+                Some(MidiMessage::NoteOff { channel, note })
+            } else {
+                Some(MidiMessage::NoteOn {
+                    channel,
+                    note,
+                    velocity: vel,
+                })
+            }
+        }
+        NoteEvent::NoteOff { channel, key, .. } => Some(MidiMessage::NoteOff {
+            channel: channel.number().unwrap_or(0) & 0x0F,
+            note: key.number()? & 0x7F,
+        }),
+        NoteEvent::MidiProgramChange {
+            channel, program, ..
+        } => Some(MidiMessage::ProgramChange {
+            channel: channel & 0x0F,
+            program: program & 0x7F,
+        }),
+        _ => None,
     }
 }
 
@@ -245,4 +299,73 @@ mod entry {
         fn is<P: Plugin + ClapPlugin + Vst3Plugin>() {}
         is::<Tonebench>();
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use nice_plug::midi::{Channel, Key, VoiceID};
+
+    use super::*;
+
+    #[test]
+    fn converts_daw_note_and_cc_events_to_midi_messages() {
+        let cc = NoteEvent::MidiCC {
+            timing: 0,
+            channel: 2,
+            cc: 64,
+            value: 1.0,
+        };
+        assert_eq!(
+            midi_from_event(&cc),
+            Some(MidiMessage::ControlChange {
+                channel: 2,
+                controller: 64,
+                value: 127,
+            })
+        );
+
+        let note_on = NoteEvent::NoteOn {
+            timing: 0,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(1),
+            key: Key::Number(60),
+            velocity: 0.5,
+        };
+        assert_eq!(
+            midi_from_event(&note_on),
+            Some(MidiMessage::NoteOn {
+                channel: 1,
+                note: 60,
+                velocity: 64,
+            })
+        );
+
+        let note_zero = NoteEvent::NoteOn {
+            timing: 0,
+            voice_id: VoiceID::Wildcard,
+            channel: Channel::Number(1),
+            key: Key::Number(60),
+            velocity: 0.0,
+        };
+        assert_eq!(
+            midi_from_event(&note_zero),
+            Some(MidiMessage::NoteOff {
+                channel: 1,
+                note: 60,
+            })
+        );
+
+        let pc = NoteEvent::MidiProgramChange {
+            timing: 0,
+            channel: 0,
+            program: 3,
+        };
+        assert_eq!(
+            midi_from_event(&pc),
+            Some(MidiMessage::ProgramChange {
+                channel: 0,
+                program: 3,
+            })
+        );
+    }
 }

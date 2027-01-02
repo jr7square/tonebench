@@ -30,6 +30,8 @@ pub enum Command {
     Fit,
     /// Show the audio settings.
     Audio,
+    /// Show the MIDI settings and mappings.
+    Midi,
     /// Show or hide the tuner.
     Tuner,
     /// Show or hide this list.
@@ -76,6 +78,10 @@ pub enum Command {
     Follow,
     /// Tap the tempo.
     Tap,
+    /// Switch to snapshot `0..4`.
+    Snapshot(usize),
+    /// Step to the previous (`-1`) or next (`1`) snapshot.
+    StepSnapshot(isize),
 }
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -109,6 +115,7 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (MAIN, Key::Minus, Command::Zoom(-1)),
     (MAIN, Key::Num0, Command::Fit),
     (NONE, Key::A, Command::Audio),
+    (NONE, Key::I, Command::Midi),
     (NONE, Key::T, Command::Tuner),
     // So does the question mark.
     (NONE, Key::Questionmark, Command::Help),
@@ -144,6 +151,12 @@ const KEYS: &[(Modifiers, Key, Command)] = &[
     (NONE, Key::W, Command::Spread),
     (NONE, Key::N, Command::Follow),
     (NONE, Key::B, Command::Tap),
+    (ALT, Key::Num1, Command::Snapshot(0)),
+    (ALT, Key::Num2, Command::Snapshot(1)),
+    (ALT, Key::Num3, Command::Snapshot(2)),
+    (ALT, Key::Num4, Command::Snapshot(3)),
+    (NONE, Key::OpenBracket, Command::StepSnapshot(-1)),
+    (NONE, Key::CloseBracket, Command::StepSnapshot(1)),
 ];
 
 /// Finds the command for a key press.
@@ -325,8 +338,21 @@ pub const HELP: [(&str, &[Shortcut]); 7] = [
                 "Previous or next preset",
             ),
             (&[Of(Command::Audio)], "Audio settings"),
+            (&[Of(Command::Midi)], "MIDI settings"),
             (&[Of(Command::Tuner)], "Tuner"),
             (&[Text("M")], "Mute the tuner"),
+            (
+                &[Of(Command::Snapshot(0)), Of(Command::Snapshot(1))],
+                "Snapshot 1 or 2",
+            ),
+            (
+                &[Of(Command::Snapshot(2)), Of(Command::Snapshot(3))],
+                "Snapshot 3 or 4",
+            ),
+            (
+                &[Of(Command::StepSnapshot(-1)), Of(Command::StepSnapshot(1))],
+                "Previous or next snapshot",
+            ),
         ],
     ),
     (
