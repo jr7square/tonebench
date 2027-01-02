@@ -105,8 +105,6 @@ pub struct Shell {
     library: Library,
     document: Document,
     drawer: Option<Drawer>,
-    /// Whether the dashboard would leave all sections of the drawer in sight.
-    has_dashboard_room: bool,
     /// The kind of gear that the drawer shows beside its list.
     open_section: Option<Kind>,
     popup: Option<Popup>,
@@ -188,7 +186,6 @@ impl Shell {
             tapes: Vec::new(),
             document: Document::default(),
             drawer: Some(Drawer::default()),
-            has_dashboard_room: false,
             open_section: None,
             popup: None,
             tempo: Tempo::default(),
@@ -315,8 +312,6 @@ impl Shell {
     fn make_room(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         let free = ui.available_rect_before_wrap();
         let height = Dashboard::height(area.height());
-        self.has_dashboard_room =
-            self.drawer.is_none() || free.height() - height >= Drawer::least_height();
         let place = free.with_min_y(free.bottom() - height);
         self.dashboard.set_place(place);
         let clear = if self.tuner.is_none() {
@@ -346,7 +341,7 @@ impl Shell {
         let wanted = if self.is_holding() || self.stage.carried().is_some() {
             before
         } else {
-            let is_wanted = self.stage.is_far() && self.tuner.is_none() && self.has_dashboard_room;
+            let is_wanted = self.stage.is_far() && self.tuner.is_none();
             self.selected.filter(|_| is_wanted)
         };
         let block = wanted.and_then(|id| self.session.block(id));

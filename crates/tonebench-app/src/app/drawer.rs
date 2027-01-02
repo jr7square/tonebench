@@ -46,7 +46,7 @@ const GOAL: f32 = 22.0;
 const OPTION: f32 = 28.0;
 const SEARCH: f32 = 42.0;
 /// Heights a section may have. The largest at which all are visible is used.
-const SECTION: std::ops::RangeInclusive<f32> = 24.5..=36.0;
+const SECTION: std::ops::RangeInclusive<f32> = 22.0..=36.0;
 
 /// The open gear drawer.
 #[derive(Default)]
@@ -359,11 +359,6 @@ impl Shell {
 }
 
 impl Drawer {
-    /// The height at which its list still shows every section.
-    pub fn least_height() -> f32 {
-        EDGE + TITLE + SEARCH + sections().len() as f32 * SECTION.start()
-    }
-
     fn is_searching(&self) -> bool {
         !self.search.trim().is_empty()
     }

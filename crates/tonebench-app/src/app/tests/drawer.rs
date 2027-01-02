@@ -110,6 +110,9 @@ fn type_text(harness: &mut Harness, text: &str) {
 fn all_sections_stay_in_sight_and_in_place_whatever_is_open() {
     for size in [USUAL, ROOMY] {
         let mut harness = drawer(size, &["gain"]);
+        // No dashboard, which takes some of the height.
+        harness.shell.selected = None;
+        harness.settle().unwrap();
         let window = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
         let places = |h: &Harness| -> Vec<_> {
             let kinds = kinds().into_iter();

@@ -143,19 +143,27 @@ fn the_drawer_takes_its_room_from_the_chain() {
 }
 
 #[test]
-fn the_dashboard_waits_while_it_would_cover_the_drawer() {
-    for (size, has_room) in [(USUAL, true), ([1077, 644], false)] {
+fn the_dashboard_and_the_drawer_share_any_window() {
+    // The usual ones of the app and of the plugin show every section. Others scroll.
+    for (size, all_in_sight) in [
+        (USUAL, true),
+        ([1180, 740], true),
+        ([1077, 644], false),
+        (SMALL, false),
+    ] {
         let mut harness = window(size, &RIG);
         click_block(&mut harness, 1);
-        assert!(harness.shell.dashboard.block().is_some(), "{size:?}");
+        let second = Some(id(&harness, 1));
+        assert_eq!(open_for(&harness), second, "{size:?}");
         key(&mut harness, Key::G);
-        let is_shown = harness.shell.dashboard.block().is_some();
-        assert_eq!(is_shown, has_room, "{size:?}");
-        // The last section can be clicked either way.
+        assert!(harness.shell.drawer.is_some(), "{size:?}");
+        assert_eq!(open_for(&harness), second, "{size:?}");
+        if !all_in_sight {
+            turn_wheel(&mut harness, pos2(30.0, 200.0), -40.0, Modifiers::NONE);
+        }
         click_section(&mut harness, Kind::Utility);
         assert_eq!(harness.shell.open_section, Some(Kind::Utility), "{size:?}");
-        key(&mut harness, Key::G);
-        assert!(harness.shell.dashboard.block().is_some(), "{size:?}");
+        assert_eq!(open_for(&harness), second, "{size:?}");
     }
 }
 
