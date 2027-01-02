@@ -2,7 +2,10 @@
 
 use std::{
     cell::{Cell, RefCell},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -160,6 +163,10 @@ pub struct BoardWindow {
     host: GuiContext,
     cursor: Cell<CursorIcon>,
     start: Instant,
+    /// Set by the first frame, which comes by itself when the window appears. Under X11,
+    /// nothing may ask for one before: `baseview` only listens for the answer once the window
+    /// is there, and having missed it, it would wait for it forever.
+    has_drawn: Arc<AtomicBool>,
 }
 
 impl BoardWindow {
@@ -172,7 +179,13 @@ impl BoardWindow {
         let canvas = Canvas::new(&window)?;
         let egui = egui::Context::default();
         let waker = window.waker();
-        egui.set_request_repaint_callback(move |info| waker.request_redraw_after(info.delay));
+        let has_drawn = Arc::new(AtomicBool::new(!cfg!(target_os = "linux")));
+        let may_ask = has_drawn.clone();
+        egui.set_request_repaint_callback(move |info| {
+            if may_ask.load(Ordering::Relaxed) {
+                waker.request_redraw_after(info.delay);
+            }
+        });
         let interface = Interface::new(&egui, &canvas.state, project.rig.clone());
         let mut input = Input::default();
         let limits = canvas.state.device.limits();
@@ -190,6 +203,7 @@ impl BoardWindow {
             host,
             cursor: Cell::new(CursorIcon::Default),
             start: Instant::now(),
+            has_drawn,
             window,
         };
         this.note_size(this.window.size());
@@ -199,6 +213,12 @@ impl BoardWindow {
     fn note_size(&self, size: WindowSize) {
         let mut extent = self.extent.lock().unwrap_or_else(PoisonError::into_inner);
         extent.size = size;
+    }
+
+    fn request_redraw(&self) {
+        if self.has_drawn.load(Ordering::Relaxed) {
+            self.window.request_redraw();
+        }
     }
 
     fn scale(&self) -> f32 {
@@ -234,6 +254,7 @@ impl BoardWindow {
 
 impl WindowHandler for BoardWindow {
     fn draw(&self) -> Result<(), HandlerError> {
+        self.has_drawn.store(true, Ordering::Relaxed);
         let size = self.window.size();
         let pixels = [size.physical.width, size.physical.height];
         if pixels.contains(&0) {
@@ -280,7 +301,7 @@ impl WindowHandler for BoardWindow {
 
     fn resized(&self, size: WindowSize) -> Result<(), HandlerError> {
         self.note_size(size);
-        self.window.request_redraw();
+        self.request_redraw();
         Ok(())
     }
 
@@ -336,7 +357,7 @@ impl WindowHandler for BoardWindow {
             }
             _ => return EventStatus::Ignored,
         };
-        self.window.request_redraw();
+        self.request_redraw();
         status
     }
 }

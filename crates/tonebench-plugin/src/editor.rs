@@ -145,9 +145,8 @@ impl EditorHandle for Handle {
     }
 
     fn show(&self, window: &Window) -> Result<(), baseview::Error> {
-        let shown = window.show();
-        window.waker().request_redraw();
-        shown
+        // Draws by itself.
+        window.show()
     }
 
     fn hide(&self, window: &Window) -> Result<(), baseview::Error> {
